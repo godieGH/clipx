@@ -4,8 +4,10 @@
   },
   "bundle": {
     "externalBin": ["binaries/clipx-core", "binaries/clipx-send", "binaries/clipx"],
+    "targets": ["nsis"],
     "windows": {
       "nsis": {
+        "template": "./windows/installer.nsi",
         "installerHooks": "./windows/hooks.nsh",
         "installerIcon": "icons/icon.ico",
         "sidebarImage": "./windows/images/nsis-sidebar.bmp",

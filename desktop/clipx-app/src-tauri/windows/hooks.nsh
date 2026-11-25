@@ -1,71 +1,151 @@
 ; Optional components (NSIS installer only).
 ;
-; clipx-core and clipx-app are always installed. The template installs every
-; externalBin unconditionally, so an unwanted component is deleted right after
-; the file copy. Choices are remembered in HKCU so an update does not ask again
-; (silent installs: Send = yes, CLI = no).
+; The installer shows a components page (MUI_PAGE_COMPONENTS, added to the
+; template, see "; CLIPX:" markers in windows\installer.nsi):
+;   - ClipX app and core  required (read-only, always selected)
+;   - Send with ClipX     optional, selected by default
+;   - clipx command line  optional, NOT selected by default
+;
+; The template still copies every externalBin in one loop, so an unselected
+; component is deleted right after that copy (copy + delete, see
+; ClipxApplyComponents). The choices are remembered in HKCU and preselect the
+; page on updates and reinstalls (also for silent / passive installs).
+;
+; Silent installs (/S, and the updater's /P) use those remembered choices, or
+; the defaults above on a first install. Optional overrides:
+;   /NOSEND   do not install Send with ClipX
+;   /CLI      install the clipx command-line tool
 ;
 ; CLI: clipx.exe stays in $INSTDIR. Only $INSTDIR\cli (holding the clipx.cmd
 ; shim and nothing else) goes on the user PATH, so clipx-core, clipx-send and
 ; clipx-app are not reachable from PATH.
 
-Var ClipxWantSend
-Var ClipxWantCli
+!include Sections.nsh
+
+Var ClipxSend
+Var ClipxCli
 
 !define CLIPX_REG_KEY "Software\godiegh\Clipx"
 
-!macro NSIS_HOOK_POSTINSTALL
+; ---- user PATH helpers (registry value stays unexpanded, REG_EXPAND_SZ) ----
+!macro CLIPX_PATH_ADD
+  nsExec::ExecToLog `powershell -NoProfile -ExecutionPolicy Bypass -Command "$$d='$INSTDIR\cli'; $$k=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment',$$true); $$p=[string]$$k.GetValue('Path','',[Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames); $$a=@($$p -split ';' | Where-Object { $$_ -and ($$_ -ne $$d) }); $$k.SetValue('Path',(($$a+$$d) -join ';'),[Microsoft.Win32.RegistryValueKind]::ExpandString); $$k.Close()"`
+  Pop $0
+  System::Call 'user32::SendMessageTimeoutW(p 0xffff, i 0x1A, p 0, w "Environment", i 2, i 5000, *p .r0)'
+!macroend
 
-  ; ---- ask (or recall) ----
-  ReadRegStr $ClipxWantSend HKCU "${CLIPX_REG_KEY}" "SendWithClipx"
-  ${If} $ClipxWantSend == ""
-    MessageBox MB_YESNO|MB_ICONQUESTION "Add $\"Send with ClipX$\" to the Explorer right-click menu?$\r$\n$\r$\n(Installs clipx-send.exe)" /SD IDYES IDYES clipx_send_yes IDNO clipx_send_no
-    clipx_send_yes:
-      StrCpy $ClipxWantSend "1"
-      Goto clipx_send_done
-    clipx_send_no:
-      StrCpy $ClipxWantSend "0"
-    clipx_send_done:
-    WriteRegStr HKCU "${CLIPX_REG_KEY}" "SendWithClipx" "$ClipxWantSend"
-  ${EndIf}
+!macro CLIPX_PATH_REMOVE
+  nsExec::ExecToLog `powershell -NoProfile -ExecutionPolicy Bypass -Command "$$d='$INSTDIR\cli'; $$k=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment',$$true); $$p=[string]$$k.GetValue('Path','',[Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames); $$a=@($$p -split ';' | Where-Object { $$_ -and ($$_ -ne $$d) }); $$k.SetValue('Path',($$a -join ';'),[Microsoft.Win32.RegistryValueKind]::ExpandString); $$k.Close()"`
+  Pop $0
+  System::Call 'user32::SendMessageTimeoutW(p 0xffff, i 0x1A, p 0, w "Environment", i 2, i 5000, *p .r0)'
+!macroend
 
-  ReadRegStr $ClipxWantCli HKCU "${CLIPX_REG_KEY}" "Cli"
-  ${If} $ClipxWantCli == ""
-    MessageBox MB_YESNO|MB_ICONQUESTION "Install the clipx command-line tool and add it to your PATH?$\r$\n$\r$\n(Only the clipx command is exposed; the other ClipX programs stay off PATH.)" /SD IDNO IDYES clipx_cli_yes IDNO clipx_cli_no
-    clipx_cli_yes:
-      StrCpy $ClipxWantCli "1"
-      Goto clipx_cli_done
-    clipx_cli_no:
-      StrCpy $ClipxWantCli "0"
-    clipx_cli_done:
-    WriteRegStr HKCU "${CLIPX_REG_KEY}" "Cli" "$ClipxWantCli"
-  ${EndIf}
+; ---- components: sections, descriptions and the two helper functions ----
+; Inserted by the template right after Section Install, so the section
+; indexes (${SecClipx...}) exist for the functions below. The functions are
+; called from .onInit and from NSIS_HOOK_POSTINSTALL (forward Calls are fine).
+!macro NSIS_HOOK_COMPONENTS
 
-  ; ---- Send with ClipX ----
-  ${If} $ClipxWantSend == "1"
-    WriteRegStr HKCU "Software\Classes\*\shell\ClipX" "" "Send with ClipX"
-    WriteRegStr HKCU "Software\Classes\*\shell\ClipX" "Icon" "$INSTDIR\clipx-app.exe,0"
-    WriteRegStr HKCU "Software\Classes\*\shell\ClipX\command" "" '"$INSTDIR\clipx-send.exe" "%1"'
-  ${Else}
-    Delete "$INSTDIR\clipx-send.exe"
-    DeleteRegKey HKCU "Software\Classes\*\shell\ClipX"
-  ${EndIf}
+  ; Empty on purpose: these sections only carry the checkbox, the work is done
+  ; in ClipxApplyComponents.
+  Section "Send with ClipX (Explorer right-click)" SecClipxSend
+  SectionEnd
 
-  ; ---- clipx CLI + PATH shim ----
-  ${If} $ClipxWantCli == "1"
-    CreateDirectory "$INSTDIR\cli"
-    FileOpen $0 "$INSTDIR\cli\clipx.cmd" w
-    FileWrite $0 "@echo off$\r$\n"
-    FileWrite $0 '"%~dp0..\clipx.exe" %*$\r$\n'
-    FileClose $0
-    ; Add $INSTDIR\cli to the user PATH (registry, unexpanded, kept as REG_EXPAND_SZ).
-    nsExec::ExecToLog `powershell -NoProfile -ExecutionPolicy Bypass -Command "$$d='$INSTDIR\cli'; $$k=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment',$$true); $$p=[string]$$k.GetValue('Path','',[Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames); $$a=@($$p -split ';' | Where-Object { $$_ -and ($$_ -ne $$d) }); $$k.SetValue('Path',(($$a+$$d) -join ';'),[Microsoft.Win32.RegistryValueKind]::ExpandString); $$k.Close()"`
+  Section /o "clipx command-line tool" SecClipxCli
+  SectionEnd
+
+  !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
+    !insertmacro MUI_DESCRIPTION_TEXT ${SecClipxMain} "The ClipX app and its background service. Always installed."
+    !insertmacro MUI_DESCRIPTION_TEXT ${SecClipxSend} "Adds $\"Send with ClipX$\" to the Explorer right-click menu (installs clipx-send.exe)."
+    !insertmacro MUI_DESCRIPTION_TEXT ${SecClipxCli} "Installs the clipx command and adds it to your PATH. Only clipx is exposed; the other ClipX programs stay off PATH."
+  !insertmacro MUI_FUNCTION_DESCRIPTION_END
+
+  ; Called from .onInit: lock the required section, then preselect the optional
+  ; ones from the previous install, then apply command-line overrides.
+  Function ClipxInitComponents
+    Push $0
+
+    !insertmacro SelectSection ${SecClipxMain}
+    !insertmacro SetSectionFlag ${SecClipxMain} ${SF_RO}
+
+    ReadRegStr $0 HKCU "${CLIPX_REG_KEY}" "SendWithClipx"
+    ${If} $0 == "1"
+      !insertmacro SelectSection ${SecClipxSend}
+    ${ElseIf} $0 == "0"
+      !insertmacro UnselectSection ${SecClipxSend}
+    ${EndIf}
+
+    ReadRegStr $0 HKCU "${CLIPX_REG_KEY}" "Cli"
+    ${If} $0 == "1"
+      !insertmacro SelectSection ${SecClipxCli}
+    ${ElseIf} $0 == "0"
+      !insertmacro UnselectSection ${SecClipxCli}
+    ${EndIf}
+
+    ${GetOptions} $CMDLINE "/NOSEND" $0
+    ${IfNot} ${Errors}
+      !insertmacro UnselectSection ${SecClipxSend}
+    ${EndIf}
+
+    ${GetOptions} $CMDLINE "/CLI" $0
+    ${IfNot} ${Errors}
+      !insertmacro SelectSection ${SecClipxCli}
+    ${EndIf}
+
     Pop $0
-    System::Call 'user32::SendMessageTimeoutW(p 0xffff, i 0x1A, p 0, w "Environment", i 2, i 5000, *p .r0)'
-  ${Else}
-    Delete "$INSTDIR\clipx.exe"
-  ${EndIf}
+  FunctionEnd
 
+  ; Called from NSIS_HOOK_POSTINSTALL (inside Section Install, after the
+  ; template copied every externalBin).
+  Function ClipxApplyComponents
+    Push $0
+
+    SectionGetFlags ${SecClipxSend} $0
+    IntOp $ClipxSend $0 & ${SF_SELECTED}
+    SectionGetFlags ${SecClipxCli} $0
+    IntOp $ClipxCli $0 & ${SF_SELECTED}
+
+    ; ---- Send with ClipX ----
+    ${If} $ClipxSend = 1
+      WriteRegStr HKCU "Software\Classes\*\shell\ClipX" "" "Send with ClipX"
+      WriteRegStr HKCU "Software\Classes\*\shell\ClipX" "Icon" "$INSTDIR\clipx-app.exe,0"
+      WriteRegStr HKCU "Software\Classes\*\shell\ClipX\command" "" '"$INSTDIR\clipx-send.exe" "%1"'
+    ${Else}
+      Delete "$INSTDIR\clipx-send.exe"
+      DeleteRegKey HKCU "Software\Classes\*\shell\ClipX"
+    ${EndIf}
+
+    ; ---- clipx CLI + PATH shim ----
+    ${If} $ClipxCli = 1
+      CreateDirectory "$INSTDIR\cli"
+      FileOpen $0 "$INSTDIR\cli\clipx.cmd" w
+      FileWrite $0 "@echo off$\r$\n"
+      FileWrite $0 '"%~dp0..\clipx.exe" %*$\r$\n'
+      FileClose $0
+      !insertmacro CLIPX_PATH_ADD
+    ${Else}
+      ; Deselected on a reinstall: undo an earlier CLI install (only touch the
+      ; PATH when our shim is there, so a fresh install never rewrites it).
+      ${If} ${FileExists} "$INSTDIR\cli\clipx.cmd"
+        !insertmacro CLIPX_PATH_REMOVE
+        Delete "$INSTDIR\cli\clipx.cmd"
+        RMDir "$INSTDIR\cli"
+      ${EndIf}
+      Delete "$INSTDIR\clipx.exe"
+    ${EndIf}
+
+    ; Remember the choices for the next update / reinstall.
+    WriteRegStr HKCU "${CLIPX_REG_KEY}" "SendWithClipx" "$ClipxSend"
+    WriteRegStr HKCU "${CLIPX_REG_KEY}" "Cli" "$ClipxCli"
+
+    Pop $0
+  FunctionEnd
+
+!macroend
+
+
+!macro NSIS_HOOK_POSTINSTALL
+  Call ClipxApplyComponents
 !macroend
 
 
@@ -74,14 +154,20 @@ Var ClipxWantCli
   ; Explorer integration
   DeleteRegKey HKCU "Software\Classes\*\shell\ClipX"
 
-  ; Remove the shim directory from the user PATH, then delete it.
-  nsExec::ExecToLog `powershell -NoProfile -ExecutionPolicy Bypass -Command "$$d='$INSTDIR\cli'; $$k=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment',$$true); $$p=[string]$$k.GetValue('Path','',[Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames); $$a=@($$p -split ';' | Where-Object { $$_ -and ($$_ -ne $$d) }); $$k.SetValue('Path',($$a -join ';'),[Microsoft.Win32.RegistryValueKind]::ExpandString); $$k.Close()"`
-  Pop $0
-  System::Call 'user32::SendMessageTimeoutW(p 0xffff, i 0x1A, p 0, w "Environment", i 2, i 5000, *p .r0)'
-  Delete "$INSTDIR\cli\clipx.cmd"
-  RMDir "$INSTDIR\cli"
+  ; Remove the shim directory from the user PATH, then delete it. Only when our
+  ; shim exists, so a CLI-less install never rewrites the user's Path.
+  ${If} ${FileExists} "$INSTDIR\cli\clipx.cmd"
+    !insertmacro CLIPX_PATH_REMOVE
+    Delete "$INSTDIR\cli\clipx.cmd"
+    RMDir "$INSTDIR\cli"
+  ${EndIf}
 
-  ; Forget remembered component choices
-  DeleteRegKey HKCU "${CLIPX_REG_KEY}"
+  ; Forget the remembered component choices only on a real uninstall with
+  ; "delete app data" ticked (same rule the template uses for its own keys), so
+  ; "uninstall before installing" during an upgrade keeps the preselection.
+  ${If} $DeleteAppDataCheckboxState = 1
+  ${AndIf} $UpdateMode <> 1
+    DeleteRegKey HKCU "${CLIPX_REG_KEY}"
+  ${EndIf}
 
 !macroend
