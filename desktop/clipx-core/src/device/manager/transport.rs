@@ -26,7 +26,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
         tokio::spawn(async move {
             match reply_rx.await {
                 Ok(true) => {
-                    tracing::debug!(%device_id, "peer message queued for transport");
+                    tracing::trace!(%device_id, "peer message queued for transport");
                 }
                 Ok(false) => {
                     tracing::warn!(%device_id, "transport rejected peer message");
