@@ -577,6 +577,7 @@ impl Transport {
                     return;
                 }
             };
+            let _ = stream.set_nodelay(true);
             tracing::debug!(%device_id, %addr, tcp_connect_us = tcp_started.elapsed().as_micros() as u64, "outbound TCP connection established");
             let ws_started = Instant::now();
             let ws = match client_async(format!("ws://{addr}/"), stream).await {
@@ -622,6 +623,7 @@ impl Transport {
             return;
         };
 
+        let _ = stream.set_nodelay(true);
         tokio::spawn(async move {
             let _permit = permit;
             let handshake_started = Instant::now();
