@@ -1,5 +1,6 @@
 package com.godiegh.clipx.ui
 
+import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -101,11 +102,14 @@ import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.ui.draw.rotate
+import com.godiegh.clipx.SendPhase
 
 @Composable
 fun DevicesScreen(
@@ -973,7 +977,8 @@ fun SendScreen(
     onClearWrittenText: () -> Unit,
     onSendText: (String) -> Unit,
     onPickFiles: () -> Unit,
-    onRemovePendingFile: (Int) -> Unit,
+    onRemovePendingFile: (Uri) -> Unit,
+    onRetryFile: (Uri) -> Unit,
     onSend: (SystemClipboardItem?) -> Unit,
     onSendFiles: () -> Unit,
     sendingFiles: Boolean,
@@ -997,7 +1002,8 @@ fun SendScreen(
     val writtenTextReady = writtenText != null
     val contentReady = clipboardReady || writtenTextReady
 
-    val readyCount = (if (contentReady) 1 else 0) + pendingFiles.size
+    val sendableFiles = pendingFiles.count { it.phase == null || it.phase == SendPhase.FAILED }
+    val readyCount = (if (contentReady) 1 else 0) + sendableFiles
     val canSend = connectedDeviceCount > 0 && readyCount > 0 && !editingText
 
     val palette = LocalClipxPalette.current
@@ -1276,43 +1282,12 @@ fun SendScreen(
                     }
                 }
             } else {
-                items(pendingFiles.indices.toList(), key = { it }) { index ->
-                    val file = pendingFiles[index]
-                    GlassCard(modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(
-                                Icons.AutoMirrored.Filled.InsertDriveFile,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(21.dp)
-                            )
-                            Spacer(Modifier.width(11.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    file.name,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    style = MaterialTheme.typography.bodyMedium
-                                )
-                                Text(
-                                    "${file.mimeType}  ·  ${formatFileSize(file.size)}",
-                                    color = palette.mutedText,
-                                    style = MaterialTheme.typography.labelSmall
-                                )
-                            }
-                            IconButton(onClick = { onRemovePendingFile(index) }) {
-                                Icon(
-                                    Icons.Filled.Clear,
-                                    contentDescription = "Remove ${file.name}",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
+                items(pendingFiles, key = { it.uri.toString() }) { file ->   // stable keys: rows leave out of order
+                    PendingFileRow(
+                        file = file,
+                        onRemove = { onRemovePendingFile(file.uri) },
+                        onRetry = { onRetryFile(file.uri) },
+                    )
                 }
             }
 
@@ -1397,6 +1372,61 @@ fun SendScreen(
                     Spacer(Modifier.width(7.dp))
                     Text(if (sendingFiles) "Preparing…" else "Send")
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PendingFileRow(file: OutgoingFile, onRemove: () -> Unit, onRetry: () -> Unit) {
+    val palette = LocalClipxPalette.current
+    val failed = file.phase == SendPhase.FAILED
+    val big = file.size > 20L * 1024 * 1024          // small files finish too fast to be worth a bar
+    val accent = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+    val busy = file.phase != null && !failed
+
+    GlassCard(modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp)) {
+        Column(Modifier.fillMaxWidth()) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Icon(
+                    if (failed) Icons.Filled.ErrorOutline else Icons.AutoMirrored.Filled.InsertDriveFile,
+                    contentDescription = null, tint = accent, modifier = Modifier.size(21.dp),
+                )
+                Spacer(Modifier.width(11.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        file.name, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        when (file.phase) {
+                            null -> "${file.mimeType}  ·  ${formatFileSize(file.size)}"
+                            SendPhase.QUEUED -> "Waiting for its turn…"
+                            SendPhase.PREPARING ->
+                                if (big) "Getting ready… ${((file.progress ?: 0f) * 100).toInt()}%  ·  large files take a moment"
+                                else "Getting ready…"
+                            SendPhase.OFFERING -> "Sending offer…"
+                            SendPhase.FAILED -> file.error ?: "Couldn't prepare this file"
+                        },
+                        color = if (failed) MaterialTheme.colorScheme.error else palette.mutedText,
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
+                if (failed) TextButton(onClick = onRetry) { Text("Retry") }
+                IconButton(onClick = onRemove, enabled = file.phase != SendPhase.OFFERING) {
+                    Icon(
+                        Icons.Filled.Clear,
+                        contentDescription = if (busy) "Cancel ${file.name}" else "Remove ${file.name}",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            if (file.phase == SendPhase.PREPARING && big) {
+                Spacer(Modifier.height(8.dp))
+                val p = file.progress
+                if (p != null) LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
+                else LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
         }
     }

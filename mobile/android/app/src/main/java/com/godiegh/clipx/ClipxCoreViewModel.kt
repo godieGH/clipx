@@ -24,6 +24,9 @@ import androidx.core.net.toUri
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 /**
  * View model that exposes Clipx core state to the Android Compose UI.
@@ -74,8 +77,8 @@ class ClipxCoreViewModel(
         private set
     var refreshing by androidx.compose.runtime.mutableStateOf(false)
         private set
-    var sendingFiles by androidx.compose.runtime.mutableStateOf(false)
-        private set
+    val sendingFiles: Boolean
+        get() = pendingFiles.any { it.phase != null && it.phase != SendPhase.FAILED }
 
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 16)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
@@ -414,7 +417,6 @@ class ClipxCoreViewModel(
 
     fun openSharedSync() { sharedSyncRequested = true }
     fun consumeSharedSyncRequest() { sharedSyncRequested = false }
-    fun removePendingFile(index: Int) { pendingFiles = pendingFiles.filterIndexed { i, _ -> i != index } }
 
     fun connectedDeviceCount(): Int = pairedDevices.count { it.status == ConnectionStatus.CONNECTED }
 
@@ -471,55 +473,113 @@ class ClipxCoreViewModel(
         }
     }
 
+    private val sendJobs = mutableMapOf<Uri, Job>()
+    private var batchOffered = 0
+
+    private fun updateFile(uri: Uri, block: (OutgoingFile) -> OutgoingFile) {
+        pendingFiles = pendingFiles.map { if (it.uri == uri) block(it) else it }
+    }
+
+    // By uri, not index: rows now leave the list in any order.
+    fun removePendingFile(uri: Uri) {
+        sendJobs.remove(uri)?.cancel()   // stops the copy mid-way, the finally in sendUriAsFile deletes the partial
+        pendingFiles = pendingFiles.filterNot { it.uri == uri }
+    }
+
     fun sendPendingFiles(context: Context, onDone: () -> Unit = {}) {
-        if (sendingFiles) return
-        if (pendingFiles.isEmpty()) { emitMessage("Select at least one file"); return }
         if (connectedDeviceCount() == 0) { emitMessage("No connected devices"); return }
-        val files = pendingFiles
-        sendingFiles = true
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            val results = files.map { file ->
-                async {
-                    sendGate.withPermit {
-                        try {
-                    sendUriAsFile(context, file.uri, file.name, file.mimeType)
-                            file to null
-                        } catch (e: kotlinx.coroutines.CancellationException) {
-                            throw e // never swallow cancellation
-                        } catch (e: Exception) {
-                            file to (e.message ?: "Could not send ${file.name}")
-                        }
+        val todo = pendingFiles.filter { it.phase == null || it.phase == SendPhase.FAILED }
+        if (todo.isEmpty()) { emitMessage("Select at least one file"); return }
+        todo.forEach { startSend(context, it.uri, onDone) }
+    }
+
+    fun retrySend(context: Context, uri: Uri) {
+        if (connectedDeviceCount() == 0) { emitMessage("No connected devices"); return }
+        startSend(context, uri)
+    }
+
+    private fun startSend(context: Context, uri: Uri, onDone: () -> Unit = {}) {
+        if (sendJobs[uri]?.isActive == true) return
+        updateFile(uri) { it.copy(phase = SendPhase.QUEUED, progress = null, error = null) }
+        sendJobs[uri] = viewModelScope.launch {   // Main: every state write happens on one thread
+            try {
+                sendGate.withPermit {
+                    val file = pendingFiles.firstOrNull { it.uri == uri } ?: return@launch
+                    updateFile(uri) { it.copy(phase = SendPhase.PREPARING, progress = 0f) }
+                    withContext(Dispatchers.IO) {
+                        sendUriAsFile(
+                            context, file.uri, file.name, file.mimeType, file.size,
+                            onProgress = { p -> withContext(Dispatchers.Main) { updateFile(uri) { it.copy(progress = p) } } },
+                            onOffering = { withContext(Dispatchers.Main) { updateFile(uri) { it.copy(phase = SendPhase.OFFERING) } } },
+                        )
                     }
                 }
-            }.awaitAll()
-
-            val sentUris = results.filter { it.second == null }.map { it.first.uri }.toSet()
-            val failures = results.filter { it.second != null }
-            withContext(kotlinx.coroutines.Dispatchers.Main) {
-                // Remove only what was sent; failed files stay selected so the user can retry.
-                pendingFiles = pendingFiles.filterNot { it.uri in sentUris }
-                if (failures.isEmpty()) {
-                    emitMessage("${sentUris.size} file${if (sentUris.size == 1) "" else "s"} offered")
-                    onDone()
-                } else {
-                    emitMessage("${failures.size} file${if (failures.size == 1) "" else "s"} failed: ${failures.first().second}")
-                }
-                sendingFiles = false
+                pendingFiles = pendingFiles.filterNot { it.uri == uri }   // offered: leaves the panel now
+                batchOffered++
+                onFileSettled(onDone)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                updateFile(uri) { it.copy(phase = SendPhase.FAILED, error = e.message ?: "Couldn't prepare this file") }
+                onFileSettled(onDone)
+            } finally {
+                sendJobs.remove(uri)
             }
         }
     }
 
-    private suspend fun sendUriAsFile(context: Context, uri: android.net.Uri, name: String, mimeType: String) {
+    // Runs when a file finishes or fails. Only the last one in flight reports.
+    private fun onFileSettled(onDone: () -> Unit) {
+        if (sendingFiles) return
+        val failed = pendingFiles.count { it.phase == SendPhase.FAILED }
+        if (failed > 0) {
+            emitMessage("$failed file${if (failed == 1) "" else "s"} couldn't be prepared. Tap Retry.")
+        } else if (batchOffered > 0) {
+            emitMessage("$batchOffered file${if (batchOffered == 1) "" else "s"} offered")
+        }
+        batchOffered = 0
+        if (failed == 0 && pendingFiles.isEmpty()) onDone()
+    }
+
+    private suspend fun sendUriAsFile(
+        context: Context,
+        uri: Uri,
+        name: String,
+        mimeType: String,
+        size: Long = 0L,
+        onProgress: suspend (Float) -> Unit = {},
+        onOffering: suspend () -> Unit = {},
+    ) {
         val service = bridge ?: error("Clipx core is not ready")
         val stagedDir = java.io.File(context.cacheDir, "clipx-outgoing").apply { mkdirs() }
         val staged = java.io.File(stagedDir, java.util.UUID.randomUUID().toString())
         try {
-            context.contentResolver.openInputStream(uri)?.use { input ->
-                staged.outputStream().use { output -> input.copyTo(output, 256 * 1024) }
-            } ?: error("Unable to read $name")
-            service.sendTempFilePath(name, mimeType, staged.absolutePath)
+            val copyTime = kotlin.time.measureTime {
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    staged.outputStream().use { output ->
+                        val buf = ByteArray(256 * 1024)
+                        var done = 0L
+                        var lastPct = -1
+                        while (true) {
+                            currentCoroutineContext().ensureActive()   // this is what makes X stop the copy
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            output.write(buf, 0, n)
+                            done += n
+                            if (size > 0) {
+                                val pct = (done * 100 / size).toInt()
+                                if (pct != lastPct) { lastPct = pct; onProgress(pct / 100f) }
+                            }
+                        }
+                    }
+                } ?: error("Unable to read $name")
+            }
+            android.util.Log.d("elapsed-time", "copy to cache: $copyTime ($name, $size bytes)")
+            onOffering()
+            val elapsed = kotlin.time.measureTime { service.sendTempFilePath(name, mimeType, staged.absolutePath) }
+            android.util.Log.d("elapsed-time", "time elapsed: $elapsed")
         } finally {
-            staged.delete()
+            staged.delete()   // canceled or failed: the partial copy goes away
         }
     }
 

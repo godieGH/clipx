@@ -80,9 +80,14 @@ data class SystemClipboardItem(
     val canSend: Boolean get() = isText || isImage || isFile
 }
 
+enum class SendPhase { QUEUED, PREPARING, OFFERING, FAILED }
+
 data class OutgoingFile(
     val uri: android.net.Uri,
     val name: String,
     val mimeType: String,
     val size: Long,
+    val phase: SendPhase? = null,   // null = selected, not sent yet
+    val progress: Float? = null,    // 0..1 while PREPARING
+    val error: String? = null,
 )

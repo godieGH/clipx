@@ -195,6 +195,7 @@ fun ClipxApp(viewModel: ClipxCoreViewModel) {
                                     pickFiles.launch(arrayOf("*/*"))
                                 },
                                 onRemovePendingFile = viewModel::removePendingFile,
+                                onRetryFile = { uri -> viewModel.retrySend(context, uri) },
                                 onSend = { item ->
                                     viewModel.sendSelectedClipboardItem(item, context)
                                 },
