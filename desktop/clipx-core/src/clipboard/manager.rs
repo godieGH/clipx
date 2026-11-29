@@ -1690,7 +1690,6 @@ fn files_equal(a: &Path, b: &Path) -> std::io::Result<bool> {
     }
 }
 
-
 /// Whether hard links work inside `dir`. Android's SELinux policy denies them for app
 /// processes (EACCES), so on those devices dedup can never succeed and the byte-compare
 /// in find_identical_offer would be wasted work. Probed once per process.
