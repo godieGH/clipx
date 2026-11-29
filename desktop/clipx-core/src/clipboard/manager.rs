@@ -6,6 +6,7 @@ use crate::notification::{
 };
 use crate::platform::ClipboardSink;
 use crate::platform::CoreEvent;
+use std::sync::OnceLock;
 use std::{
     collections::{VecDeque, hash_map::DefaultHasher},
     fs,
@@ -1340,8 +1341,23 @@ fn stage_blob(
     size: u64,
     take_ownership: bool,
 ) -> Result<StageHow, String> {
-    let linked = find_identical_offer(files_dir, source, size)
-        .is_some_and(|existing| fs::hard_link(files_dir.join(existing), destination).is_ok());
+    let span = tracing::debug_span!("elapsed-time");
+    let _guard = span.enter();
+    let t = std::time::Instant::now();
+    let linked = hard_links_supported(files_dir)
+        && find_identical_offer(files_dir, source, size).is_some_and(|existing| {
+            match fs::hard_link(files_dir.join(&existing), destination) {
+                Ok(()) => true,
+                Err(e) => {
+                    tracing::debug!(error = %e, "hard_link to identical offer failed, staging normally");
+                    false
+                }
+            }
+        });
+    tracing::debug!(
+        elapsed_after_identical_offer_us = t.elapsed().as_micros(),
+        "after find_identical_offer(..)"
+    );
     if linked {
         tracing::trace!(
             bytes = size,
@@ -1672,6 +1688,25 @@ fn files_equal(a: &Path, b: &Path) -> std::io::Result<bool> {
             return Ok(true);
         }
     }
+}
+
+
+/// Whether hard links work inside `dir`. Android's SELinux policy denies them for app
+/// processes (EACCES), so on those devices dedup can never succeed and the byte-compare
+/// in find_identical_offer would be wasted work. Probed once per process.
+fn hard_links_supported(dir: &Path) -> bool {
+    static SUPPORTED: OnceLock<bool> = OnceLock::new();
+    *SUPPORTED.get_or_init(|| {
+        let a = dir.join(".linkprobe-a");
+        let b = dir.join(".linkprobe-b");
+        let _ = fs::remove_file(&a);
+        let _ = fs::remove_file(&b);
+        let ok = fs::write(&a, b"x").is_ok() && fs::hard_link(&a, &b).is_ok();
+        let _ = fs::remove_file(&a);
+        let _ = fs::remove_file(&b);
+        tracing::debug!(supported = ok, "hard link probe");
+        ok
+    })
 }
 
 #[cfg(test)]
