@@ -21,6 +21,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.time.Duration.Companion.milliseconds
 import androidx.core.net.toUri
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.sync.withPermit
 
 /**
  * View model that exposes Clipx core state to the Android Compose UI.
@@ -79,6 +82,10 @@ class ClipxCoreViewModel(
 
     private var bridge: BridgeService? = null
     private var scanJob: Job? = null
+
+    // Max files being copied/offered at once. Flash storage gets slower with many
+    // parallel big copies, and each in-flight file temporarily needs its own space.
+    private val sendGate = kotlinx.coroutines.sync.Semaphore(3)
 
     init {
         viewModelScope.launch {
@@ -465,20 +472,38 @@ class ClipxCoreViewModel(
     }
 
     fun sendPendingFiles(context: Context, onDone: () -> Unit = {}) {
+        if (sendingFiles) return
         if (pendingFiles.isEmpty()) { emitMessage("Select at least one file"); return }
         if (connectedDeviceCount() == 0) { emitMessage("No connected devices"); return }
         val files = pendingFiles
         sendingFiles = true
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            var sent = 0
-            for (file in files) {
-                val result = runCatching {
+            val results = files.map { file ->
+                async {
+                    sendGate.withPermit {
+                        try {
                     sendUriAsFile(context, file.uri, file.name, file.mimeType)
+                            file to null
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e // never swallow cancellation
+                        } catch (e: Exception) {
+                            file to (e.message ?: "Could not send ${file.name}")
+                        }
+                    }
                 }
-                if (result.isSuccess) sent++ else { withContext(kotlinx.coroutines.Dispatchers.Main) { emitMessage(result.exceptionOrNull()?.message ?: "Could not send ${file.name}") }; break }
-            }
+            }.awaitAll()
+
+            val sentUris = results.filter { it.second == null }.map { it.first.uri }.toSet()
+            val failures = results.filter { it.second != null }
             withContext(kotlinx.coroutines.Dispatchers.Main) {
-                if (sent == files.size) { pendingFiles = emptyList(); emitMessage("${sent} file${if (sent == 1) "" else "s"} offered"); onDone() }
+                // Remove only what was sent; failed files stay selected so the user can retry.
+                pendingFiles = pendingFiles.filterNot { it.uri in sentUris }
+                if (failures.isEmpty()) {
+                    emitMessage("${sentUris.size} file${if (sentUris.size == 1) "" else "s"} offered")
+                    onDone()
+                } else {
+                    emitMessage("${failures.size} file${if (failures.size == 1) "" else "s"} failed: ${failures.first().second}")
+                }
                 sendingFiles = false
             }
         }
