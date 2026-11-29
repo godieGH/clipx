@@ -13,7 +13,7 @@
     "pretauri:dev": "pnpm manage:tauri --sync-icons",
     "tauri:dev": "tauri dev",
     "pretauri:build": "pnpm manage:tauri --sync-icons",
-    "tauri:build": "tauri build",
+    "tauri:build": "tauri build --no-bundle",
     "prerelease": "pnpm manage:tauri --sync-icons --installer-images",
     "release": "tauri build --config src-tauri/tauri.release.conf.json"
   },
