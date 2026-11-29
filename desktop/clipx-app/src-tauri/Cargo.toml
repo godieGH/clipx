@@ -28,7 +28,10 @@ directories = "6.0.0"
 
 # local deps
 clipx = { workspace = true }
-windows-sys = { version = "0.61.2", features = ["Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61.2", features = [
+  "Win32_UI_WindowsAndMessaging",
+  "Win32_System_Diagnostics_Debug",
+] }
 rfd = "0.16"
 
 [target."cfg(windows)".dependencies]

@@ -439,6 +439,7 @@ pub fn run() {
             notification_center::nc_reveal_download,
             notification_center::nc_badge,
             notification_center::nc_refresh_transfers,
+            notification_center::nc_play_sound,
         ])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {

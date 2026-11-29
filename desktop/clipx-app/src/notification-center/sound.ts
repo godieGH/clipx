@@ -1,7 +1,21 @@
+import { invoke } from "@tauri-apps/api/core";
+
 let ctx: AudioContext | null = null;
 
-/** Short two-note chime for a new notification. */
+/**
+ * The system's notification sound when it can be played; otherwise the app's
+ * own two-note chime.
+ */
 export function playChime(): void {
+  invoke<boolean>("nc_play_sound")
+    .then((played) => {
+      if (!played) playFallbackChime();
+    })
+    .catch(playFallbackChime);
+}
+
+/** Short two-note chime, generated in the webview. Needs no files or system support. */
+function playFallbackChime(): void {
   try {
     const audio = (ctx ??= new AudioContext());
     if (audio.state === "suspended") void audio.resume();

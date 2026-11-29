@@ -529,3 +529,51 @@ pub async fn nc_refresh_transfers(
     nc.changed();
     Ok(())
 }
+
+/// Plays the OS's own notification sound. Returns whether the system played it,
+/// so the window can fall back to its own chime when it didn't.
+#[tauri::command]
+pub async fn nc_play_sound() -> bool {
+    tauri::async_runtime::spawn_blocking(play_system_sound)
+        .await
+        .unwrap_or(false)
+}
+
+#[cfg(windows)]
+fn play_system_sound() -> bool {
+    use windows_sys::Win32::System::Diagnostics::Debug::MessageBeep;
+    use windows_sys::Win32::UI::WindowsAndMessaging::MB_ICONASTERISK;
+    // The sound the user has set for "Asterisk" in their Windows sound scheme.
+    unsafe { MessageBeep(MB_ICONASTERISK) != 0 }
+}
+
+#[cfg(target_os = "macos")]
+fn play_system_sound() -> bool {
+    run_player("afplay", &["/System/Library/Sounds/Glass.aiff"])
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn play_system_sound() -> bool {
+    // The freedesktop sound theme, so it follows the user's desktop theme.
+    run_player("canberra-gtk-play", &["-i", "message-new-instant"])
+        || run_player(
+            "paplay",
+            &["/usr/share/sounds/freedesktop/stereo/message.oga"],
+        )
+}
+
+#[cfg(not(any(windows, unix)))]
+fn play_system_sound() -> bool {
+    false
+}
+
+/// Runs a player to the end; true only if it started and exited successfully.
+#[cfg(unix)]
+fn run_player(program: &str, args: &[&str]) -> bool {
+    std::process::Command::new(program)
+        .args(args)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
