@@ -141,6 +141,33 @@ export function transferSubtitle(t: TransferView): string {
   return [who, transferStatusText(t), size].filter(Boolean).join("  •  ");
 }
 
+export function formatDuration(totalSeconds: number): string {
+  const s = Math.max(1, Math.ceil(totalSeconds));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ${String(s % 60).padStart(2, "0")}s`;
+  const h = Math.floor(m / 60);
+  return `${h}h ${String(m % 60).padStart(2, "0")}m`;
+}
+
+/** Only a transfer that is actually moving data has a speed or an ETA. */
+function isMoving(t: TransferView): boolean {
+  return t.state === "receiving" || t.state === "sending";
+}
+
+export function transferEta(t: TransferView): string {
+  if (!isMoving(t)) return "";
+  const remaining = t.total - t.done;
+  if (t.total <= 0 || remaining <= 0) return "";
+  if (t.speedBps <= 0) return "Calculating…";
+  return `~ ${formatDuration(remaining / t.speedBps)} left`;
+}
+
+export function transferSpeed(t: TransferView): string {
+  if (!isMoving(t) || t.speedBps <= 0) return "";
+  return `${formatBytes(t.speedBps)}/s`;
+}
+
 export function splitByTab(items: AppNotification[]): {
   unread: AppNotification[];
   read: AppNotification[];

@@ -41,6 +41,7 @@ export interface TransferView {
   message: string;
   /** False when the other device is an older build that cannot pause or resume. */
   canPause: boolean;
+  speedBps: number;
 }
 
 export interface AppNotification {

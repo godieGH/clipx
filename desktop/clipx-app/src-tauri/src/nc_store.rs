@@ -73,6 +73,12 @@ pub struct TransferView {
     pub message: String,
     /// False when the other device is an older build that cannot pause or resume.
     pub can_pause: bool,
+    /// Smoothed bytes per second; 0 while unknown or not running.
+    pub speed_bps: u64,
+    #[serde(skip)]
+    sample_ms: u64,
+    #[serde(skip)]
+    sample_done: u64,
 }
 
 impl TransferView {
@@ -84,6 +90,39 @@ impl TransferView {
             self.state.as_str(),
             "requesting" | "receiving" | "sending" | "saving" | "paused"
         )
+    }
+}
+
+impl TransferView {
+    fn is_moving(&self) -> bool {
+        matches!(self.state.as_str(), "receiving" | "sending")
+    }
+
+    /// Carries speed forward from the previous view of the same transfer.
+    fn apply_speed(&mut self, prev: Option<&TransferView>, now: u64) {
+        self.sample_ms = now;
+        self.sample_done = self.done;
+        self.speed_bps = 0;
+
+        let Some(p) = prev else { return };
+        if !self.is_moving() || !p.is_moving() || self.done < p.sample_done {
+            return; // not running, or a fresh attempt: start over
+        }
+        let dt = now.saturating_sub(p.sample_ms);
+        if dt < 500 {
+            // Too soon for a stable number: keep the old sample and speed.
+            self.sample_ms = p.sample_ms;
+            self.sample_done = p.sample_done;
+            self.speed_bps = p.speed_bps;
+            return;
+        }
+        let instant = (self.done - p.sample_done) * 1000 / dt;
+        // Smoothing (30% new, 70% old) so the number doesn't jitter.
+        self.speed_bps = if p.speed_bps == 0 {
+            instant
+        } else {
+            (instant * 3 + p.speed_bps * 7) / 10
+        };
     }
 }
 
@@ -294,7 +333,7 @@ impl Store {
     /// other side) has already ended it.
     pub fn on_transfer(&mut self, t: TransferIn, now: u64) {
         let id = transfer_id(&t.device_id, &t.file_id);
-        let view = TransferView {
+        let mut view = TransferView {
             device_id: t.device_id,
             device_name: t.device_name,
             file_id: t.file_id,
@@ -305,10 +344,14 @@ impl Store {
             state: t.state,
             message: t.message,
             can_pause: t.can_pause,
+            speed_bps: 0,
+            sample_ms: now,
+            sample_done: 0,
         };
         let cancelled = view.state == "cancelled";
         match self.find_mut(&id) {
             Some(n) => {
+                view.apply_speed(n.transfer.as_ref(), now);
                 n.transfer = Some(view);
                 n.updated_at_ms = now;
                 if cancelled {
@@ -319,6 +362,7 @@ impl Store {
                 }
             }
             None => {
+                view.apply_speed(None, now);
                 let mut n = Notification {
                     id,
                     kind: Kind::Transfer,
@@ -715,5 +759,16 @@ mod tests {
         assert_eq!(json[0]["createdAtMs"], 1_000);
         assert_eq!(json[0]["prompt"]["status"], "waiting");
         assert_eq!(json[0]["prompt"]["peerName"], "Pixel");
+    }
+
+    #[test]
+    fn speed_is_measured_between_events_and_reset_when_not_running() {
+        let mut s = Store::new();
+        let id = transfer_id("dev-a", "f1");
+        s.on_transfer(transfer("dev-a", "f1", "receiving", 0), 1_000);
+        s.on_transfer(transfer("dev-a", "f1", "receiving", 50), 2_000);
+        assert_eq!(s.get(&id).unwrap().transfer.as_ref().unwrap().speed_bps, 50);
+        s.on_transfer(transfer("dev-a", "f1", "paused", 50), 3_000);
+        assert_eq!(s.get(&id).unwrap().transfer.as_ref().unwrap().speed_bps, 0);
     }
 }

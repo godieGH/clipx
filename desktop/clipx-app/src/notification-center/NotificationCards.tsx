@@ -11,6 +11,8 @@ import {
   promptActions,
   promptBody,
   promptHeading,
+  transferEta,
+  transferSpeed,
   transferSubtitle,
 } from "./logic";
 import { TransferRing } from "./TransferRing";
@@ -171,6 +173,8 @@ function TransferCard({
   // An interrupted transfer is waiting for the other device, so it is dismissed
   // rather than cancelled; a transfer that is saving can do neither.
   const cancellable = isRunning(transfer) || transfer.state === "paused";
+  const eta = transferEta(transfer);
+  const speed = transferSpeed(transfer);
   return (
     <div className="nc-line">
       <TransferRing
@@ -184,6 +188,10 @@ function TransferCard({
           {transfer.fileName || "File"}
         </div>
         <div className="clip-meta">{transferSubtitle(transfer)}</div>
+        <div className="clip-meta clip-transfer-extra-info">
+          <div>{speed}</div>
+          <div>{eta}</div>
+        </div>
       </div>
       <div className="clip-actions">
         {canReveal(transfer) && (
