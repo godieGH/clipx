@@ -21,3 +21,5 @@ mobile/android/.idea/
 # personal issues-tool settings
 issues/config.local.toml
 __pycache__/
+
+*.log

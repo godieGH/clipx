@@ -87,13 +87,40 @@ impl DeviceIdentity {
                 let _ = fs::remove_file(&tmp);
 
                 let result = (|| -> std::io::Result<()> {
+                    // Write the full key to a tmp file first, so the real path never holds a partial key.
                     let mut f = fs::OpenOptions::new()
                         .write(true)
                         .create_new(true)
                         .open(&tmp)?;
                     f.write_all(&signing_key.to_bytes())?;
                     f.sync_all()?;
-                    fs::hard_link(&tmp, path) // atomic, fails if path already exists
+
+                    // Publish the tmp file at `path`. Prefer hard_link: it is atomic and fails with
+                    // AlreadyExists if `path` exists, so a racing instance's key is never overwritten.
+                    match fs::hard_link(&tmp, path) {
+                        Ok(()) => Ok(()),
+
+                        // Android's SELinux policy denies the `link` operation for app processes, even
+                        // inside the app's own data dir. It surfaces as EACCES/EPERM although the tmp
+                        // file above was written fine. Without this fallback, first run on Android
+                        // fails with "failed to create device identity ... Permission denied".
+                        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied
+                            || e.raw_os_error() == Some(1) /* EPERM */ => {
+                            tracing::warn!(error = %e, "hard_link not permitted, falling back to rename");
+
+                            // rename is atomic but silently replaces an existing file, so check first.
+                            // This is check-then-rename, so not race-free, but two simultaneous
+                            // first-run starts on one device are not expected.
+                            if path.exists() {
+                                // Same outcome as a lost hard_link race: the caller retries and loads it.
+                                Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists))
+                            } else {
+                                fs::rename(&tmp, path)
+                            }
+                        }
+
+                        Err(e) => Err(e),
+                    }
                 })();
                 let _ = fs::remove_file(&tmp);
 
