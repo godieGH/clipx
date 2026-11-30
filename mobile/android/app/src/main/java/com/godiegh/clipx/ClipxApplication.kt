@@ -87,6 +87,7 @@ class ClipxApplication : Application() {
             override fun onActivityStarted(activity: Activity) {
                 startedActivityCount++
                 isActivityVisible = startedActivityCount > 0
+                transferNotifications.hideLiveTransfers()
             }
 
             override fun onActivityResumed(activity: Activity) {
@@ -114,6 +115,7 @@ class ClipxApplication : Application() {
                  * UI no longer needs it.
                  */
                 if (startedActivityCount == 0) {
+                    transferNotifications.showLiveTransfers()
                     ClipxCoreForegroundService.stopIfNotNeeded(
                         activity.applicationContext,
                     )

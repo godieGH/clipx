@@ -20,6 +20,13 @@ class AndroidTransferNotificationController(private val context: Context) {
         context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
     private val titles = ConcurrentHashMap<String, String>()
 
+    private class Snapshot(
+        val deviceId: String, val deviceName: String, val canPause: Boolean,
+        val fileId: String, val fileName: String, val direction: String,
+        val done: Long, val total: Long, val state: String, val message: String,
+    )
+    private val latest = ConcurrentHashMap<String, Snapshot>()
+
     /**
      * One notification per transfer, not per file: an offer sent to several
      * devices is several transfers that must not share (and overwrite) one
@@ -62,6 +69,34 @@ class AndroidTransferNotificationController(private val context: Context) {
     }
 
     fun update(
+        deviceId: String, deviceName: String, canPause: Boolean, fileId: String,
+        fileName: String, direction: String, done: Long, total: Long,
+        state: String, message: String,
+    ) {
+        val key = transferKey(deviceId, fileId)
+        val live = state in setOf("requesting", "receiving", "sending", "saving", "paused")
+        if (live) latest[key] = Snapshot(deviceId, deviceName, canPause, fileId, fileName, direction, done, total, state, message)
+        else latest.remove(key)
+
+        val app = context.applicationContext as ClipxApplication
+        if (app.isActivityVisible) {
+            notificationManager.cancel(notificationId(deviceId, fileId))
+            if (!live) titles.remove(key)
+            return
+        }
+        post(deviceId, deviceName, canPause, fileId, fileName, direction, done, total, state, message)
+    }
+
+    fun showLiveTransfers() = latest.values.forEach {
+        post(it.deviceId, it.deviceName, it.canPause, it.fileId, it.fileName,
+            it.direction, it.done, it.total, it.state, it.message)
+    }
+
+    fun hideLiveTransfers() = latest.values.forEach {
+        notificationManager.cancel(notificationId(it.deviceId, it.fileId))
+    }
+
+    fun post(
         deviceId: String,
         deviceName: String,
         canPause: Boolean,

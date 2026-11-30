@@ -20,6 +20,8 @@ import android.widget.Toast
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlin.math.hypot
+import android.content.Intent
+import android.view.HapticFeedbackConstants
 
 /** Floating "tap to send" button. Call everything on the main thread. */
 class FloatingClipButtonController(
@@ -291,6 +293,14 @@ class FloatingClipButtonController(
     }
 
     private inner class DragTouchListener : View.OnTouchListener {
+        private var longPressed = false
+        private val longPressRunnable = Runnable {
+            if (!dragging && !busy) {
+                longPressed = true
+                root?.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                openApp()
+            }
+        }
         private var downRawX = 0f
         private var downRawY = 0f
         private var startX = 0
@@ -305,12 +315,17 @@ class FloatingClipButtonController(
                     downRawX = e.rawX; downRawY = e.rawY
                     startX = lp.x; startY = lp.y
                     dragging = false
+                    longPressed = false
+                    handler.postDelayed(longPressRunnable, ViewConfiguration.getLongPressTimeout().toLong())
                     return true
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = e.rawX - downRawX
                     val dy = e.rawY - downRawY
-                    if (!dragging && hypot(dx, dy) > touchSlop) dragging = true
+                    if (!dragging && hypot(dx, dy) > touchSlop) {
+                        dragging = true
+                        handler.removeCallbacks(longPressRunnable)
+                    }
                     if (dragging) {
                         val (w, h) = screenBounds()
                         lp.x = (startX + dx).toInt().coerceIn(0, (w - sizePx).coerceAtLeast(0))
@@ -320,10 +335,12 @@ class FloatingClipButtonController(
                     return true
                 }
                 MotionEvent.ACTION_UP -> {
-                    if (dragging) settleToEdge() else v.performClick()
+                    handler.removeCallbacks(longPressRunnable)
+                    if (dragging) settleToEdge() else if (!longPressed) v.performClick()
                     return true
                 }
                 MotionEvent.ACTION_CANCEL -> {
+                    handler.removeCallbacks(longPressRunnable)
                     if (dragging) settleToEdge()
                     return true
                 }
@@ -334,6 +351,20 @@ class FloatingClipButtonController(
 
     private fun toast(message: String) {
         Toast.makeText(context.applicationContext, message, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun openApp() {
+        runCatching {
+            context.startActivity(
+                Intent(context, MainActivity::class.java).apply {
+                    addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or
+                                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                                Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    )
+                }
+            )
+        }
     }
 
     private companion object {
