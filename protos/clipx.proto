@@ -140,6 +140,7 @@ message IpcRequest {
     ResolvePromptRequest resolve_prompt = 25;
     ControlTransferRequest control_transfer = 26;
     ListTransfersRequest list_transfers = 27;
+    SaveClipboardImageRequest save_clipboard_image = 28;
   }
 }
 message IpcResponse {
@@ -168,6 +169,7 @@ message IpcResponse {
     ResolvePromptResponse resolve_prompt = 22;
     ControlTransferResponse control_transfer = 23;
     ListTransfersResponse list_transfers = 24;
+    SaveClipboardImageResponse save_clipboard_image = 25;
   }
 }
 message SeenRequest { enum Mode { ALL = 0; TRUSTED = 1; UNTRUSTED = 2; } Mode mode = 1; }
@@ -230,6 +232,8 @@ message DownloadClipboardFileRequest { string entry_id = 1; }
 message DownloadClipboardFileResponse { bool started = 1; string message = 2; }
 message ClipboardCopyRequest { string id = 1; }
 message ClipboardCopyResponse { bool copied = 1; string message = 2; }
+message SaveClipboardImageRequest { string id = 1; }
+message SaveClipboardImageResponse { bool saved = 1; string message = 2; }
 
 message DevicesChangedEvent {}
 message ClipboardChangedEvent {}

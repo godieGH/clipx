@@ -224,6 +224,10 @@ pub trait IpcCmdBridge {
         &mut self,
         id: String,
     ) -> impl std::future::Future<Output = Result<String, String>> + Send;
+    fn save_clipboard_image(
+        &mut self,
+        id: String,
+    ) -> impl std::future::Future<Output = Result<String, String>> + Send;
     /// Asks the core to show its prompts (pairing, code confirmation, incoming
     /// files) in this UI instead of in the OS notification system. Returns how
     /// many prompts were already waiting; they follow as events. Attachment ends
@@ -615,6 +619,25 @@ impl IpcCmdBridge for crate::ipc::non_blocking::Client {
             Some(clipx::ipc_response::Response::CopyClipboardEntry(r)) if r.copied => Ok(r.message),
             Some(clipx::ipc_response::Response::CopyClipboardEntry(r)) => Err(r.message),
             _ => Err("Unexpected copy response".into()),
+        }
+    }
+    async fn save_clipboard_image(&mut self, id: String) -> Result<String, String> {
+        if !self.is_running() {
+            self.start().await?;
+        }
+
+        let req = clipx::IpcRequest {
+            request: Some(clipx::ipc_request::Request::SaveClipboardImage(
+                clipx::SaveClipboardImageRequest { id },
+            )),
+        };
+
+        let res = self.send(req).await.map_err(|e| e.to_string())?;
+
+        match res.response {
+            Some(clipx::ipc_response::Response::SaveClipboardImage(r)) if r.saved => Ok(r.message),
+            Some(clipx::ipc_response::Response::SaveClipboardImage(r)) => Err(r.message),
+            _ => Err("Unexpected save image response".into()),
         }
     }
     async fn download_clipboard_file(&mut self, id: String) -> Result<String, String> {

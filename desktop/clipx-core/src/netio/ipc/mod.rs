@@ -347,6 +347,7 @@ impl IpcService {
             clipx::ipc_request::Request::SendFilePath(_) => "send_file_path",
             clipx::ipc_request::Request::DownloadClipboardFile(_) => "download_clipboard_file",
             clipx::ipc_request::Request::CopyClipboardEntry(_) => "copy_clipboard_entry",
+            clipx::ipc_request::Request::SaveClipboardImage(_) => "save_clipboard_image",
             clipx::ipc_request::Request::Shutdown(_) => "shutdown",
             clipx::ipc_request::Request::AttachNotificationCenter(_) => {
                 "attach_notification_center"
@@ -846,6 +847,27 @@ impl IpcService {
                             copied: result.is_ok(),
                             message: result.err().unwrap_or_else(|| "copied".into()),
                         },
+                    )),
+                }
+            }
+            clipx::ipc_request::Request::SaveClipboardImage(req) => {
+                let (tx, rx) = oneshot::channel();
+
+                let _ = clipboard_tx.send(ClipboardCommand::SaveHistoryImage {
+                    id: req.id,
+                    reply_to: tx,
+                });
+
+                let result = rx.await?;
+
+                let (saved, message) = match result {
+                    Ok(path) => (true, path),
+                    Err(error) => (false, error),
+                };
+
+                clipx::IpcResponse {
+                    response: Some(clipx::ipc_response::Response::SaveClipboardImage(
+                        clipx::SaveClipboardImageResponse { saved, message },
                     )),
                 }
             }

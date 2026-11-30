@@ -98,3 +98,78 @@
   opacity: 0.75;
   max-width: 200px;
 }
+
+/* ---- reusable overflow actions menu ---- */
+
+.overflow-menu {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.overflow-menu-popover {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 30;
+  min-width: 136px;
+  padding: 4px;
+  border: 1px solid rgba(0, 0, 0, 0.12);
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.16);
+}
+
+.overflow-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 9px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  box-shadow: none;
+  color: inherit;
+  font-size: 0.75rem;
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.overflow-menu-item:hover {
+  border-color: transparent;
+  background: rgba(0, 0, 0, 0.06);
+}
+
+@media (prefers-color-scheme: dark) {
+  .overflow-menu-popover {
+    border-color: rgba(255, 255, 255, 0.15);
+    background: #2a2a2a;
+  }
+
+  .overflow-menu-item:hover {
+    background: rgba(255, 255, 255, 0.1);
+  }
+}
+
+/* Open upward for the final history entry to avoid clipping at the bottom. */
+.device-list > .clip-row:last-child .overflow-menu-popover {
+  top: auto;
+  bottom: calc(100% + 4px);
+}
+
+.clip-image-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: Inter, sans-serif;
+  font-size: 0.78rem;
+  font-weight: 500;
+  opacity: 0.8;
+}
+
+.clip-image-label svg {
+  flex-shrink: 0;
+  opacity: 0.75;
+}

@@ -1281,7 +1281,7 @@ impl Engine for NotificationEngine {
                 Prompt::IncomingClipboard {
                     kind: super::IncomingClipboardKind::Image,
                     ..
-                } => "Save image",
+                } => "Copy image",
 
                 Prompt::IncomingClipboard {
                     kind: super::IncomingClipboardKind::File,

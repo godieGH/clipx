@@ -1,17 +1,26 @@
 import { useState } from "react";
 import type { ReactNode } from "react";
-import { ChevronDown, Copy, Download, FolderOpen, X } from "lucide-react";
+import {
+  ChevronDown,
+  Copy,
+  Download,
+  FolderOpen,
+  ImageIcon,
+  X,
+} from "lucide-react";
 import { COLLAPSE_THRESHOLD } from "../types";
 import type { ClipItem, TransferProgress } from "../types";
 import { formatDataSize, timeAgo } from "../utils";
 import { ScrollFade } from "./ScrollFade";
 import { EmptyState } from "./DeviceParts";
+import { MoreActionsMenu } from "./MoreActionsMenu";
 
 export function ClipRow({
   item,
   onCopy,
   onRemove,
   onDownload,
+  onSaveImage,
   onReveal,
   transfer,
   nowMs,
@@ -20,6 +29,7 @@ export function ClipRow({
   onCopy: (id: string) => void;
   onRemove: (id: string) => void;
   onDownload: (id: string) => void;
+  onSaveImage: (id: string) => void;
   onReveal: (path: string) => void;
   transfer?: TransferProgress;
   nowMs: number;
@@ -58,13 +68,22 @@ export function ClipRow({
       <div className="clip-main">
         <div className="clip-top">
           <div className="clip-text">
-            <div className="clip-content">{item.content}</div>
+            <div className="clip-content">
+              {item.kind === "image" ? (
+                <span className="clip-image-label">
+                  <ImageIcon size={14} />
+                  Clipboard image
+                </span>
+              ) : (
+                item.content
+              )}
+            </div>
             <div className="clip-meta">
               {item.sourceDevice} · {timeAgo(item.receivedAt)}
             </div>
           </div>
           <div className="clip-actions">
-            {item.kind === "file" && (
+            {item.kind === "file" && !item.fileDownloaded && (
               <button
                 className="icon-button"
                 title={disabled ? status : "Download file"}
@@ -74,18 +93,41 @@ export function ClipRow({
                 <Download size={15} />
               </button>
             )}
-            {item.kind === "file" &&
-              item.fileDownloaded &&
-              item.localFilePath && (
-                <button
-                  className="icon-button"
-                  title="Show in folder"
-                  onClick={() => onReveal(item.localFilePath!)}
-                >
-                  <FolderOpen size={15} />
-                </button>
-              )}
-            {item.kind !== "file" && (
+            {item.kind === "file" && item.fileDownloaded && (
+              <MoreActionsMenu
+                actions={[
+                  ...(item.localFilePath
+                    ? [
+                        {
+                          id: "reveal",
+                          label: "Show in folder",
+                          icon: <FolderOpen size={14} />,
+                          onSelect: () => onReveal(item.localFilePath!),
+                        },
+                      ]
+                    : []),
+                ]}
+              />
+            )}
+            {item.kind === "image" && (
+              <MoreActionsMenu
+                actions={[
+                  {
+                    id: "copy",
+                    label: "Copy to clipboard",
+                    icon: <Copy size={14} />,
+                    onSelect: () => onCopy(item.id),
+                  },
+                  {
+                    id: "save",
+                    label: "Save image",
+                    icon: <Download size={14} />,
+                    onSelect: () => onSaveImage(item.id),
+                  },
+                ]}
+              />
+            )}
+            {item.kind !== "file" && item.kind !== "image" && (
               <button
                 className="icon-button"
                 title="Copy to clipboard"

@@ -435,9 +435,42 @@ class ClipxCoreViewModel(
                         sendUriAsFile(context, uri, item.fileName ?: "clipboard-file", item.fileMimeType ?: "application/octet-stream")
                     }
                     item.isImage -> {
-                        val uri = item.fileUri?.let(android.net.Uri::parse) ?: error("Clipboard image is unavailable")
-                        val image = readImage(context, uri) ?: error("Unable to read clipboard image")
-                        bridge?.sendImage(image.first.toUInt(), image.second.toUInt(), image.third) ?: error("Clipx core is not ready")
+                        val uri = item.fileUri?.let(android.net.Uri::parse)
+                            ?: error("Clipboard image is unavailable")
+
+                        val dimensions = AndroidClipboardPlatform.readImageDimensions(context, uri)
+                            ?: error("Unable to read clipboard image")
+
+                        val inlineCapBytes = bridge?.inlineImageCapBytes()?.toLong()
+                            ?: error("Clipx core is not ready")
+
+                        val pixelCount = dimensions.first.toLong() * dimensions.second.toLong()
+
+                        if (pixelCount > inlineCapBytes / 4L) {
+                            val mimeType = item.fileMimeType
+                                ?.takeIf { it.startsWith("image/") }
+                                ?: context.contentResolver.getType(uri)
+                                    ?.takeIf { it.startsWith("image/") }
+                                ?: "image/png"
+
+                            val extension = android.webkit.MimeTypeMap.getSingleton()
+                                .getExtensionFromMimeType(mimeType) ?: "img"
+
+                            val fileName = item.fileName
+                                ?.takeIf { it.isNotBlank() && it != "clipboard-file" }
+                                ?: "clipboard-image.$extension"
+
+                            sendUriAsFile(context, uri, fileName, mimeType)
+                        } else {
+                            val image = readImage(context, uri)
+                                ?: error("Unable to decode clipboard image")
+
+                            bridge?.sendImage(
+                                image.first.toUInt(),
+                                image.second.toUInt(),
+                                image.third,
+                            ) ?: error("Clipx core is not ready")
+                        }
                     }
                     item.isRichText -> bridge?.sendRichText(item.text.orEmpty(), item.htmlText.orEmpty()) ?: error("Clipx core is not ready")
                     item.isText -> bridge?.sendClipboard(item.text.orEmpty()) ?: error("Clipx core is not ready")

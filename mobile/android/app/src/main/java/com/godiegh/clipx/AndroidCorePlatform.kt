@@ -223,6 +223,20 @@ class AndroidClipboardPlatform(
         setLastSyncedMarker(context, "image:$uri:${imageFile.length()}")
         clipboardManager.setPrimaryClip(ClipData.newUri(context.contentResolver, "Clipx", uri))
         context.grantUriPermission(context.packageName, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        dir.listFiles()
+            ?.filter {
+                it != imageFile &&
+                        it.isFile &&
+                        it.extension.equals("png", ignoreCase = true)
+            }
+            ?.forEach { staleFile ->
+                if (!staleFile.delete()) {
+                    android.util.Log.w(
+                        "AndroidClipboardPlatform",
+                        "Could not remove stale clipboard image: ${staleFile.name}",
+                    )
+                }
+            }
     }
 
     override fun saveFile(name: String, mimeType: String, data: ByteArray): String {
@@ -347,7 +361,7 @@ class AndroidClipboardPlatform(
             return Triple(name, mime, size)
         }
 
-        private fun readImageDimensions(
+        internal fun readImageDimensions(
             context: Context,
             uri: android.net.Uri,
         ): Pair<Int, Int>? {

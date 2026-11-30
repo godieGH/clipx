@@ -424,6 +424,7 @@ pub fn run() {
             send_file_path,
             download_clipboard_file,
             copy_clipboard_entry,
+            save_clipboard_image,
             reveal_file_location,
             get_diagnostic_snapshot,
             open_logs_folder,
@@ -739,6 +740,11 @@ async fn send_file_path(
 #[tauri::command]
 async fn copy_clipboard_entry(state: State<'_, AppState>, id: String) -> Result<String, String> {
     state.ipc.lock().await.copy_clipboard_entry(id).await
+}
+
+#[tauri::command]
+async fn save_clipboard_image(state: State<'_, AppState>, id: String) -> Result<String, String> {
+    state.ipc.lock().await.save_clipboard_image(id).await
 }
 
 #[tauri::command]

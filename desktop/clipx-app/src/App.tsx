@@ -463,6 +463,15 @@ function App() {
       .catch((e) => showToast(`${e}`, { variant: "error" }));
   }
 
+  async function handleSaveHistoryImage(id: string) {
+    try {
+      await invoke<string>("save_clipboard_image", { id });
+      showToast("Image saved to Downloads");
+    } catch (e) {
+      showToast(`${e}`, { variant: "error" });
+    }
+  }
+
   function handleRemoveHistory(id: string) {
     setHistory((prev) => prev.filter((item) => item.id !== id));
     invoke("remove_clipboard_entry", { id }).catch((e) =>
@@ -1051,9 +1060,14 @@ function App() {
                     </div>
                     {outgoingFiles.length > 0 && (
                       <div className="sync-file-extras">
-                        <button className="word-button" onClick={() => {
-                          setOutgoingFiles([])
-                        }}>Clear all</button>
+                        <button
+                          className="word-button"
+                          onClick={() => {
+                            setOutgoingFiles([]);
+                          }}
+                        >
+                          Clear all
+                        </button>
                         <span className="sync-count-chip">
                           {outgoingFiles.length}
                         </span>
@@ -1325,6 +1339,7 @@ function App() {
                     onCopy={handleCopy}
                     onRemove={handleRemoveHistory}
                     onDownload={handleDownloadHistoryFile}
+                    onSaveImage={handleSaveHistoryImage}
                     onReveal={handleRevealHistoryFile}
                     transfer={
                       downloadProgress[item.id] ??

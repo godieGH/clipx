@@ -7,6 +7,7 @@ use crate::notification::{
 };
 use crate::platform::ClipboardSink;
 use crate::platform::CoreEvent;
+use std::collections::HashSet;
 use std::sync::OnceLock;
 use std::{
     collections::{VecDeque, hash_map::DefaultHasher},
@@ -258,6 +259,7 @@ impl<E: Engine + Clone + 'static, S: ClipboardSink + 'static> ClipboardManager<E
         }
 
         let store = ClipboardStore::load(history_path, max_history);
+        cleanup_orphaned_history_images(&images_dir, &store.history);
         let (resolved_tx, resolved_rx) = mpsc::unbounded_channel();
         let (staged_tx, staged_rx) = mpsc::unbounded_channel();
         Self {
@@ -406,6 +408,7 @@ impl<E: Engine + Clone + 'static, S: ClipboardSink + 'static> ClipboardManager<E
                     if let Some((device_id, file_id)) = file {
                         self.cancel_file_transfer(device_id, file_id);
                     }
+                    cleanup_orphaned_history_images(&self.images_dir, &self.store.history);
                     self.notify_clipboard_changed();
                 }
                 let _ = reply_to.send(removed);
@@ -423,6 +426,7 @@ impl<E: Engine + Clone + 'static, S: ClipboardSink + 'static> ClipboardManager<E
                     .collect();
                 let had = !self.store.history.is_empty();
                 self.store.clear();
+                cleanup_orphaned_history_images(&self.images_dir, &self.store.history);
                 for (device_id, file_id) in files {
                     self.cancel_file_transfer(device_id, file_id);
                 }
@@ -927,6 +931,7 @@ impl<E: Engine + Clone + 'static, S: ClipboardSink + 'static> ClipboardManager<E
         let proposed_entry_id = item.id.clone();
         let added = self.store.add(item);
         let entry_id = if added {
+            cleanup_orphaned_history_images(&self.images_dir, &self.store.history);
             self.notify_clipboard_changed();
             proposed_entry_id
         } else {
@@ -1037,6 +1042,7 @@ impl<E: Engine + Clone + 'static, S: ClipboardSink + 'static> ClipboardManager<E
                         );
                     }
                     Err(error) => {
+                        let _ = fs::remove_file(&image_path);
                         self.notify_info(
                             "Image history save failed",
                             format!(
@@ -1046,7 +1052,7 @@ impl<E: Engine + Clone + 'static, S: ClipboardSink + 'static> ClipboardManager<E
                         );
                     }
                 }
-
+                cleanup_orphaned_history_images(&self.images_dir, &self.store.history);
                 self.notify_clipboard_changed();
             }
             IncomingPayload::FileOffer { .. } => {
@@ -1615,6 +1621,52 @@ fn cleanup_staging_dir(files_dir: &Path, in_flight: &std::collections::HashSet<S
     }
 }
 
+fn cleanup_orphaned_history_images(images_dir: &Path, history: &VecDeque<ClipItem>) {
+    // Image history files are named <history-entry-id>.png.
+    let retained: HashSet<String> = history
+        .iter()
+        .filter(|item| item.kind == ClipKind::Image)
+        .map(|item| format!("{}.png", item.id))
+        .collect();
+
+    let entries = match fs::read_dir(images_dir) {
+        Ok(entries) => entries,
+        Err(error) => {
+            tracing::warn!(
+                path = ?images_dir,
+                %error,
+                "failed to scan clipboard image history directory"
+            );
+            return;
+        }
+    };
+
+    for entry in entries.flatten() {
+        let path = entry.path();
+
+        // Only manage PNG files in this directory.
+        if !path.is_file() || path.extension().and_then(|ext| ext.to_str()) != Some("png") {
+            continue;
+        }
+
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+
+        if retained.contains(name) {
+            continue;
+        }
+
+        if let Err(error) = fs::remove_file(&path) {
+            tracing::warn!(
+                path = ?path,
+                %error,
+                "failed to remove orphaned clipboard history image"
+            );
+        }
+    }
+}
+
 /// Metadata safe for logs: never includes clipboard text, image bytes, or file contents.
 fn payload_metrics(payload: &ClipboardPayload) -> (&'static str, usize, usize) {
     match payload {
@@ -2155,6 +2207,47 @@ mod tests {
         assert_eq!(width, 2);
         assert_eq!(height, 1);
         assert_eq!(decoded, original);
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn history_image_cleanup_keeps_referenced_images_and_removes_orphans() {
+        let dir = temp_dir();
+
+        let kept_image = dir.join("kept-entry.png");
+        let orphan_image = dir.join("orphan-entry.png");
+        let unrelated_file = dir.join("notes.txt");
+
+        fs::write(&kept_image, b"keep").unwrap();
+        fs::write(&orphan_image, b"remove").unwrap();
+        fs::write(&unrelated_file, b"untouched").unwrap();
+
+        let mut history = VecDeque::new();
+
+        history.push_back(ClipItem {
+            id: "kept-entry".into(),
+            content: "Image clipboard content".into(),
+            source_device: "Phone".into(),
+            source_device_id: "phone-id".into(),
+            received_at_ms: now_ms(),
+            kind: ClipKind::Image,
+            html: None,
+            file_id: None,
+            file_name: Some("clipx-image.png".into()),
+            mime_type: Some("image/png".into()),
+            file_size: 4,
+            file_expires_at_ms: 0,
+            file_downloaded: false,
+            local_file_path: None,
+            image_path: Some(kept_image.to_string_lossy().into_owned()),
+        });
+
+        cleanup_orphaned_history_images(&dir, &history);
+
+        assert!(kept_image.exists());
+        assert!(!orphan_image.exists());
+        assert!(unrelated_file.exists());
 
         let _ = fs::remove_dir_all(dir);
     }
