@@ -99,6 +99,32 @@ class AndroidClipboardPlatform(
         scope.launch { sendCurrentClipboardIfNeeded(force = false) }
     }
 
+    sealed interface OneShotResult {
+        data object Sent : OneShotResult
+        data object AlreadySent : OneShotResult
+        data object Unsupported : OneShotResult
+        data class Failed(val message: String) : OneShotResult
+    }
+
+    /** Sends items the caller already read (the read must happen while the overlay has focus). */
+    suspend fun sendItemsOnce(items: List<SystemClipboardItem>): OneShotResult = syncMutex.withLock {
+        val sendable = items.filter { it.canSend }
+        if (sendable.isEmpty()) return@withLock OneShotResult.Unsupported
+        var sent = 0
+        for (item in sendable) {
+            val marker = markerFor(item)
+            if (marker == getLastSyncedMarker(context)) continue
+            try {
+                sendItem(item)
+                setLastSyncedMarker(context, marker)
+                sent++
+            } catch (t: Throwable) {
+                return@withLock OneShotResult.Failed(t.message ?: "Could not send clipboard")
+            }
+        }
+        if (sent > 0) OneShotResult.Sent else OneShotResult.AlreadySent
+    }
+
     override fun writeClipboard(content: String) {
         // Record what we are about to write so neither the change listener nor
         // the resume check sends our own write back to the peer.

@@ -56,6 +56,10 @@ class ClipxApplication : Application() {
     @Volatile
     var onActiveClipboardCheck: (() -> Unit)? = null
 
+    /** Set by ClipxCoreForegroundService; asks it to show/hide the floating button now. */
+    @Volatile
+    var floatingButtonSync: (() -> Unit)? = null
+
     private val _coreEvents = MutableSharedFlow<CoreUiEvent>(extraBufferCapacity = 32)
     val coreEvents: SharedFlow<CoreUiEvent> = _coreEvents.asSharedFlow()
 

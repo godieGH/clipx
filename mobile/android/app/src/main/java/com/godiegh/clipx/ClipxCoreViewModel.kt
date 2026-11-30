@@ -53,6 +53,10 @@ class ClipxCoreViewModel(
         AndroidClipboardPlatform.isAutoSyncOnResumeEnabled(application)
     )
         private set
+    var floatingButtonEnabled by androidx.compose.runtime.mutableStateOf(
+        FloatingButtonPrefs.isActive(application)
+    )
+        private set
     var identity by androidx.compose.runtime.mutableStateOf<ThisDeviceInfo?>(null)
         private set
     var requestingPairId by androidx.compose.runtime.mutableStateOf<String?>(null)
@@ -727,6 +731,25 @@ class ClipxCoreViewModel(
     fun setAutoSyncOnResume(context: Context, enabled: Boolean) {
         AndroidClipboardPlatform.setAutoSyncOnResumeEnabled(context, enabled)
         autoSyncOnResume = enabled
+    }
+
+    /** Returns false when the overlay permission is still missing. */
+    fun setFloatingButtonEnabled(context: Context, enabled: Boolean): Boolean {
+        if (enabled) {
+            val ok = runCatching { ClipxCoreForegroundService.enableFloatingButton(context) }.getOrDefault(false)
+            floatingButtonEnabled = ok
+            return ok
+        }
+        ClipxCoreForegroundService.disableFloatingButton(context)
+        floatingButtonEnabled = false
+        return true
+    }
+
+    fun refreshFloatingButtonState(context: Context) {
+        if (FloatingButtonPrefs.consumePendingEnable(context) && FloatingButtonPrefs.canDrawOverlays(context)) {
+            runCatching { ClipxCoreForegroundService.enableFloatingButton(context) }
+        }
+        floatingButtonEnabled = FloatingButtonPrefs.isActive(context)
     }
 
     fun sendClipboardItem(content: String) {

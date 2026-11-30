@@ -185,6 +185,10 @@ fun ClipxApp(viewModel: ClipxCoreViewModel) {
                                 onAutoSyncChange = { enabled ->
                                     viewModel.setAutoSyncOnResume(context, enabled)
                                 },
+                                floatingButtonEnabled = viewModel.floatingButtonEnabled,
+                                onFloatingButtonChange = { enabled ->
+                                    viewModel.setFloatingButtonEnabled(context, enabled)
+                                },
                                 onRefresh = {
                                     viewModel.refreshSystemClipboard(context)
                                 },

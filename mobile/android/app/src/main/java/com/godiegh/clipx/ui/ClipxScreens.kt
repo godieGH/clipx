@@ -20,7 +20,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material3.FilledIconButton
+import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Clear
@@ -109,6 +109,7 @@ import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.ui.draw.rotate
+import com.godiegh.clipx.FloatingButtonPrefs
 import com.godiegh.clipx.SendPhase
 
 @Composable
@@ -972,6 +973,8 @@ fun SendScreen(
     connectedDeviceCount: Int,
     autoSyncOnResume: Boolean,
     onAutoSyncChange: (Boolean) -> Unit,
+    floatingButtonEnabled: Boolean,
+    onFloatingButtonChange: (Boolean) -> Unit,
     onRefresh: () -> Unit,
     onSaveWrittenText: (String) -> Unit,
     onClearWrittenText: () -> Unit,
@@ -1021,45 +1024,102 @@ fun SendScreen(
             contentPadding = PaddingValues(bottom = 20.dp),
         ) {
             item {
-                SectionLabel("AUTO-SYNC")
                 GlassCard(modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(
-                            Icons.Filled.Sync,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(
+                                Icons.Filled.Sync,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                "Auto send when ClipX opens",
+                                modifier = Modifier.weight(1f),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Switch(
+                                checked = autoSyncOnResume,
+                                onCheckedChange = onAutoSyncChange,
+                                colors = SwitchDefaults.colors(uncheckedThumbColor = Color(0xFF5F6875)),
+                            )
+                        }
                         Text(
-                            "Sync clipboard when Clipx opens",
-                            modifier = Modifier.weight(1f),
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Switch(
-                            checked = autoSyncOnResume,
-                            onCheckedChange = onAutoSyncChange,
-                            colors = SwitchDefaults.colors(uncheckedThumbColor = Color(0xFF5F6875)),
+                            "Sends your copied text when you open ClipX.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 6.dp),
                         )
                     }
                 }
-                /**
-                 * TODO: Later we'll add a way to auto-sync when activity is not visible. aware of what we know about android limitations.
-                 * I think of making the activity or another an overlay on top of other apps but at user consent.
-                 * User explicitly enables auto sync with this toggle, which already does it,
-                 * to mean auto send clipboards as the activity is visible in some ways.
-                 * And in the tile; just clicking below the tile just at the name(tile title) opens a more options screen(if we can make android give it,
-                 * like it does to some tiles. eg. WI-FI one. it is a builtin but I think android can make us write our own too if that is possible or if not we can write a screen/activity
-                 * that clicking the tile opens it).
-                 * We can add an add an overlay over other app toggle to toggle the overlay app button that tricks clipx like it in
-                 * background and auto-sending but the truth is user just focused it to make it enough visible this above feature
-                 * to work on it is own
-                 * */
+                var showOverlayExplainer by rememberSaveable { mutableStateOf(false) }
+                val uiContext = androidx.compose.ui.platform.LocalContext.current
+                GlassCard(modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp)) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                            Icon(
+                                Icons.Filled.TouchApp,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                "Floating send button",
+                                modifier = Modifier.weight(1f),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Switch(
+                                checked = floatingButtonEnabled,
+                                onCheckedChange = { wanted ->
+                                    if (!wanted) onFloatingButtonChange(false)
+                                    else if (FloatingButtonPrefs.canDrawOverlays(uiContext)) onFloatingButtonChange(true)
+                                    else showOverlayExplainer = true
+                                },
+                                colors = SwitchDefaults.colors(uncheckedThumbColor = Color(0xFF5F6875)),
+                            )
+                        }
+                        Text(
+                            "Copy something in any app, then tap the ClipX button to send it. " +
+                                    "Clipx only reads the clipboard when you tap.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 6.dp),
+                        )
+                    }
+                }
+                if (showOverlayExplainer) {
+                    androidx.compose.material3.AlertDialog(
+                        onDismissRequest = { showOverlayExplainer = false },
+                        title = { Text("Allow display over other apps") },
+                        text = {
+                            Text(
+                                "The floating button needs Android's \"Display over other apps\" " +
+                                        "permission so it can stay on screen while you use other apps. " +
+                                        "Clipx will not read your clipboard in the background; it only " +
+                                        "reads it when you tap the button."
+                            )
+                        },
+                        confirmButton = {
+                            androidx.compose.material3.TextButton(onClick = {
+                                showOverlayExplainer = false
+                                FloatingButtonPrefs.markPendingEnable(uiContext, true)
+                                uiContext.startActivity(FloatingButtonPrefs.overlayPermissionIntent(uiContext))
+                            }) { Text("Open settings") }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showOverlayExplainer = false }) { Text("Cancel") }
+                        },
+                    )
+                }
             }
 
             item {

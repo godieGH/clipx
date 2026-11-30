@@ -176,6 +176,34 @@ class ClipxCoreForegroundService : Service() {
             stopIfNotNeeded(context)
         }
 
+        private fun requestFloatingTileUpdate(context: android.content.Context) {
+            android.service.quicksettings.TileService.requestListeningState(
+                context,
+                android.content.ComponentName(context, ClipxFloatingButtonTile::class.java),
+            )
+        }
+
+        /** Returns false (and changes nothing) if the overlay permission isn't granted. */
+        fun enableFloatingButton(context: android.content.Context): Boolean {
+            if (!FloatingButtonPrefs.canDrawOverlays(context)) return false
+            FloatingButtonPrefs.setEnabled(context, true)
+            try {
+                start(context)
+            } catch (t: Throwable) {
+                FloatingButtonPrefs.setEnabled(context, false)
+                throw t
+            }
+            requestFloatingTileUpdate(context)
+            return true
+        }
+
+        fun disableFloatingButton(context: android.content.Context) {
+            FloatingButtonPrefs.setEnabled(context, false)
+            (context.applicationContext as ClipxApplication).floatingButtonSync?.invoke()
+            requestFloatingTileUpdate(context)
+            stopIfNotNeeded(context)
+        }
+
         /**
          * Stops the Core only when:
          * - Background Sync is disabled, and
@@ -189,6 +217,7 @@ class ClipxCoreForegroundService : Service() {
 
             if (
                 !isBackgroundSyncEnabled(context) &&
+                !FloatingButtonPrefs.isActive(context) &&
                 !app.isActivityVisible
             ) {
                 app.setBridgeService(null)
@@ -212,6 +241,28 @@ class ClipxCoreForegroundService : Service() {
     private var cleanedUp = false
     private var wifiDirect: WifiDirectLink? = null
 
+    private var floatingButton: FloatingClipButtonController? = null
+
+    private fun syncFloatingButton() {
+        if (FloatingButtonPrefs.isEnabled(this) && !FloatingButtonPrefs.canDrawOverlays(this)) {
+            FloatingButtonPrefs.setEnabled(this, false)   // permission was revoked
+            requestFloatingTileUpdate(this)
+        }
+        if (FloatingButtonPrefs.isActive(this)) {
+            val controller = floatingButton
+                ?: FloatingClipButtonController(this, clipboardPlatform, scope).also { floatingButton = it }
+            controller.show()
+        } else {
+            floatingButton?.hide()
+            floatingButton = null
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        floatingButton?.onConfigurationChanged()
+    }
+
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
@@ -222,6 +273,9 @@ class ClipxCoreForegroundService : Service() {
         notificationPlatform = AndroidNotificationPlatform(this, bridgeService)
         eventListener = AndroidCoreEventListener(application as ClipxApplication)
         (application as ClipxApplication).onActiveClipboardCheck = { clipboardPlatform.checkClipboardNow() }
+        (application as ClipxApplication).floatingButtonSync = {
+            android.os.Handler(android.os.Looper.getMainLooper()).post { syncFloatingButton() }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -260,6 +314,8 @@ class ClipxCoreForegroundService : Service() {
             clipboardPlatform.startListening()
             listening = true
         }
+
+        syncFloatingButton()
 
         if (coreStarted) {
             // Re-entry (e.g. after Wi-Fi Direct permission was just granted).
@@ -309,6 +365,9 @@ class ClipxCoreForegroundService : Service() {
     }
 
     override fun onDestroy() {
+        floatingButton?.hide()
+        floatingButton = null
+        (application as ClipxApplication).floatingButtonSync = null
         coreStarted = false
         listening = false
         stopCoreAndSelf(wait = true)

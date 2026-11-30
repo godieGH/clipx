@@ -65,6 +65,7 @@ class MainActivity : ComponentActivity() {
          * Settings choice back ON.
          */
         ClipxCoreForegroundService.start(this)
+        coreViewModel.refreshFloatingButtonState(this)
     }
 
     @Deprecated("This method has been deprecated in favor of using the Activity Result API\n" +

@@ -37,22 +37,14 @@ class ClipxQuickSettingsTile : TileService() {
     private fun updateTile() {
         val tile = qsTile ?: return
 
-        val enabled =
-            ClipxCoreForegroundService.isBackgroundSyncEnabled(this)
+        val enabled = ClipxCoreForegroundService.isBackgroundSyncEnabled(this)
 
-        tile.icon = Icon.createWithResource(
-            this,
-            R.drawable.ic_notification_clipx,
-        )
+        tile.icon = Icon.createWithResource(this, R.drawable.ic_notification_clipx)
+        tile.label = "ClipX"
 
-        tile.label = "ClipX Sync"
+        tile.subtitle = if (enabled) "Sync on" else "Sync off"
 
-        tile.state = if (enabled) {
-            Tile.STATE_ACTIVE
-        } else {
-            Tile.STATE_INACTIVE
-        }
-
+        tile.state = if (enabled) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
         tile.updateTile()
     }
 }
