@@ -169,7 +169,7 @@ impl<T: NotificationPrompter> NotificationEngine for PlatformNotificationEngine<
                     peer_name, kind, ..
                 } => {
                     let action = match kind {
-                        IncomingClipboardKind::Image => "Save image",
+                        IncomingClipboardKind::Image => "Copy Image",
                         IncomingClipboardKind::File => "Download file",
                         IncomingClipboardKind::Text | IncomingClipboardKind::RichText => {
                             "Copy to clipboard"

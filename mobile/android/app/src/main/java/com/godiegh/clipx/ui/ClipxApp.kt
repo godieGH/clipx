@@ -244,20 +244,28 @@ fun ClipxApp(viewModel: ClipxCoreViewModel) {
                                 onPauseTransfer = viewModel::pauseTransfer,
                                 onResumeTransfer = viewModel::resumeTransfer,
                                 onCancelTransfer = viewModel::cancelTransfer,
+
                                 onCopyItem = { item ->
-                                    if (item.type == ClipType.FILE) viewModel.downloadHistoryFile(
-                                        item
-                                    )
-                                    else {
-                                        AndroidClipboardPlatform.copyWithoutSync(
-                                            context, item.content, item.html
-                                        )
-                                        Toast.makeText(
-                                            context, "Copied to clipboard", Toast.LENGTH_SHORT
-                                        ).show()
+                                    when (item.type) {
+                                        ClipType.FILE -> viewModel.downloadHistoryFile(item)
+
+                                        ClipType.IMAGE -> viewModel.copyHistoryImage(item.id)
+
+                                        else -> {
+                                            AndroidClipboardPlatform.copyWithoutSync(
+                                                context,
+                                                item.content,
+                                                item.html,
+                                            )
+                                            Toast.makeText(
+                                                context,
+                                                "Copied to clipboard",
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
+                                        }
                                     }
                                 },
-                            )
+                                )
                         }
                     }
                 }
@@ -268,20 +276,44 @@ fun ClipxApp(viewModel: ClipxCoreViewModel) {
                     item = item,
                     onDismiss = { selectedHistory = null },
                     onCopy = {
-                        if (item.type == ClipType.FILE) viewModel.downloadHistoryFile(item)
-                        else {
-                            AndroidClipboardPlatform.copyWithoutSync(context, item.content, item.html)
-                            Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT)
-                                .show()
+                        when (item.type) {
+                            ClipType.FILE -> viewModel.downloadHistoryFile(item)
+
+                            ClipType.IMAGE -> viewModel.copyHistoryImage(item.id)
+
+                            else -> {
+                                AndroidClipboardPlatform.copyWithoutSync(
+                                    context,
+                                    item.content,
+                                    item.html,
+                                )
+                                Toast.makeText(
+                                    context,
+                                    "Copied to clipboard",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }
                         }
+
                         selectedHistory = null
                     },
-                    onDownload = if (item.type == ClipType.FILE) {
-                        {
-                            viewModel.downloadHistoryFile(item)
-                            selectedHistory = null
+                    onDownload = when (item.type) {
+                        ClipType.FILE -> {
+                            {
+                                viewModel.downloadHistoryFile(item)
+                                selectedHistory = null
+                            }
                         }
-                    } else null,
+
+                        ClipType.IMAGE -> {
+                            {
+                                viewModel.saveHistoryImage(item)
+                                selectedHistory = null
+                            }
+                        }
+
+                        else -> null
+                    },
                     onRemove = {
                         viewModel.removeHistory(item.id)
                         selectedHistory = null

@@ -551,11 +551,36 @@ fun HistoryActionsSheet(
             Spacer(Modifier.height(12.dp))
             HorizontalDivider(color = palette.divider)
             if (item.type == ClipType.FILE && onDownload != null) {
-                HistoryActionRow("Download", Icons.Filled.FileDownload, onDownload)
-            } else if (item.type != ClipType.FILE) {
-                HistoryActionRow("Copy to clipboard", Icons.Filled.ContentCopy, onCopy)
+                HistoryActionRow(
+                    "Download",
+                    Icons.Filled.FileDownload,
+                    onDownload,
+                )
             }
-            HistoryActionRow("Remove from history", Icons.Filled.DeleteForever, onRemove, danger = true)
+
+            if (item.type != ClipType.FILE) {
+                HistoryActionRow(
+                    "Copy to clipboard",
+                    Icons.Filled.ContentCopy,
+                    onCopy,
+                )
+            }
+
+            if (item.type == ClipType.IMAGE && onDownload != null) {
+                HistoryActionRow(
+                    "Save image",
+                    Icons.Filled.FileDownload,
+                    onDownload,
+                )
+            }
+
+            HistoryActionRow(
+                "Remove from history",
+                Icons.Filled.DeleteForever,
+                onRemove,
+                danger = true,
+            )
+
         }
     }
 }

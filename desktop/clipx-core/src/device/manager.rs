@@ -3,7 +3,9 @@ use super::transfer_profile::{ReceiverProfile, SenderProfile};
 use super::trusted::TrustedDeviceStore;
 use super::types::{IdentitySnapshot, SeenDevice, TrustedDevice};
 use crate::clipboard::manager::{ClipboardCommand, ClipboardOutbound, ClipboardPayload};
-use crate::device::config::{Gate, check_proto_version, get_hostname};
+use crate::device::config::{
+    Gate, INLINE_IMAGE_CAP_BYTES as MAX_IMAGE_BYTES, check_proto_version, get_hostname,
+};
 use crate::device::identity::{self, DeviceIdentity};
 use crate::device::pairing::{ConnectSession, ConnectStage, PairSession, PairStage, Role};
 use crate::device::{config, pairing};
@@ -89,7 +91,7 @@ fn peer_message_name(body: &Body) -> &'static str {
     }
 }
 
-const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
+// const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024; already declared from the config
 const MAX_CLIPBOARD_TEXT_BYTES: usize = 4 * 1024 * 1024;
 const MAX_RICH_TEXT_BYTES: usize = 8 * 1024 * 1024;
 const MAX_FILE_CHUNK_BYTES: usize = 1024 * 1024;

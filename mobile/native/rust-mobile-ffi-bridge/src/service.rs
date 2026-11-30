@@ -146,6 +146,11 @@ impl BridgeService {
         })
     }
 
+    /// Returns the core's maximum allowed inline RGBA image size.
+    pub fn inline_image_cap_bytes(&self) -> u32 {
+        clipx_core::device::config::INLINE_IMAGE_CAP_BYTES as u32
+    }
+
     pub async fn start(
         &self,
         data_dir: String,
@@ -397,6 +402,56 @@ impl BridgeService {
         reply_rx
             .await
             .map_err(|_| BridgeError::from("core clipboard manager is stopped"))
+    }
+
+    pub async fn copy_clipboard_entry(&self, id: String) -> Result<(), BridgeError> {
+        let tx = self
+            .inner
+            .lock()
+            .await
+            .clipboard_cmd_tx
+            .clone()
+            .ok_or_else(|| "core clipboard manager is stopped".to_string())?;
+
+        let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+
+        tx.send(
+            clipx_core::clipboard::manager::ClipboardCommand::CopyHistoryEntry {
+                id,
+                reply_to: reply_tx,
+            },
+        )
+        .map_err(|_| BridgeError::from("core clipboard manager is stopped"))?;
+
+        reply_rx
+            .await
+            .map_err(|_| BridgeError::from("core clipboard manager is stopped"))?
+            .map_err(BridgeError::from)
+    }
+
+    pub async fn save_clipboard_image(&self, id: String) -> Result<String, BridgeError> {
+        let tx = self
+            .inner
+            .lock()
+            .await
+            .clipboard_cmd_tx
+            .clone()
+            .ok_or_else(|| "core clipboard manager is stopped".to_string())?;
+
+        let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+
+        tx.send(
+            clipx_core::clipboard::manager::ClipboardCommand::SaveHistoryImage {
+                id,
+                reply_to: reply_tx,
+            },
+        )
+        .map_err(|_| BridgeError::from("core clipboard manager is stopped"))?;
+
+        reply_rx
+            .await
+            .map_err(|_| BridgeError::from("core clipboard manager is stopped"))?
+            .map_err(BridgeError::from)
     }
 
     /// Pause a running transfer. A paused download keeps its partial data and

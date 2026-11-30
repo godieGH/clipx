@@ -75,7 +75,7 @@ data class SystemClipboardItem(
     val fileMimeType: String? = null,
     val fileSize: Long = 0L,
 ) {
-    val isFile: Boolean get() = fileUri != null
+    val isFile: Boolean get() = fileUri != null && !isImage
     val isRichText: Boolean get() = !htmlText.isNullOrBlank() && isText
     val canSend: Boolean get() = isText || isImage || isFile
 }

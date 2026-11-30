@@ -36,6 +36,8 @@ pub struct ClipItem {
     pub file_downloaded: bool,
     #[serde(default)]
     pub local_file_path: Option<String>,
+    #[serde(default)]
+    pub image_path: Option<String>,
 }
 
 fn default_kind() -> ClipKind {

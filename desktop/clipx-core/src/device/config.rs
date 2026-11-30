@@ -29,6 +29,8 @@ const STATE_FILES: [&str; 4] = [
 ];
 static STATE_DIR: OnceLock<PathBuf> = OnceLock::new();
 static TRANSFER_DIR: OnceLock<PathBuf> = OnceLock::new();
+/// Maximum raw RGBA image size allowed in an inline clipboard message.
+pub const INLINE_IMAGE_CAP_BYTES: usize = 8 * 1024 * 1024;
 
 pub type ThisDeviceCapabilities = Vec<PeerCapabilities>;
 

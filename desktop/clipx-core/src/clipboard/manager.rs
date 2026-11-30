@@ -1,4 +1,5 @@
 use super::clipstore::{ClipItem, ClipKind, ClipboardStore};
+use crate::device::config::INLINE_IMAGE_CAP_BYTES as MAX_IMAGE_BYTES;
 use crate::message::proto;
 use crate::notification::{
     IncomingClipboardDecision, IncomingClipboardKind, Prompt,
@@ -18,7 +19,6 @@ use std::{
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 
 const FILE_TTL_MS: u64 = 24 * 60 * 60 * 1000;
-const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_CLIPBOARD_TEXT_BYTES: usize = 4 * 1024 * 1024;
 const MAX_RICH_TEXT_BYTES: usize = 8 * 1024 * 1024;
 const STAGING_CLEANUP_INTERVAL: Duration = Duration::from_secs(15 * 60);
@@ -36,7 +36,6 @@ struct FileOfferManifest {
     size: u64,
     expires_at_ms: u64,
 }
-// const FILE_CHUNK_SIZE: usize = 256 * 1024;
 
 #[derive(Debug, Clone)]
 pub enum ClipboardPayload {
@@ -197,6 +196,11 @@ pub enum ClipboardCommand {
         id: String,
         reply_to: oneshot::Sender<Result<(), String>>,
     },
+    /// Save a stored image-history PNG to the user's Downloads location.
+    SaveHistoryImage {
+        id: String,
+        reply_to: oneshot::Sender<Result<String, String>>,
+    },
     FileDownloadReleased {
         file_id: String,
     },
@@ -219,6 +223,7 @@ pub struct ClipboardManager<E: Engine, S: ClipboardSink> {
     staged_rx: mpsc::UnboundedReceiver<StagedFile>,
     events_tx: broadcast::Sender<CoreEvent>,
     files_dir: PathBuf,
+    images_dir: PathBuf,
     active_downloads: std::collections::HashSet<String>,
     /// Ids whose `<id>.part` file is being written by a background task. The
     /// cleanup sweep must not touch those.
@@ -236,6 +241,22 @@ impl<E: Engine + Clone + 'static, S: ClipboardSink + 'static> ClipboardManager<E
     ) -> Self {
         let files_dir = crate::device::config::transfer_dir().join("clipboard-files");
         let _ = fs::create_dir_all(&files_dir);
+
+        // Image history is stored alongside the persistent history database,
+        // not in the temporary file-staging directory.
+        let images_dir = history_path
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join("clipboard-images");
+
+        if let Err(error) = fs::create_dir_all(&images_dir) {
+            tracing::warn!(
+                path = ?images_dir,
+                %error,
+                "failed to create clipboard image history directory"
+            );
+        }
+
         let store = ClipboardStore::load(history_path, max_history);
         let (resolved_tx, resolved_rx) = mpsc::unbounded_channel();
         let (staged_tx, staged_rx) = mpsc::unbounded_channel();
@@ -251,6 +272,7 @@ impl<E: Engine + Clone + 'static, S: ClipboardSink + 'static> ClipboardManager<E
             staged_rx,
             events_tx,
             files_dir,
+            images_dir,
             active_downloads: std::collections::HashSet::new(),
             staging_in_flight: std::collections::HashSet::new(),
         }
@@ -443,6 +465,9 @@ impl<E: Engine + Clone + 'static, S: ClipboardSink + 'static> ClipboardManager<E
             ClipboardCommand::CopyHistoryEntry { id, reply_to } => {
                 let _ = reply_to.send(self.copy_history_entry(&id));
             }
+            ClipboardCommand::SaveHistoryImage { id, reply_to } => {
+                let _ = reply_to.send(self.save_history_image(&id));
+            }
             ClipboardCommand::FileDownloadReleased { file_id } => {
                 self.release_download(&file_id);
             }
@@ -555,25 +580,29 @@ impl<E: Engine + Clone + 'static, S: ClipboardSink + 'static> ClipboardManager<E
                     tracing::warn!(%error, "failed to stage clipboard file bytes");
                 }
             }
+
             ClipboardPayload::Image {
                 width,
                 height,
                 rgba,
             } => {
-                let expected = (width as usize)
-                    .checked_mul(height as usize)
-                    .and_then(|v| v.checked_mul(4));
-                if expected != Some(rgba.len())
-                    || width == 0
-                    || height == 0
-                    || rgba.len() > MAX_IMAGE_BYTES
-                {
-                    tracing::warn!(
-                        "clipboard image too large ({} bytes), not auto-sending",
-                        rgba.len()
-                    );
+                let valid = width > 0
+                    && height > 0
+                    && (width as usize)
+                        .checked_mul(height as usize)
+                        .and_then(|v| v.checked_mul(4))
+                        == Some(rgba.len());
+
+                if !valid {
+                    tracing::warn!("invalid clipboard image dropped");
                     return;
                 }
+
+                if rgba.len() > MAX_IMAGE_BYTES {
+                    self.send_oversized_image_as_file(width, height, rgba);
+                    return;
+                }
+
                 let _ =
                     self.outbound_tx
                         .send(ClipboardOutbound::Payload(ClipboardPayload::Image {
@@ -586,6 +615,50 @@ impl<E: Engine + Clone + 'static, S: ClipboardSink + 'static> ClipboardManager<E
                 let _ = self.outbound_tx.send(ClipboardOutbound::Payload(other));
             }
         }
+    }
+
+    fn send_oversized_image_as_file(&mut self, width: u32, height: u32, rgba: Vec<u8>) {
+        tracing::debug!(
+            width,
+            height,
+            bytes = rgba.len(),
+            cap = MAX_IMAGE_BYTES,
+            "image over inline cap; sending as file offer"
+        );
+
+        self.notify_info(
+            "Sending image as file",
+            format!(
+                "{width}×{height} exceeds the {} MiB inline image limit. Sending it as a file instead.",
+                MAX_IMAGE_BYTES >> 20
+            ),
+        );
+
+        let file_id = uuid::Uuid::new_v4().to_string();
+        self.staging_in_flight.insert(file_id.clone());
+
+        let part = self.files_dir.join(format!("{file_id}.part"));
+        let staged_tx = self.staged_tx.clone();
+
+        tokio::task::spawn_blocking(move || {
+            let result = encode_png_rgba(width, height, &rgba).and_then(|png| {
+                fs::write(&part, &png)
+                    .map(|_| png.len() as u64)
+                    .map_err(|e| {
+                        let _ = fs::remove_file(&part);
+                        e.to_string()
+                    })
+            });
+
+            let _ = staged_tx.send(StagedFile {
+                file_id,
+                name: "clipx-image.png".into(),
+                mime_type: "image/png".into(),
+                part,
+                result,
+                reply_to: None,
+            });
+        });
     }
 
     /// Stage a local file for peers without blocking the manager.
@@ -790,6 +863,7 @@ impl<E: Engine + Clone + 'static, S: ClipboardSink + 'static> ClipboardManager<E
                 file_expires_at_ms: 0,
                 file_downloaded: false,
                 local_file_path: None,
+                image_path: None,
             },
             IncomingPayload::RichText { text, html } => ClipItem {
                 id: uuid::Uuid::new_v4().to_string(),
@@ -806,10 +880,18 @@ impl<E: Engine + Clone + 'static, S: ClipboardSink + 'static> ClipboardManager<E
                 file_expires_at_ms: 0,
                 file_downloaded: false,
                 local_file_path: None,
+                image_path: None,
             },
-            IncomingPayload::Image { .. } => ClipItem {
+            IncomingPayload::Image {
+                width,
+                height,
+                rgba,
+            } => ClipItem {
                 id: uuid::Uuid::new_v4().to_string(),
-                content: "Image clipboard content".into(),
+                content: format!(
+                    "Image clipboard content ({:016x})",
+                    image_payload_hash(*width, *height, rgba)
+                ),
                 source_device: source_device_name.clone(),
                 source_device_id: source_device_id.clone(),
                 received_at_ms: now_ms(),
@@ -822,6 +904,7 @@ impl<E: Engine + Clone + 'static, S: ClipboardSink + 'static> ClipboardManager<E
                 file_expires_at_ms: 0,
                 file_downloaded: false,
                 local_file_path: None,
+                image_path: None,
             },
             IncomingPayload::FileOffer { file } => ClipItem {
                 id: uuid::Uuid::new_v4().to_string(),
@@ -838,6 +921,7 @@ impl<E: Engine + Clone + 'static, S: ClipboardSink + 'static> ClipboardManager<E
                 file_expires_at_ms: file.expires_at_ms,
                 file_downloaded: false,
                 local_file_path: None,
+                image_path: None,
             },
         };
         let proposed_entry_id = item.id.clone();
@@ -910,46 +994,60 @@ impl<E: Engine + Clone + 'static, S: ClipboardSink + 'static> ClipboardManager<E
             IncomingPayload::RichText { text, html } => {
                 self.write_text_to_clipboard(text, Some(html))
             }
+
             IncomingPayload::Image {
                 width,
                 height,
                 rgba,
             } => {
-                self.remember_hash(payload_hash(&ClipboardPayload::Image {
-                    width,
-                    height,
-                    rgba: rgba.clone(),
-                }));
-                match encode_png_rgba(width, height, &rgba).and_then(|png| {
-                    self.clipboard_sink
-                        .save_file("clipx-image.png", "image/png", &png)
-                }) {
-                    Ok(path) => {
-                        if let Some(stored) =
-                            self.store.history.iter_mut().find(|i| i.id == entry_id)
+                self.remember_hash(image_payload_hash(width, height, &rgba));
+
+                // Persist a PNG specifically for clipboard history.
+                let image_path = self.images_dir.join(format!("{entry_id}.png"));
+
+                let saved = encode_png_rgba(width, height, &rgba).and_then(|png| {
+                    fs::write(&image_path, &png)
+                        .map(|_| png.len() as u64)
+                        .map_err(|error| error.to_string())
+                });
+
+                // Put the original RGBA image on the system clipboard.
+                self.clipboard_sink.write_image(width, height, rgba);
+
+                match saved {
+                    Ok(size) => {
+                        if let Some(stored) = self
+                            .store
+                            .history
+                            .iter_mut()
+                            .find(|item| item.id == entry_id)
                         {
-                            stored.kind = ClipKind::File;
-                            stored.content = "clipx-image.png".into();
+                            stored.image_path = Some(image_path.to_string_lossy().into_owned());
+
                             stored.file_name = Some("clipx-image.png".into());
                             stored.mime_type = Some("image/png".into());
-                            stored.file_size = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-                            stored.file_downloaded = true;
-                            stored.local_file_path = Some(path.clone());
+                            stored.file_size = size;
                         }
+
                         self.store.persist();
-                        self.notify_clipboard_changed();
-                        let notification = self.notification.clone();
-                        tokio::spawn(async move {
-                            notification.notify_info("Image saved", path).await;
-                        });
+
+                        self.notify_info(
+                            "Image copied",
+                            "Received image is now on your clipboard.",
+                        );
                     }
-                    Err(e) => {
-                        let notification = self.notification.clone();
-                        tokio::spawn(async move {
-                            notification.notify_info("Image save failed", e).await;
-                        });
+                    Err(error) => {
+                        self.notify_info(
+                            "Image history save failed",
+                            format!(
+                                "The image was copied to your clipboard, \
+                     but its history copy could not be saved: {error}"
+                            ),
+                        );
                     }
                 }
+
+                self.notify_clipboard_changed();
             }
             IncomingPayload::FileOffer { .. } => {
                 let _ = self.start_download(&entry_id);
@@ -1185,14 +1283,60 @@ impl<E: Engine + Clone + 'static, S: ClipboardSink + 'static> ClipboardManager<E
         let Some(item) = self.history_item(id) else {
             return Err("Clipboard history item not found".into());
         };
+
         match item.kind {
-            ClipKind::Text => self.write_text_to_clipboard(item.content, None),
-            ClipKind::RichText => self.write_text_to_clipboard(item.content, item.html),
-            ClipKind::Image | ClipKind::File => {
-                return Err("Only text can be copied to the clipboard".into());
+            ClipKind::Text => {
+                self.write_text_to_clipboard(item.content, None);
+            }
+            ClipKind::RichText => {
+                self.write_text_to_clipboard(item.content, item.html);
+            }
+            ClipKind::Image => {
+                let image_path = item
+                    .image_path
+                    .as_deref()
+                    .ok_or("Image data is unavailable for this history entry")?;
+
+                let (width, height, rgba) = decode_png_rgba(Path::new(image_path))?;
+
+                self.remember_hash(image_payload_hash(width, height, &rgba));
+
+                self.clipboard_sink.write_image(width, height, rgba);
+            }
+            ClipKind::File => {
+                return Err("Files must be downloaded instead".into());
             }
         }
+
         Ok(())
+    }
+
+    fn save_history_image(&self, id: &str) -> Result<String, String> {
+        let Some(item) = self.history_item(id) else {
+            return Err("Clipboard history item not found".into());
+        };
+
+        if item.kind != ClipKind::Image {
+            return Err("History entry is not an image".into());
+        }
+
+        let image_path = item
+            .image_path
+            .as_deref()
+            .ok_or("Image data is unavailable for this history entry")?;
+
+        let source = Path::new(image_path);
+
+        if !source.is_file() {
+            return Err("Stored image file is no longer available".into());
+        }
+
+        let name = item.file_name.as_deref().unwrap_or("clipx-image.png");
+
+        let mime_type = item.mime_type.as_deref().unwrap_or("image/png");
+
+        self.clipboard_sink
+            .save_file_from_path(name, mime_type, source)
     }
 
     /// Look a history item up by its entry id or by its file id. Transfer
@@ -1496,6 +1640,7 @@ fn clipboard_command_name(command: &ClipboardCommand) -> &'static str {
         ClipboardCommand::PeerFileDownloadRequest { .. } => "peer_file_download_request",
         ClipboardCommand::DownloadHistoryFile { .. } => "download_history_file",
         ClipboardCommand::CopyHistoryEntry { .. } => "copy_history_entry",
+        ClipboardCommand::SaveHistoryImage { .. } => "save_history_image",
         ClipboardCommand::FileDownloadReleased { .. } => "file_download_released",
         ClipboardCommand::ResumeDownload { .. } => "resume_download",
     }
@@ -1517,10 +1662,7 @@ fn payload_hash(p: &ClipboardPayload) -> u64 {
             height,
             rgba,
         } => {
-            2u8.hash(&mut h);
-            width.hash(&mut h);
-            height.hash(&mut h);
-            rgba.hash(&mut h);
+            return image_payload_hash(*width, *height, rgba);
         }
         ClipboardPayload::Files(paths) => {
             3u8.hash(&mut h);
@@ -1571,6 +1713,58 @@ fn encode_png_rgba(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, Stri
         .map_err(|e| format!("PNG image encode failed: {e}"))?;
     drop(writer);
     Ok(encoded)
+}
+
+fn decode_png_rgba(path: &Path) -> Result<(u32, u32, Vec<u8>), String> {
+    let encoded = fs::read(path).map_err(|e| format!("Could not read stored image: {e}"))?;
+
+    let decoder = png::Decoder::new(std::io::Cursor::new(encoded));
+
+    let mut reader = decoder
+        .read_info()
+        .map_err(|e| format!("PNG header decode failed: {e}"))?;
+
+    let width = reader.info().width;
+    let height = reader.info().height;
+
+    if width == 0 || height == 0 {
+        return Err("Invalid image dimensions".into());
+    }
+
+    if reader.output_color_type() != (png::ColorType::Rgba, png::BitDepth::Eight) {
+        return Err("Stored image is not RGBA8".into());
+    }
+
+    let expected = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|v| v.checked_mul(4))
+        .ok_or("Image dimensions overflow")?;
+
+    if expected > MAX_IMAGE_BYTES {
+        return Err("Stored image exceeds the inline image limit".into());
+    }
+
+    let output_size = reader
+        .output_buffer_size()
+        .ok_or("Decoded image size overflow")?;
+
+    if output_size != expected {
+        return Err("Unexpected decoded image size".into());
+    }
+
+    let mut rgba = vec![0; output_size];
+
+    let frame = reader
+        .next_frame(&mut rgba)
+        .map_err(|e| format!("PNG image decode failed: {e}"))?;
+
+    if frame.buffer_size() != expected {
+        return Err("Decoded image data is incomplete".into());
+    }
+
+    rgba.truncate(frame.buffer_size());
+
+    Ok((width, height, rgba))
 }
 
 fn now_ms() -> u64 {
@@ -1688,6 +1882,17 @@ fn files_equal(a: &Path, b: &Path) -> std::io::Result<bool> {
             return Ok(true);
         }
     }
+}
+
+fn image_payload_hash(width: u32, height: u32, rgba: &[u8]) -> u64 {
+    let mut h = DefaultHasher::new();
+
+    2u8.hash(&mut h);
+    width.hash(&mut h);
+    height.hash(&mut h);
+    rgba.hash(&mut h);
+
+    h.finish()
 }
 
 /// Whether hard links work inside `dir`. Android's SELinux policy denies them for app
@@ -1911,6 +2116,7 @@ mod tests {
             file_expires_at_ms: now_ms() + 3_600_000,
             file_downloaded: false,
             local_file_path: None,
+            image_path: None,
         });
         (mgr, out_rx, dir)
     }
@@ -1928,6 +2134,28 @@ mod tests {
             }
             other => panic!("expected FileRequest, got {other:?}"),
         }
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn png_rgba_round_trip() {
+        let dir = std::env::temp_dir().join(format!("clipx-image-test-{}", uuid::Uuid::new_v4()));
+
+        fs::create_dir_all(&dir).unwrap();
+
+        let path = dir.join("image.png");
+
+        let original = vec![255, 0, 0, 255, 0, 255, 0, 255];
+
+        let encoded = encode_png_rgba(2, 1, &original).unwrap();
+        fs::write(&path, encoded).unwrap();
+
+        let (width, height, decoded) = decode_png_rgba(&path).unwrap();
+
+        assert_eq!(width, 2);
+        assert_eq!(height, 1);
+        assert_eq!(decoded, original);
+
         let _ = fs::remove_dir_all(dir);
     }
 }

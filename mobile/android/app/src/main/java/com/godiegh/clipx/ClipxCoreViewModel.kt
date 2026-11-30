@@ -632,6 +632,41 @@ class ClipxCoreViewModel(
         }
     }
 
+
+    fun copyHistoryImage(id: String) {
+        viewModelScope.launch {
+            bridge?.let { service ->
+                runCatching {
+                    service.copyClipboardEntry(id)
+                }
+                    .onSuccess {
+                        emitMessage("Image copied to clipboard")
+                    }
+                    .onFailure {
+                        emitMessage(it.message ?: "Could not copy image")
+                    }
+            }
+        }
+    }
+
+    fun saveHistoryImage(item: ClipxHistoryItem) {
+        if (item.type != ClipType.IMAGE) return
+
+        viewModelScope.launch {
+            bridge?.let { service ->
+                runCatching {
+                    service.saveClipboardImage(item.id)
+                }
+                    .onSuccess {
+                        emitMessage("Image saved to Downloads")
+                    }
+                    .onFailure {
+                        emitMessage(it.message ?: "Could not save image")
+                    }
+            }
+        }
+    }
+
     // ---- Pause / resume / cancel ----------------------------------------
     // The core decides what is allowed. A peer that is an older build cannot
     // pause or resume; the core answers with an error whose message explains it,

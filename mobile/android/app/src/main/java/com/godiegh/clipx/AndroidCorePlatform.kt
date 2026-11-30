@@ -68,15 +68,75 @@ class AndroidClipboardPlatform(
             }
             item.isImage -> {
                 val uri = item.fileUri?.let(android.net.Uri::parse)
-                if (uri != null) {
-                    val image = decodeImage(context, uri) ?: throw IllegalStateException("Unable to read clipboard image")
-                    bridgeService.autoSyncImage(image.first.toUInt(), image.second.toUInt(), image.third)
+                    ?: throw IllegalStateException("Unable to read clipboard image")
+
+                val dimensions = readImageDimensions(context, uri)
+                    ?: throw IllegalStateException("Unable to read clipboard image")
+
+                val width = dimensions.first
+                val height = dimensions.second
+
+                val inlineCapBytes = bridgeService.inlineImageCapBytes().toLong()
+                val pixelCount = width.toLong() * height.toLong()
+
+                if (pixelCount > inlineCapBytes / 4L) {
+                    // Too large for an inline RGBA clipboard message.
+                    // Send the original image as a normal file instead.
+                    sendImageAsFile(item, uri)
                 } else {
-                    throw IllegalStateException("Unable to read clipboard image")
+                    val image = decodeImage(context, uri)
+                        ?: throw IllegalStateException("Unable to decode clipboard image")
+
+                    bridgeService.autoSyncImage(
+                        image.first.toUInt(),
+                        image.second.toUInt(),
+                        image.third,
+                    )
                 }
             }
             item.isRichText -> bridgeService.autoSyncRichText(item.text.orEmpty(), item.htmlText.orEmpty())
             item.isText -> bridgeService.autoSyncText(item.text.orEmpty())
+        }
+    }
+
+    private suspend fun sendImageAsFile(
+        item: SystemClipboardItem,
+        uri: android.net.Uri,
+    ) {
+        val staged = java.io.File(
+            context.cacheDir,
+            "clipx-auto-image-${java.util.UUID.randomUUID()}",
+        )
+
+        try {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                staged.outputStream().use { output ->
+                    input.copyTo(output, 256 * 1024)
+                }
+            } ?: throw IllegalStateException("Unable to read clipboard image")
+
+            val mimeType =
+                item.fileMimeType?.takeIf { it.startsWith("image/") }
+                    ?: context.contentResolver.getType(uri)
+                        ?.takeIf { it.startsWith("image/") }
+                    ?: "image/png"
+
+            val extension =
+                android.webkit.MimeTypeMap.getSingleton()
+                    .getExtensionFromMimeType(mimeType) ?: "img"
+
+            val fileName =
+                item.fileName?.takeIf {
+                    it.isNotBlank() && it != "clipboard-file"
+                } ?: "clipboard-image.$extension"
+
+            bridgeService.sendTempFilePath(
+                fileName,
+                mimeType,
+                staged.absolutePath,
+            )
+        } finally {
+            staged.delete()
         }
     }
 
@@ -285,6 +345,32 @@ class AndroidClipboardPlatform(
                 }
             }
             return Triple(name, mime, size)
+        }
+
+        private fun readImageDimensions(
+            context: Context,
+            uri: android.net.Uri,
+        ): Pair<Int, Int>? {
+            val options = android.graphics.BitmapFactory.Options().apply {
+                inJustDecodeBounds = true
+            }
+
+            val input = context.contentResolver.openInputStream(uri)
+                ?: return null
+
+            input.use {
+                android.graphics.BitmapFactory.decodeStream(
+                    it,
+                    null,
+                    options,
+                )
+            }
+
+            if (options.outWidth <= 0 || options.outHeight <= 0) {
+                return null
+            }
+
+            return options.outWidth to options.outHeight
         }
 
         private fun decodeImage(context: Context, uri: android.net.Uri): Triple<Int, Int, ByteArray>? {
