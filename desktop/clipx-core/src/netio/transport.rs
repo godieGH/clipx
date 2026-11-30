@@ -11,7 +11,8 @@ use tokio::{
     sync::{Semaphore, mpsc, oneshot, watch},
 };
 use tokio_tungstenite::{
-    WebSocketStream, accept_async, client_async, tungstenite::Message as WsMessage,
+    WebSocketStream, accept_async, client_async,
+    tungstenite::{Error as WsError, Message as WsMessage},
 };
 use uuid::Uuid;
 
@@ -720,6 +721,11 @@ impl Transport {
     }
 }
 
+const PING_INTERVAL: Duration = Duration::from_secs(15);
+const PEER_IDLE_TIMEOUT: Duration = Duration::from_secs(45); // 3 missed pings
+const WS_SEND_TIMEOUT: Duration = Duration::from_secs(30);
+const WS_CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
+
 /// Drives one connection for its lifetime. No split — select! holds `&mut ws`
 /// across both its send and receive branches directly.
 async fn run_connection(
@@ -731,7 +737,8 @@ async fn run_connection(
     register_tx: mpsc::UnboundedSender<Registration>,
 ) {
     tracing::debug!(%device_id, %connection_id, "transport connection task started");
-    let mut ping_interval = tokio::time::interval(Duration::from_secs(15));
+    let mut ping_interval = tokio::time::interval(PING_INTERVAL);
+    let mut last_rx = Instant::now();
     // ACK-path profiling: when the last FileChunk finished `ws.send`, and when
     // the last FileChunk frame arrived from the peer.
     let mut last_big_send_done: Option<Instant> = None;
@@ -739,10 +746,21 @@ async fn run_connection(
     loop {
         tokio::select! {
             _ = ping_interval.tick() => {
-                tracing::trace!(%device_id, %connection_id, "sending transport ping");
-                if let Err(error) = ws.send(WsMessage::Ping(Vec::new().into())).await {
-                    tracing::debug!(%device_id, %connection_id, %error, "transport ping failed; closing connection");
+                if last_rx.elapsed() > PEER_IDLE_TIMEOUT {
+                    tracing::warn!(%device_id, %connection_id, idle_secs = last_rx.elapsed().as_secs(), "peer unresponsive; closing connection");
                     break;
+                }
+                tracing::trace!(%device_id, %connection_id, "sending transport ping");
+                match tokio::time::timeout(WS_SEND_TIMEOUT, ws.send(WsMessage::Ping(Vec::new().into()))).await {
+                    Ok(Ok(())) => {}
+                    Ok(Err(error)) => {
+                        tracing::debug!(%device_id, %connection_id, %error, "transport ping failed; closing connection");
+                        break;
+                    }
+                    Err(_) => {
+                        tracing::warn!(%device_id, %connection_id, "transport ping timed out; closing connection");
+                        break;
+                    }
                 }
             }
             outbound = outbound_rx.recv() => {
@@ -759,7 +777,9 @@ async fn run_connection(
 
                         // Actual WebSocket send duration (local; not remote delivery).
                         let started = Instant::now();
-                        let send_result = ws.send(message).await;
+                       let send_result = tokio::time::timeout(WS_SEND_TIMEOUT, ws.send(message))
+                            .await
+                            .unwrap_or_else(|_| Err(WsError::Io(std::io::ErrorKind::TimedOut.into())));
                         let success = send_result.is_ok();
                         let done = Instant::now();
                         let ws_send_us = done.duration_since(started).as_micros() as u64;
@@ -803,6 +823,7 @@ async fn run_connection(
                 }
             }
             incoming = ws.next() => {
+                last_rx = Instant::now();
                 match incoming {
                     Some(Ok(WsMessage::Binary(bytes))) => {
                         // Frame fully read from the socket: this is its arrival time.
@@ -852,7 +873,7 @@ async fn run_connection(
             }
         }
     }
-    let _ = ws.close(None).await;
+    let _ = tokio::time::timeout(WS_CLOSE_TIMEOUT, ws.close(None)).await;
     tracing::debug!(%device_id, %connection_id, "transport connection task stopped");
     let _ = register_tx.send(Registration::Closed {
         device_id: device_id.clone(),
