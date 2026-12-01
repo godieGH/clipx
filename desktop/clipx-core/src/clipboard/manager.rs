@@ -890,26 +890,35 @@ impl<E: Engine + Clone + 'static, S: ClipboardSink + 'static> ClipboardManager<E
                 width,
                 height,
                 rgba,
-            } => ClipItem {
-                id: uuid::Uuid::new_v4().to_string(),
-                content: format!(
-                    "Image clipboard content ({:016x})",
-                    image_payload_hash(*width, *height, rgba)
-                ),
-                source_device: source_device_name.clone(),
-                source_device_id: source_device_id.clone(),
-                received_at_ms: now_ms(),
-                kind: ClipKind::Image,
-                html: None,
-                file_id: None,
-                file_name: None,
-                mime_type: Some("image/raw".into()),
-                file_size: 0,
-                file_expires_at_ms: 0,
-                file_downloaded: false,
-                local_file_path: None,
-                image_path: None,
-            },
+            } => {
+                let id = uuid::Uuid::new_v4().to_string();
+                let image_path = self.persist_history_image(&id, *width, *height, rgba);
+                ClipItem {
+                    content: format!(
+                        "Image clipboard content ({:016x})",
+                        image_payload_hash(*width, *height, rgba)
+                    ),
+                    file_name: Some("clipx-image.png".into()),
+                    mime_type: Some("image/png".into()),
+                    file_size: image_path
+                        .as_ref()
+                        .and_then(|p| fs::metadata(p).ok())
+                        .map(|m| m.len())
+                        .unwrap_or(0),
+                    image_path,
+                    id,
+                    // keep the remaining fields exactly as they are today
+                    source_device: source_device_name.clone(),
+                    source_device_id: source_device_id.clone(),
+                    received_at_ms: now_ms(),
+                    kind: ClipKind::Image,
+                    html: None,
+                    file_id: None,
+                    file_expires_at_ms: 0,
+                    file_downloaded: false,
+                    local_file_path: None,
+                }
+            }
             IncomingPayload::FileOffer { file } => ClipItem {
                 id: uuid::Uuid::new_v4().to_string(),
                 content: file.name.clone(),
@@ -930,8 +939,8 @@ impl<E: Engine + Clone + 'static, S: ClipboardSink + 'static> ClipboardManager<E
         };
         let proposed_entry_id = item.id.clone();
         let added = self.store.add(item);
+        cleanup_orphaned_history_images(&self.images_dir, &self.store.history);
         let entry_id = if added {
-            cleanup_orphaned_history_images(&self.images_dir, &self.store.history);
             self.notify_clipboard_changed();
             proposed_entry_id
         } else {
@@ -1006,54 +1015,8 @@ impl<E: Engine + Clone + 'static, S: ClipboardSink + 'static> ClipboardManager<E
                 rgba,
             } => {
                 self.remember_hash(image_payload_hash(width, height, &rgba));
-
-                // Persist a PNG specifically for clipboard history.
-                let image_path = self.images_dir.join(format!("{entry_id}.png"));
-
-                let saved = encode_png_rgba(width, height, &rgba).and_then(|png| {
-                    fs::write(&image_path, &png)
-                        .map(|_| png.len() as u64)
-                        .map_err(|error| error.to_string())
-                });
-
-                // Put the original RGBA image on the system clipboard.
                 self.clipboard_sink.write_image(width, height, rgba);
-
-                match saved {
-                    Ok(size) => {
-                        if let Some(stored) = self
-                            .store
-                            .history
-                            .iter_mut()
-                            .find(|item| item.id == entry_id)
-                        {
-                            stored.image_path = Some(image_path.to_string_lossy().into_owned());
-
-                            stored.file_name = Some("clipx-image.png".into());
-                            stored.mime_type = Some("image/png".into());
-                            stored.file_size = size;
-                        }
-
-                        self.store.persist();
-
-                        self.notify_info(
-                            "Image copied",
-                            "Received image is now on your clipboard.",
-                        );
-                    }
-                    Err(error) => {
-                        let _ = fs::remove_file(&image_path);
-                        self.notify_info(
-                            "Image history save failed",
-                            format!(
-                                "The image was copied to your clipboard, \
-                     but its history copy could not be saved: {error}"
-                            ),
-                        );
-                    }
-                }
-                cleanup_orphaned_history_images(&self.images_dir, &self.store.history);
-                self.notify_clipboard_changed();
+                self.notify_info("Image copied", "Received image is now on your clipboard.");
             }
             IncomingPayload::FileOffer { .. } => {
                 let _ = self.start_download(&entry_id);
@@ -1385,6 +1348,20 @@ impl<E: Engine + Clone + 'static, S: ClipboardSink + 'static> ClipboardManager<E
 
     fn cleanup_expired_files(&self) {
         cleanup_staging_dir(&self.files_dir, &self.staging_in_flight);
+    }
+
+    fn persist_history_image(&self, id: &str, w: u32, h: u32, rgba: &[u8]) -> Option<String> {
+        let path = self.images_dir.join(format!("{id}.png"));
+        match encode_png_rgba(w, h, rgba)
+            .and_then(|png| fs::write(&path, png).map_err(|e| e.to_string()))
+        {
+            Ok(()) => Some(path.to_string_lossy().into_owned()),
+            Err(error) => {
+                tracing::warn!(%error, "could not persist received image for history");
+                let _ = fs::remove_file(&path);
+                None
+            }
+        }
     }
 
     fn send_file_for_peer(

@@ -83,6 +83,8 @@ class AndroidClipboardPlatform(
                     // Too large for an inline RGBA clipboard message.
                     // Send the original image as a normal file instead.
                     sendImageAsFile(item, uri)
+                    android.util.Log.d("ClipxImage", "image ${width}x$height over inline cap, sending as file")
+                    showError("Image is over the ${inlineCapBytes / (1024 * 1024)} MB inline limit, sending as file")
                 } else {
                     val image = decodeImage(context, uri)
                         ?: throw IllegalStateException("Unable to decode clipboard image")
