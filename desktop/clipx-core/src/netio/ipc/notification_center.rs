@@ -22,6 +22,7 @@ pub fn prompt_to_ipc(info: PromptInfo) -> clipx::IpcEvent {
         IncomingClipboardKind::RichText => ContentKind::RichText,
         IncomingClipboardKind::Image => ContentKind::Image,
         IncomingClipboardKind::File => ContentKind::File,
+        IncomingClipboardKind::Link => ContentKind::Link,
     };
     clipx::IpcEvent {
         event: Some(clipx::ipc_event::Event::NotificationPrompt(
@@ -85,6 +86,7 @@ pub fn resolve_prompt_response(
         Ok(Wire::Deny) => Decision::Deny,
         Ok(Wire::Copy) => Decision::Copy,
         Ok(Wire::Ignore) => Decision::Ignore,
+        Ok(Wire::Open) => Decision::Open,
         Err(_) => {
             return clipx::ResolvePromptResponse {
                 resolved: false,

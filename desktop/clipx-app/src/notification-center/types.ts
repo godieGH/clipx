@@ -14,9 +14,9 @@ export interface PromptView {
   peerName: string;
   /** Pairing code to compare, for confirmCode. */
   code: string;
-  /** Preview of what arrived, for incomingClipboard. */
+  /** Preview for most content; incoming links retain the complete URL for Open. */
   content: string;
-  contentKind: "text" | "richText" | "image" | "file";
+  contentKind: "text" | "richText" | "image" | "file" | "link";
   timeoutMs: number;
   expiresAtMs: number;
   status: PromptStatus;
@@ -56,5 +56,5 @@ export interface AppNotification {
   transfer: TransferView | null;
 }
 
-export type PromptDecision = "allow" | "deny" | "copy" | "ignore";
+export type PromptDecision = "allow" | "deny" | "copy" | "open" | "ignore";
 export type TransferAction = "pause" | "resume" | "cancel";

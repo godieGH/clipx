@@ -56,7 +56,7 @@ export interface ClipItem {
   content: string;
   sourceDevice: string;
   receivedAt: number;
-  kind: "text" | "rich_text" | "image" | "file";
+  kind: "text" | "rich_text" | "image" | "file" | "link";
   html?: string | null;
   fileName?: string | null;
   mimeType?: string | null;

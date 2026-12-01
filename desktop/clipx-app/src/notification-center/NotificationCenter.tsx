@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { X } from "lucide-react";
 import "../styles/index.css";
 import { EmptyState } from "../components/DeviceParts";
@@ -113,8 +114,30 @@ export default function NotificationCenter() {
 
   const handlers = useMemo(
     () => ({
-      onResolve: (id: string, decision: PromptDecision) =>
-        void run(id, "nc_resolve", { id, decision }),
+      onResolve: (id: string, decision: PromptDecision, content?: string) => {
+        void (async () => {
+          if (decision === "open") {
+            let url: URL;
+            try {
+              url = new URL(content ?? "");
+            } catch {
+              showError(id, "This link is not a valid URL");
+              return;
+            }
+            if (url.protocol !== "https:" && url.protocol !== "http:") {
+              showError(id, "Only HTTP and HTTPS links can be opened");
+              return;
+            }
+            try {
+              await openUrl(url.toString());
+            } catch (error) {
+              showError(id, String(error));
+              return;
+            }
+          }
+          await run(id, "nc_resolve", { id, decision });
+        })();
+      },
       onTransfer: (id: string, action: TransferAction) =>
         void run(id, "nc_transfer_action", { id, action }),
       onMarkRead: (id: string) => void run(id, "nc_mark_read", { id }),

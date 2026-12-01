@@ -26,6 +26,7 @@ enum class ClipType {
     RICH_TEXT,
     IMAGE,
     FILE,
+    LINK,
 }
 
 data class PairedDevice(

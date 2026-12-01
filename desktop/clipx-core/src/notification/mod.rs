@@ -31,6 +31,8 @@ pub enum PairDecision {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IncomingClipboardDecision {
     Copy,
+    /// Open a received link using the host platform's URL handler.
+    Open,
     Ignore,
 }
 
@@ -40,6 +42,7 @@ pub enum IncomingClipboardKind {
     RichText,
     Image,
     File,
+    Link,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -118,8 +121,14 @@ impl Prompt {
                     }
                     IncomingClipboardKind::Image => format!("Image received from {peer_name}."),
                     IncomingClipboardKind::File => format!("{content}\nReceived from {peer_name}."),
+                    IncomingClipboardKind::Link => format!("Link from {peer_name}:\n{content}"),
                 };
-                ("Clipboard received".to_string(), body)
+                let title = if *kind == IncomingClipboardKind::Link {
+                    "Link received"
+                } else {
+                    "Clipboard received"
+                };
+                (title.to_string(), body)
             }
         }
     }

@@ -12,6 +12,9 @@ enum PeerCapabilities {
   // paused and resumed. Peers without it still transfer and can still cancel; pause/resume
   // toward them is disabled instead of refusing the connection.
   CAPABILITY_FILE_TRANSFER_CONTROL = 5;
+  // The peer understands ClipboardMessage.link. Peers without it are sent the same URL as plain
+  // text instead, because an unknown oneof variant would be dropped silently.
+  CAPABILITY_LINK_CONTENT = 6;
 }
 message Hello { 
   uint32 proto_version = 1; // What currently I speak
@@ -30,6 +33,9 @@ message ClipboardMessage {
         RichText rich_text = 2;
         ImageContent image = 3;
         FileOffer file_offer = 4;
+        // A URL the sender marked as a link. Receivers show it with an Open action
+        // instead of copying it. Only sent to peers advertising CAPABILITY_LINK_CONTENT.
+        string link = 5;
     }
 }
 message RichText { string text = 1; string html = 2; }
@@ -141,6 +147,7 @@ message IpcRequest {
     ControlTransferRequest control_transfer = 26;
     ListTransfersRequest list_transfers = 27;
     SaveClipboardImageRequest save_clipboard_image = 28;
+    OpenClipboardLinkRequest open_clipboard_link = 29;
   }
 }
 message IpcResponse {
@@ -170,6 +177,7 @@ message IpcResponse {
     ControlTransferResponse control_transfer = 23;
     ListTransfersResponse list_transfers = 24;
     SaveClipboardImageResponse save_clipboard_image = 25;
+    OpenClipboardLinkResponse open_clipboard_link = 26;
   }
 }
 message SeenRequest { enum Mode { ALL = 0; TRUSTED = 1; UNTRUSTED = 2; } Mode mode = 1; }
@@ -222,7 +230,12 @@ message ClipboardRemoveRequest { string id = 1; }
 message ClipboardRemoveResponse { bool removed = 1; }
 message ClipboardClearRequest {}
 message ClipboardClearResponse {}
-message SendTextRequest { string content = 1; }
+// as_link = true sends `content` as a link (it must be a valid http/https URL). Builds that
+// predate the field read it as false and send plain text.
+message SendTextRequest { string content = 1; bool as_link = 2; }
+// Opens a received link history entry in the system browser (desktop core only).
+message OpenClipboardLinkRequest { string id = 1; }
+message OpenClipboardLinkResponse { bool opened = 1; string message = 2; }
 message SendRichTextRequest { string text = 1; string html = 2; }
 message SendImageRequest { uint32 width = 1; uint32 height = 2; bytes rgba = 3; }
 message SendFileRequest { string name = 1; string mime_type = 2; bytes data = 3; }
@@ -256,13 +269,14 @@ message AttachNotificationCenterResponse { uint32 pending = 1; }
 
 message NotificationPromptEvent {
   enum Kind { PAIR_REQUEST = 0; CONFIRM_CODE = 1; INCOMING_CLIPBOARD = 2; }
-  enum ContentKind { TEXT = 0; RICH_TEXT = 1; IMAGE = 2; FILE = 3; }
+  enum ContentKind { TEXT = 0; RICH_TEXT = 1; IMAGE = 2; FILE = 3; LINK = 4; }
   string prompt_id = 1;
   Kind kind = 2;
   string peer_name = 3;
   // Pairing code to compare, for CONFIRM_CODE.
   string code = 4;
-  // A short preview of what arrived, for INCOMING_CLIPBOARD (cut to a few thousand characters).
+  // A preview of what arrived; LINK carries the complete validated URL so the
+  // attached UI can launch it when the user chooses OPEN.
   string content = 5;
   ContentKind content_kind = 6;
   // How long the core waits for an answer before treating the prompt as ignored.
@@ -278,9 +292,9 @@ message NotificationClosedEvent {
 message NotificationInfoEvent { string id = 1; string title = 2; string body = 3; uint64 at_ms = 4; }
 
 message ResolvePromptRequest {
-  // ALLOW / DENY answer a pairing or code prompt; COPY / IGNORE answer an
-  // incoming-clipboard prompt (COPY also means "download" for a file).
-  enum Decision { ALLOW = 0; DENY = 1; COPY = 2; IGNORE = 3; }
+  // ALLOW / DENY answer pairing prompts; COPY / OPEN / IGNORE answer incoming
+  // clipboard prompts (COPY also means "download" for a file).
+  enum Decision { ALLOW = 0; DENY = 1; COPY = 2; IGNORE = 3; OPEN = 4; }
   string prompt_id = 1;
   Decision decision = 2;
 }

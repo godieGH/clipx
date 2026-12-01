@@ -8,6 +8,7 @@ pub enum ClipKind {
     RichText,
     Image,
     File,
+    Link,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -44,6 +45,27 @@ fn default_kind() -> ClipKind {
     ClipKind::Text
 }
 
+/// Copies a history file this build could not fully read to `<file>.bak`.
+///
+/// The next save rewrites the file and would drop whatever was skipped, so the
+/// original is kept first. An existing backup is never overwritten (delete it to
+/// allow a new one).
+fn back_up_unreadable_history(path: &std::path::Path) {
+    let mut name = path.as_os_str().to_owned();
+    name.push(".bak");
+    let backup = PathBuf::from(name);
+    if backup.exists() {
+        return;
+    }
+    match fs::copy(path, &backup) {
+        Ok(_) => tracing::warn!(
+            backup = %backup.display(),
+            "saved a copy of the clipboard history that could not be fully read"
+        ),
+        Err(error) => tracing::warn!(%error, "could not back up the unreadable clipboard history"),
+    }
+}
+
 pub struct ClipboardStore {
     path: PathBuf,
     pub history: VecDeque<ClipItem>,
@@ -53,13 +75,28 @@ pub struct ClipboardStore {
 impl ClipboardStore {
     pub fn load(path: PathBuf, max_capacity: usize) -> Self {
         let history: VecDeque<ClipItem> = match fs::read_to_string(&path) {
-            Ok(data) => match serde_json::from_str::<VecDeque<ClipItem>>(&data) {
-                Ok(history) => {
+            // Parse entry by entry so one entry this build does not understand
+            // (a kind added by a newer build) does not discard the whole history.
+            Ok(data) => match serde_json::from_str::<Vec<serde_json::Value>>(&data) {
+                Ok(values) => {
+                    let total = values.len();
+                    let history: VecDeque<ClipItem> = values
+                        .into_iter()
+                        .filter_map(|value| serde_json::from_value::<ClipItem>(value).ok())
+                        .collect();
+                    if history.len() != total {
+                        tracing::warn!(
+                            skipped = total - history.len(),
+                            "clipboard history entries could not be read and were skipped"
+                        );
+                        back_up_unreadable_history(&path);
+                    }
                     tracing::debug!(entries = history.len(), "clipboard history loaded");
                     history
                 }
                 Err(error) => {
                     tracing::warn!(%error, "clipboard history is invalid; starting empty");
+                    back_up_unreadable_history(&path);
                     VecDeque::new()
                 }
             },
@@ -143,4 +180,66 @@ impl ClipboardStore {
 
 fn same_clip(a: &ClipItem, b: &ClipItem) -> bool {
     a.kind == b.kind && a.content == b.content && a.html == b.html && a.file_id == b.file_id
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_history_path() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("clipx-store-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        dir.join("history.json")
+    }
+
+    fn backup_of(path: &std::path::Path) -> PathBuf {
+        PathBuf::from(format!("{}.bak", path.display()))
+    }
+
+    #[test]
+    fn an_unreadable_entry_is_skipped_and_the_original_file_is_kept_as_a_backup() {
+        let path = temp_history_path();
+        let data = r#"[{"id":"a","content":"hello","source_device":"pc","received_at_ms":1},{"id":"b","content":"x","source_device":"pc","received_at_ms":2,"kind":"from_a_newer_build"}]"#;
+        fs::write(&path, data).unwrap();
+
+        let store = ClipboardStore::load(path.clone(), 50);
+
+        assert_eq!(store.history.len(), 1);
+        assert_eq!(fs::read_to_string(backup_of(&path)).unwrap(), data);
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn an_invalid_history_file_is_backed_up_before_starting_empty() {
+        let path = temp_history_path();
+        fs::write(&path, "not json").unwrap();
+
+        let store = ClipboardStore::load(path.clone(), 50);
+
+        assert!(store.history.is_empty());
+        assert_eq!(fs::read_to_string(backup_of(&path)).unwrap(), "not json");
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_fully_readable_history_makes_no_backup_and_an_old_backup_is_not_overwritten() {
+        let path = temp_history_path();
+        fs::write(
+            &path,
+            r#"[{"id":"a","content":"hello","source_device":"pc","received_at_ms":1}]"#,
+        )
+        .unwrap();
+        let store = ClipboardStore::load(path.clone(), 50);
+        assert_eq!(store.history.len(), 1);
+        assert!(!backup_of(&path).exists());
+
+        fs::write(backup_of(&path), "first backup").unwrap();
+        fs::write(&path, "not json").unwrap();
+        let _ = ClipboardStore::load(path.clone(), 50);
+        assert_eq!(
+            fs::read_to_string(backup_of(&path)).unwrap(),
+            "first backup"
+        );
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
 }

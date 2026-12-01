@@ -215,6 +215,7 @@ class ClipxCoreViewModel(
                             "rich_text", "richtext" -> ClipType.RICH_TEXT
                             "image" -> ClipType.IMAGE
                             "file" -> ClipType.FILE
+                            "link" -> ClipType.LINK
                             else -> ClipType.TEXT
                         }
                         ClipxHistoryItem(
@@ -333,6 +334,19 @@ class ClipxCoreViewModel(
 
     fun clearWrittenText() {
         writtenText = null
+    }
+
+    fun openLink(context: android.content.Context, url: String) {
+        viewModelScope.launch {
+            runCatching {
+                val safe = bridge?.normalizeLink(url) ?: error("Clipx core is not ready")
+                context.startActivity(
+                    android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(safe))
+                        .addCategory(android.content.Intent.CATEGORY_BROWSABLE)
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }.onFailure { emitMessage(it.message ?: "Could not open the link") }
+        }
     }
 
     fun clearSyncClipboardItem() {
@@ -505,6 +519,33 @@ class ClipxCoreViewModel(
             }.onFailure {
                 withContext(kotlinx.coroutines.Dispatchers.Main) {
                     emitMessage(it.message ?: "Could not send text")
+                }
+            }
+        }
+    }
+
+    /** True when [text] is a web link the core accepts, for enabling a "Send as link" toggle. */
+    fun canSendAsLink(text: String): Boolean =
+        text.isNotBlank() && runCatching { bridge?.normalizeLink(text) }.getOrNull() != null
+
+    /** Sends [text] as a link; the receiving device shows it with an Open action. */
+    fun sendLink(text: String) {
+        if (connectedDeviceCount() == 0) {
+            emitMessage("No connected devices")
+            return
+        }
+
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                val service = bridge ?: error("Clipx core is not ready")
+                service.sendLink(text)
+            }.onSuccess {
+                withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    emitMessage("Link sent")
+                }
+            }.onFailure {
+                withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    emitMessage(it.message ?: "Could not send link")
                 }
             }
         }

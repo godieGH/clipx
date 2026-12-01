@@ -153,8 +153,7 @@
   }
 }
 
-/* Open upward for the final history entry to avoid clipping at the bottom. */
-.device-list > .clip-row:last-child .overflow-menu-popover {
+.overflow-menu-popover.up {
   top: auto;
   bottom: calc(100% + 4px);
 }
@@ -172,4 +171,29 @@
 .clip-image-label svg {
   flex-shrink: 0;
   opacity: 0.75;
+}
+
+
+.clip-link-host {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: Inter, sans-serif;
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.clip-link-host svg {
+  flex-shrink: 0;
+  opacity: 0.75;
+}
+
+.clip-link-url {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.7rem;
+  opacity: 0.6;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }

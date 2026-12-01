@@ -197,6 +197,33 @@ impl NotificationEngine {
     }
 }
 
+fn clipboard_toast_buttons(prompt: &Prompt) -> Vec<(&'static str, &'static str)> {
+    match prompt {
+        Prompt::IncomingClipboard {
+            kind: super::IncomingClipboardKind::Image,
+            ..
+        } => vec![("Copy image", "copy")],
+        Prompt::IncomingClipboard {
+            kind: super::IncomingClipboardKind::File,
+            ..
+        } => vec![("Download file", "copy")],
+        Prompt::IncomingClipboard {
+            kind: super::IncomingClipboardKind::Link,
+            ..
+        } => vec![("Open link", "open"), ("Copy link", "copy")],
+        Prompt::IncomingClipboard { .. } => vec![("Copy to clipboard", "copy")],
+        _ => vec![("Copy to clipboard", "copy")],
+    }
+}
+
+fn clipboard_toast_decision(action: Option<&str>) -> IncomingClipboardDecision {
+    match action {
+        Some("open") => IncomingClipboardDecision::Open,
+        Some("copy") => IncomingClipboardDecision::Copy,
+        _ => IncomingClipboardDecision::Ignore,
+    }
+}
+
 fn run_notification_host(transfer_rx: mpsc::Receiver<TransferNotification>) {
     let hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
 
@@ -1276,34 +1303,45 @@ impl Engine for NotificationEngine {
     ) -> NotificationFuture<'a, IncomingClipboardDecision> {
         Box::pin(async move {
             let (title, body) = prompt.render();
-
-            let action_label = match prompt {
+            let link_content = match &prompt {
                 Prompt::IncomingClipboard {
-                    kind: super::IncomingClipboardKind::Image,
+                    content,
+                    kind: super::IncomingClipboardKind::Link,
                     ..
-                } => "Copy image",
-
-                Prompt::IncomingClipboard {
-                    kind: super::IncomingClipboardKind::File,
-                    ..
-                } => "Download file",
-
-                Prompt::IncomingClipboard { .. } => "Copy to clipboard",
-                _ => "Copy to clipboard",
+                } => Some(content.clone()),
+                _ => None,
             };
 
-            self.show_prompt(
-                &title,
-                &body,
-                timeout,
-                &[(action_label, "copy")],
-                |action| match action {
-                    Some("copy") => IncomingClipboardDecision::Copy,
-                    _ => IncomingClipboardDecision::Ignore,
-                },
-                IncomingClipboardDecision::Ignore,
-            )
-            .await
+            let buttons = clipboard_toast_buttons(&prompt);
+
+            let decision = self
+                .show_prompt(
+                    &title,
+                    &body,
+                    timeout,
+                    &buttons,
+                    clipboard_toast_decision,
+                    IncomingClipboardDecision::Ignore,
+                )
+                .await;
+
+            if decision != IncomingClipboardDecision::Open {
+                return decision;
+            }
+
+            let Some(link) = link_content else {
+                tracing::warn!("received an Open decision for a non-link clipboard prompt");
+                return IncomingClipboardDecision::Ignore;
+            };
+
+            match crate::clipboard::link::open_link(&link) {
+                Ok(()) => IncomingClipboardDecision::Open,
+                Err(error) => {
+                    tracing::warn!(%error, "could not open received link from Windows toast");
+                    self.notify_info("Could not open link", error).await;
+                    IncomingClipboardDecision::Ignore
+                }
+            }
         })
     }
 
@@ -1395,5 +1433,43 @@ impl Engine for NotificationEngine {
 impl Default for NotificationEngine {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn link_toast_offers_open_and_explicit_copy() {
+        let prompt = Prompt::IncomingClipboard {
+            peer_name: "Android".into(),
+            content: "https://example.com".into(),
+            kind: super::super::IncomingClipboardKind::Link,
+        };
+        assert_eq!(
+            clipboard_toast_buttons(&prompt),
+            vec![("Open link", "open"), ("Copy link", "copy")]
+        );
+    }
+
+    #[test]
+    fn only_the_open_action_maps_to_the_open_decision() {
+        assert_eq!(
+            clipboard_toast_decision(Some("open")),
+            IncomingClipboardDecision::Open
+        );
+        assert_eq!(
+            clipboard_toast_decision(Some("copy")),
+            IncomingClipboardDecision::Copy
+        );
+        assert_eq!(
+            clipboard_toast_decision(None),
+            IncomingClipboardDecision::Ignore
+        );
+        assert_eq!(
+            clipboard_toast_decision(Some("unknown")),
+            IncomingClipboardDecision::Ignore
+        );
     }
 }

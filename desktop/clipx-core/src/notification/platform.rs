@@ -166,19 +166,24 @@ impl<T: NotificationPrompter> NotificationEngine for PlatformNotificationEngine<
 
             match prompt {
                 Prompt::IncomingClipboard {
-                    peer_name, kind, ..
+                    peer_name,
+                    content,
+                    kind,
                 } => {
-                    let action = match kind {
-                        IncomingClipboardKind::Image => "Copy Image",
-                        IncomingClipboardKind::File => "Download file",
+                    let (action, is_link, content) = match kind {
+                        IncomingClipboardKind::Image => ("Copy Image", false, String::new()),
+                        IncomingClipboardKind::File => ("Download file", false, String::new()),
+                        IncomingClipboardKind::Link => ("Open link", true, content),
                         IncomingClipboardKind::Text | IncomingClipboardKind::RichText => {
-                            "Copy to clipboard"
+                            ("Copy to clipboard", false, String::new())
                         }
                     };
                     self.notifier.show_received_clipboard(
                         prompt_id.clone(),
                         peer_name,
                         action.to_string(),
+                        content,
+                        is_link,
                     );
                 }
                 _ => {

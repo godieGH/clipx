@@ -25,6 +25,19 @@ import kotlinx.coroutines.launch
 import androidx.core.content.edit
 import kotlinx.coroutines.sync.withLock
 
+/** Intent used after the Rust core has normalized the received link. */
+internal fun receivedLinkViewIntent(normalizedUrl: String): Intent =
+    Intent(Intent.ACTION_VIEW, android.net.Uri.parse(normalizedUrl))
+        .addCategory(Intent.CATEGORY_BROWSABLE)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
+/** Rust NotifierDecision values: Copy = 0, Ignore = 1, Open = 2. */
+internal fun incomingClipboardDecisionValue(actionId: String?): UByte = when (actionId) {
+    "copy" -> 0u
+    "open" -> 2u
+    else -> 1u
+}
+
 /** System clipboard adapter used by core for *incoming* clipboard decisions. */
 class AndroidClipboardPlatform(
     private val context: Context,
@@ -487,6 +500,7 @@ class AndroidNotificationPlatform(
         title: String,
         message: String,
         actions: List<Pair<String, Int>>,
+        linkUrl: String? = null,
     ) {
         val intent = Intent(context, ClipxNotificationActionReceiver::class.java).apply {
             putExtra(ClipxNotificationActionReceiver.EXTRA_PROMPT_ID, promptId)
@@ -495,19 +509,30 @@ class AndroidNotificationPlatform(
             .setSmallIcon(R.drawable.ic_notification_clipx)
             .setContentTitle(title)
             .setContentText(message)
+            .setStyle(androidx.core.app.NotificationCompat.BigTextStyle().bigText(message))
             .setAutoCancel(true)
             .setPriority(androidx.core.app.NotificationCompat.PRIORITY_HIGH)
 
         actions.forEachIndexed { index, (action, decisionKind) ->
-            val actionIntent = Intent(intent).apply {
-                putExtra(ClipxNotificationActionReceiver.EXTRA_DECISION, decisionKind)
+            val requestCode = (promptId + index).hashCode()
+            val flags = android.app.PendingIntent.FLAG_UPDATE_CURRENT or
+                android.app.PendingIntent.FLAG_IMMUTABLE
+            val pending = if (decisionKind == 4 && linkUrl != null) {
+                // Opening a link must start from an Activity PendingIntent. Since
+                // Android 12 the system blocks an activity that a notification
+                // button starts through a BroadcastReceiver (it fails silently).
+                val openIntent = Intent(context, LinkOpenActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    putExtra(ClipxNotificationActionReceiver.EXTRA_PROMPT_ID, promptId)
+                    putExtra(ClipxNotificationActionReceiver.EXTRA_LINK_URL, linkUrl)
+                }
+                android.app.PendingIntent.getActivity(context, requestCode, openIntent, flags)
+            } else {
+                val actionIntent = Intent(intent).apply {
+                    putExtra(ClipxNotificationActionReceiver.EXTRA_DECISION, decisionKind)
+                }
+                android.app.PendingIntent.getBroadcast(context, requestCode, actionIntent, flags)
             }
-            val pending = android.app.PendingIntent.getBroadcast(
-                context,
-                (promptId + index).hashCode(),
-                actionIntent,
-                android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
-            )
             builder.addAction(0, action, pending)
         }
 
@@ -521,6 +546,7 @@ class AndroidNotificationPlatform(
         request: ClipxSheetRequest,
         backgroundTitle: String = request.title,
         backgroundMessage: String = request.message.orEmpty(),
+        backgroundLinkUrl: String? = null,
         onDecision: (ClipxSheetResult) -> NotifierDecision,
         backgroundActions: List<Pair<String, Int>>,
     ) {
@@ -528,8 +554,30 @@ class AndroidNotificationPlatform(
         if (app.isActivityVisible) {
             showSheet(request, promptId, onDecision)
         } else {
-            showBackgroundNotification(promptId, backgroundTitle, backgroundMessage, backgroundActions)
+            showBackgroundNotification(
+                promptId,
+                backgroundTitle,
+                backgroundMessage,
+                backgroundActions,
+                backgroundLinkUrl,
+            )
         }
+    }
+
+    private fun openReceivedLink(url: String): Boolean {
+        return runCatching {
+            // Reuse the core's strict link normalizer; never launch an arbitrary URI scheme.
+            val normalized = bridgeService.normalizeLink(url)
+            context.startActivity(receivedLinkViewIntent(normalized))
+        }.onFailure { error ->
+            mainHandler.post {
+                Toast.makeText(
+                    context.applicationContext,
+                    error.message ?: "Could not open the link",
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
+        }.isSuccess
     }
 
     override fun showPairRequest(promptId: String, deviceName: String) {
@@ -582,7 +630,50 @@ class AndroidNotificationPlatform(
         )
     }
 
-    override fun showReceivedClipboard(promptId: String, deviceName: String, action: String) {
+    override fun showReceivedClipboard(
+        promptId: String,
+        deviceName: String,
+        action: String,
+        content: String,
+        isLink: Boolean,
+    ) {
+        if (isLink) {
+            val preview = if (content.length > 240) content.take(240) + "…" else content
+            present(
+                promptId,
+                ClipxSheetRequest(
+                    title = "Link received",
+                    message = "$deviceName shared a link:\n$preview",
+                    actions = listOf(
+                        ClipxSheetAction("open", "Open link"),
+                        ClipxSheetAction("copy", "Copy link"),
+                        ClipxSheetAction("ignore", "Ignore", destructive = true),
+                    ),
+                ),
+                backgroundTitle = "Link received",
+                backgroundMessage = "$deviceName shared a link:\n$preview",
+                backgroundLinkUrl = content,
+                onDecision = { result ->
+                    val value = when {
+                        result.type != ClipxSheetResultType.ACTION -> incomingClipboardDecisionValue(null)
+                        result.actionId == "open" -> if (openReceivedLink(content)) {
+                            incomingClipboardDecisionValue("open")
+                        } else {
+                            incomingClipboardDecisionValue(null)
+                        }
+                        else -> incomingClipboardDecisionValue(result.actionId)
+                    }
+                    NotifierDecision.IncomingClipboardDecision(value)
+                },
+                backgroundActions = listOf(
+                    "Open link" to 4,
+                    "Copy link" to 2,
+                    "Ignore" to 3,
+                ),
+            )
+            return
+        }
+
         present(
             promptId,
             ClipxSheetRequest(
@@ -631,19 +722,22 @@ class ClipxNotificationActionReceiver : android.content.BroadcastReceiver() {
     companion object {
         const val EXTRA_PROMPT_ID = "prompt_id"
         const val EXTRA_DECISION = "decision"
+        const val EXTRA_LINK_URL = "link_url"
     }
 
     override fun onReceive(context: Context, intent: Intent) {
         val promptId = intent.getStringExtra(EXTRA_PROMPT_ID) ?: return
         val decisionKind = intent.getIntExtra(EXTRA_DECISION, -1)
+        val service = (context.applicationContext as ClipxApplication).bridgeService ?: return
         val decision = when (decisionKind) {
             0 -> NotifierDecision.PairDecision(0u)
             1 -> NotifierDecision.PairDecision(1u)
             2 -> NotifierDecision.IncomingClipboardDecision(0u)
             3 -> NotifierDecision.IncomingClipboardDecision(1u)
+            // Decision 4 (open a link) is handled by LinkOpenActivity, because a
+            // receiver cannot start an activity from a notification on Android 12+.
             else -> return
         }
-        val service = (context.applicationContext as ClipxApplication).bridgeService ?: return
         service.resolvePrompt(promptId, decision)
         val app = context.applicationContext as ClipxApplication
         app.clearClipboardPrompt(promptId)

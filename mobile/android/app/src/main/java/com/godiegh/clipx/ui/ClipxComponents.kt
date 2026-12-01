@@ -52,6 +52,7 @@ import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.FontDownload
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Laptop
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.PhoneIphone
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.TextFields
@@ -521,6 +522,7 @@ fun HistoryActionsSheet(
     onCopy: () -> Unit,
     onDownload: (() -> Unit)? = null,
     onRemove: () -> Unit,
+    onOpenLink: (() -> Unit)? = null,
 ) {
     val palette = LocalClipxPalette.current
     ModalBottomSheet(
@@ -556,6 +558,10 @@ fun HistoryActionsSheet(
                     Icons.Filled.FileDownload,
                     onDownload,
                 )
+            }
+
+            if (item.type == ClipType.LINK && onOpenLink != null) {
+                HistoryActionRow("Open link", Icons.Filled.Link, onOpenLink)
             }
 
             if (item.type != ClipType.FILE) {
@@ -611,12 +617,14 @@ fun HistoryTypeBadge(type: ClipType) {
         ClipType.RICH_TEXT -> Icons.Filled.FontDownload
         ClipType.IMAGE -> Icons.Filled.Image
         ClipType.FILE -> Icons.Filled.FileCopy
+        ClipType.LINK -> Icons.Filled.Link
     }
     val tint = when (type) {
         ClipType.TEXT -> palette.textBadge
         ClipType.RICH_TEXT -> MaterialTheme.colorScheme.primary
         ClipType.IMAGE -> MaterialTheme.colorScheme.primary
         ClipType.FILE -> palette.codeBadge
+        ClipType.LINK -> MaterialTheme.colorScheme.primary
     }
     Box(
         modifier = Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).background(palette.historyBadge),

@@ -1,5 +1,29 @@
 use super::*;
 
+/// The wire content for a link. A peer that advertised `CapabilityLinkContent`
+/// gets the `Link` variant; an older peer would silently drop the unknown
+/// variant, so it gets the same URL as plain text.
+fn link_content(url: &str, peer_supports_link: bool) -> clipboard_message::Content {
+    if peer_supports_link {
+        clipboard_message::Content::Link(url.to_string())
+    } else {
+        clipboard_message::Content::Text(url.to_string())
+    }
+}
+
+/// What to do with a `Link` received from a peer. The sender is not trusted to
+/// have validated it: anything that is not a plain http(s) link is kept as
+/// ordinary text, which is only ever copied, never opened. `None` means it is
+/// too large to keep at all.
+fn incoming_link_payload(url: String) -> Option<crate::clipboard::manager::IncomingPayload> {
+    use crate::clipboard::manager::IncomingPayload;
+    match crate::clipboard::link::normalize_link(&url) {
+        Ok(link) => Some(IncomingPayload::Link(link)),
+        Err(_) if url.len() <= MAX_CLIPBOARD_TEXT_BYTES => Some(IncomingPayload::Text(url)),
+        Err(_) => None,
+    }
+}
+
 impl<E: Engine + Clone + 'static> DeviceManager<E> {
     /// Dispatches clipboard payloads to every currently connected, trusted peer.
     pub(super) fn broadcast_clipboard(
@@ -15,6 +39,9 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
             let content = match (&payload, file_offer.as_ref()) {
                 (ClipboardPayload::Text(text), _) => {
                     Some(clipboard_message::Content::Text(text.clone()))
+                }
+                (ClipboardPayload::Link(url), _) => {
+                    Some(link_content(url, self.peer_supports_link(&device_id)))
                 }
                 (ClipboardPayload::RichText { text, html }, _) => {
                     Some(clipboard_message::Content::RichText(proto::RichText {
@@ -52,6 +79,16 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
                 );
             }
         }
+    }
+
+    /// Whether this peer advertised link content in its hello. Older builds do
+    /// not, and are sent links as plain text.
+    pub(super) fn peer_supports_link(&self, device_id: &str) -> bool {
+        self.effective_versions
+            .get(device_id)
+            .is_some_and(|(_, caps)| {
+                caps.contains(&(proto::PeerCapabilities::CapabilityLinkContent as i32))
+            })
     }
 
     pub(super) fn handle_clipboard_outbound(
@@ -168,6 +205,18 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
                 }
                 crate::clipboard::manager::IncomingPayload::Text(text)
             }
+            // The sender is not trusted to have validated the link; see
+            // `incoming_link_payload`.
+            clipboard_message::Content::Link(url) => match incoming_link_payload(url) {
+                Some(payload) => payload,
+                None => {
+                    self.notify_info(
+                        "Clipboard too large",
+                        "Received text is larger than 4 MiB. Send it as a file instead.",
+                    );
+                    return;
+                }
+            },
             clipboard_message::Content::RichText(value) => {
                 if value.text.len() > MAX_CLIPBOARD_TEXT_BYTES
                     || value.text.len().saturating_add(value.html.len()) > MAX_RICH_TEXT_BYTES
@@ -221,5 +270,56 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
             source_device_name: device_name,
             source_device_id: device_id,
         });
+    }
+}
+
+#[cfg(test)]
+mod link_tests {
+    use super::*;
+    use crate::clipboard::manager::IncomingPayload;
+
+    #[test]
+    fn a_peer_with_link_support_gets_the_link_variant() {
+        assert_eq!(
+            link_content("https://example.com/a", true),
+            clipboard_message::Content::Link("https://example.com/a".into())
+        );
+    }
+
+    #[test]
+    fn a_peer_without_link_support_gets_the_same_url_as_text() {
+        assert_eq!(
+            link_content("https://example.com/a", false),
+            clipboard_message::Content::Text("https://example.com/a".into())
+        );
+    }
+
+    #[test]
+    fn a_valid_incoming_link_is_normalized() {
+        match incoming_link_payload("example.com/x".into()) {
+            Some(IncomingPayload::Link(link)) => assert_eq!(link, "https://example.com/x"),
+            _ => panic!("expected a link"),
+        }
+    }
+
+    #[test]
+    fn an_unsafe_incoming_link_is_kept_as_text_and_never_becomes_a_link() {
+        for bad in [
+            "javascript:alert(1)",
+            "file:///etc/passwd",
+            "intent://scan/#Intent;end",
+            "https://google.com@evil.com",
+            "https://user:pw@example.com",
+        ] {
+            match incoming_link_payload(bad.into()) {
+                Some(IncomingPayload::Text(text)) => assert_eq!(text, bad),
+                _ => panic!("{bad:?} must be kept as text"),
+            }
+        }
+    }
+
+    #[test]
+    fn an_oversized_invalid_link_is_dropped() {
+        assert!(incoming_link_payload("x".repeat(MAX_CLIPBOARD_TEXT_BYTES + 1)).is_none());
     }
 }

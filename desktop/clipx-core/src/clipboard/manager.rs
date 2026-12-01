@@ -41,6 +41,8 @@ struct FileOfferManifest {
 #[derive(Debug, Clone)]
 pub enum ClipboardPayload {
     Text(String),
+    /// A URL the user chose to send as a link (validated before it is sent).
+    Link(String),
     RichText {
         text: String,
         html: String,
@@ -123,6 +125,8 @@ struct IncomingResolved {
 
 pub enum IncomingPayload {
     Text(String),
+    /// A link from a peer; already validated by the device manager.
+    Link(String),
     RichText {
         text: String,
         html: String,
@@ -201,6 +205,11 @@ pub enum ClipboardCommand {
     SaveHistoryImage {
         id: String,
         reply_to: oneshot::Sender<Result<String, String>>,
+    },
+    /// Open a received link history entry in the system browser.
+    OpenHistoryLink {
+        id: String,
+        reply_to: oneshot::Sender<Result<(), String>>,
     },
     FileDownloadReleased {
         file_id: String,
@@ -472,6 +481,9 @@ impl<E: Engine + Clone + 'static, S: ClipboardSink + 'static> ClipboardManager<E
             ClipboardCommand::SaveHistoryImage { id, reply_to } => {
                 let _ = reply_to.send(self.save_history_image(&id));
             }
+            ClipboardCommand::OpenHistoryLink { id, reply_to } => {
+                let _ = reply_to.send(self.open_history_link(&id));
+            }
             ClipboardCommand::FileDownloadReleased { file_id } => {
                 self.release_download(&file_id);
             }
@@ -482,6 +494,18 @@ impl<E: Engine + Clone + 'static, S: ClipboardSink + 'static> ClipboardManager<E
     }
 
     fn send_local(&mut self, payload: ClipboardPayload) {
+        // Send the normalized link (scheme added, whitespace trimmed), not what
+        // the user typed, so peers without link support get a usable URL as text.
+        let payload = match payload {
+            ClipboardPayload::Link(url) => match super::link::normalize_link(&url) {
+                Ok(link) => ClipboardPayload::Link(link),
+                Err(message) => {
+                    self.notify_info("Not a valid link", message);
+                    return;
+                }
+            },
+            other => other,
+        };
         if !self.validate_clipboard_payload(&payload) {
             return;
         }
@@ -525,6 +549,13 @@ impl<E: Engine + Clone + 'static, S: ClipboardSink + 'static> ClipboardManager<E
                 );
                 false
             }
+            ClipboardPayload::Link(url) => match super::link::normalize_link(url) {
+                Ok(_) => true,
+                Err(message) => {
+                    self.notify_info("Not a valid link", message);
+                    false
+                }
+            },
             ClipboardPayload::RichText { text, html }
                 if text.len() > MAX_CLIPBOARD_TEXT_BYTES
                     || text.len().saturating_add(html.len()) > MAX_RICH_TEXT_BYTES =>
@@ -822,6 +853,7 @@ impl<E: Engine + Clone + 'static, S: ClipboardSink + 'static> ClipboardManager<E
     ) {
         let (kind, bytes) = match &payload {
             IncomingPayload::Text(text) => ("text", text.len()),
+            IncomingPayload::Link(url) => ("link", url.len()),
             IncomingPayload::RichText { text, html } => ("rich_text", text.len() + html.len()),
             IncomingPayload::Image { rgba, .. } => ("image", rgba.len()),
             IncomingPayload::FileOffer { file } => ("file_offer", file.size as usize),
@@ -859,6 +891,23 @@ impl<E: Engine + Clone + 'static, S: ClipboardSink + 'static> ClipboardManager<E
                 source_device_id: source_device_id.clone(),
                 received_at_ms: now_ms(),
                 kind: ClipKind::Text,
+                html: None,
+                file_id: None,
+                file_name: None,
+                mime_type: None,
+                file_size: 0,
+                file_expires_at_ms: 0,
+                file_downloaded: false,
+                local_file_path: None,
+                image_path: None,
+            },
+            IncomingPayload::Link(url) => ClipItem {
+                id: uuid::Uuid::new_v4().to_string(),
+                content: url.clone(),
+                source_device: source_device_name.clone(),
+                source_device_id: source_device_id.clone(),
+                received_at_ms: now_ms(),
+                kind: ClipKind::Link,
                 html: None,
                 file_id: None,
                 file_name: None,
@@ -957,6 +1006,7 @@ impl<E: Engine + Clone + 'static, S: ClipboardSink + 'static> ClipboardManager<E
         let resolved_tx = self.resolved_tx.clone();
         let content = match &payload {
             IncomingPayload::Text(v) => v.clone(),
+            IncomingPayload::Link(v) => v.clone(),
             IncomingPayload::RichText { text, .. } => text.clone(),
             IncomingPayload::Image { .. } => "Image clipboard content".into(),
             IncomingPayload::FileOffer { file } => format!(
@@ -968,6 +1018,7 @@ impl<E: Engine + Clone + 'static, S: ClipboardSink + 'static> ClipboardManager<E
         };
         let kind = match &payload {
             IncomingPayload::Text(_) => IncomingClipboardKind::Text,
+            IncomingPayload::Link(_) => IncomingClipboardKind::Link,
             IncomingPayload::RichText { .. } => IncomingClipboardKind::RichText,
             IncomingPayload::Image { .. } => IncomingClipboardKind::Image,
             IncomingPayload::FileOffer { .. } => IncomingClipboardKind::File,
@@ -1005,6 +1056,7 @@ impl<E: Engine + Clone + 'static, S: ClipboardSink + 'static> ClipboardManager<E
         }
         match resolved.payload {
             IncomingPayload::Text(content) => self.write_text_to_clipboard(content, None),
+            IncomingPayload::Link(url) => self.write_text_to_clipboard(url, None),
             IncomingPayload::RichText { text, html } => {
                 self.write_text_to_clipboard(text, Some(html))
             }
@@ -1248,13 +1300,25 @@ impl<E: Engine + Clone + 'static, S: ClipboardSink + 'static> ClipboardManager<E
         }
     }
 
+    /// Opens a received link in the system browser. The stored URL is checked
+    /// again here, so a hand-edited history file cannot open anything else.
+    fn open_history_link(&self, id: &str) -> Result<(), String> {
+        let Some(item) = self.history_item(id) else {
+            return Err("Clipboard history item not found".into());
+        };
+        if item.kind != ClipKind::Link {
+            return Err("History entry is not a link".into());
+        }
+        super::link::open_link(&item.content)
+    }
+
     fn copy_history_entry(&mut self, id: &str) -> Result<(), String> {
         let Some(item) = self.history_item(id) else {
             return Err("Clipboard history item not found".into());
         };
 
         match item.kind {
-            ClipKind::Text => {
+            ClipKind::Text | ClipKind::Link => {
                 self.write_text_to_clipboard(item.content, None);
             }
             ClipKind::RichText => {
@@ -1648,6 +1712,7 @@ fn cleanup_orphaned_history_images(images_dir: &Path, history: &VecDeque<ClipIte
 fn payload_metrics(payload: &ClipboardPayload) -> (&'static str, usize, usize) {
     match payload {
         ClipboardPayload::Text(text) => ("text", text.len(), 1),
+        ClipboardPayload::Link(url) => ("link", url.len(), 1),
         ClipboardPayload::RichText { text, html } => ("rich_text", text.len() + html.len(), 1),
         ClipboardPayload::Image { rgba, .. } => ("image", rgba.len(), 1),
         ClipboardPayload::Files(paths) => ("files", 0, paths.len()),
@@ -1671,6 +1736,7 @@ fn clipboard_command_name(command: &ClipboardCommand) -> &'static str {
         ClipboardCommand::CopyHistoryEntry { .. } => "copy_history_entry",
         ClipboardCommand::SaveHistoryImage { .. } => "save_history_image",
         ClipboardCommand::FileDownloadReleased { .. } => "file_download_released",
+        ClipboardCommand::OpenHistoryLink { .. } => "open_history_link",
         ClipboardCommand::ResumeDownload { .. } => "resume_download",
     }
 }
@@ -1679,6 +1745,10 @@ fn payload_hash(p: &ClipboardPayload) -> u64 {
     match p {
         ClipboardPayload::Text(s) => {
             0u8.hash(&mut h);
+            s.hash(&mut h);
+        }
+        ClipboardPayload::Link(s) => {
+            6u8.hash(&mut h);
             s.hash(&mut h);
         }
         ClipboardPayload::RichText { text, html } => {
@@ -2112,6 +2182,46 @@ mod tests {
         fn save_file(&self, _: &str, _: &str, _: &[u8]) -> Result<String, String> {
             Err("unused".into())
         }
+    }
+
+    #[derive(Clone, Default)]
+    struct RecordingSink(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+    impl ClipboardSink for RecordingSink {
+        fn write_text(&self, content: String) {
+            self.0.lock().unwrap().push(content);
+        }
+        fn write_image(&self, _: u32, _: u32, _: Vec<u8>) {}
+        fn save_file(&self, _: &str, _: &str, _: &[u8]) -> Result<String, String> {
+            Err("unused".into())
+        }
+    }
+
+    #[test]
+    fn opening_an_incoming_link_does_not_write_it_to_the_clipboard() {
+        let dir = temp_dir();
+        let sink = RecordingSink::default();
+        let (out_tx, _out_rx) = mpsc::unbounded_channel();
+        let (events_tx, _) = broadcast::channel(8);
+        let mut manager = ClipboardManager::new(
+            dir.join("history.json"),
+            50,
+            QuietEngine,
+            sink.clone(),
+            out_tx,
+            events_tx,
+        );
+
+        manager.on_incoming_resolved(IncomingResolved {
+            payload: IncomingPayload::Link("https://example.com".into()),
+            source_device_name: "Android".into(),
+            source_device_id: "android-id".into(),
+            entry_id: "link-entry".into(),
+            decision: IncomingClipboardDecision::Open,
+        });
+
+        assert!(sink.0.lock().unwrap().is_empty());
+        let _ = fs::remove_dir_all(dir);
     }
 
     fn manager_with_file_entry() -> (

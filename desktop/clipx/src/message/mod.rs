@@ -193,6 +193,17 @@ pub trait IpcCmdBridge {
         &mut self,
         content: String,
     ) -> impl std::future::Future<Output = Result<String, String>> + Send;
+    /// Sends `content` as a link (the core validates it and falls back to
+    /// plain text for peers that do not know links).
+    fn send_link(
+        &mut self,
+        content: String,
+    ) -> impl std::future::Future<Output = Result<String, String>> + Send;
+    /// Opens a received link history entry in the system browser.
+    fn open_clipboard_link(
+        &mut self,
+        id: String,
+    ) -> impl std::future::Future<Output = Result<String, String>> + Send;
     fn send_rich_text(
         &mut self,
         text: String,
@@ -504,7 +515,10 @@ impl IpcCmdBridge for crate::ipc::non_blocking::Client {
         }
         let req = clipx::IpcRequest {
             request: Some(clipx::ipc_request::Request::SendText(
-                clipx::SendTextRequest { content },
+                clipx::SendTextRequest {
+                    content,
+                    as_link: false,
+                },
             )),
         };
         let res = self.send(req).await.map_err(|e| e.to_string())?;
@@ -512,6 +526,41 @@ impl IpcCmdBridge for crate::ipc::non_blocking::Client {
             Some(clipx::ipc_response::Response::Send(r)) if r.sent => Ok(r.message),
             Some(clipx::ipc_response::Response::Send(r)) => Err(r.message),
             _ => Err("Unexpected send response".into()),
+        }
+    }
+    async fn send_link(&mut self, content: String) -> Result<String, String> {
+        if !self.is_running() {
+            self.start().await?;
+        }
+        let req = clipx::IpcRequest {
+            request: Some(clipx::ipc_request::Request::SendText(
+                clipx::SendTextRequest {
+                    content,
+                    as_link: true,
+                },
+            )),
+        };
+        let res = self.send(req).await.map_err(|e| e.to_string())?;
+        match res.response {
+            Some(clipx::ipc_response::Response::Send(r)) if r.sent => Ok(r.message),
+            Some(clipx::ipc_response::Response::Send(r)) => Err(r.message),
+            _ => Err("Unexpected send response".into()),
+        }
+    }
+    async fn open_clipboard_link(&mut self, id: String) -> Result<String, String> {
+        if !self.is_running() {
+            self.start().await?;
+        }
+        let req = clipx::IpcRequest {
+            request: Some(clipx::ipc_request::Request::OpenClipboardLink(
+                clipx::OpenClipboardLinkRequest { id },
+            )),
+        };
+        let res = self.send(req).await.map_err(|e| e.to_string())?;
+        match res.response {
+            Some(clipx::ipc_response::Response::OpenClipboardLink(r)) if r.opened => Ok(r.message),
+            Some(clipx::ipc_response::Response::OpenClipboardLink(r)) => Err(r.message),
+            _ => Err("Unexpected open-link response".into()),
         }
     }
     async fn send_rich_text(&mut self, text: String, html: String) -> Result<String, String> {

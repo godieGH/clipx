@@ -22,6 +22,7 @@ import {
   FolderOpen,
   History,
   Image as ImageIcon,
+  Link2,
   MonitorSmartphone,
   PencilLine,
   RefreshCw,
@@ -57,7 +58,7 @@ import type {
   TransferProgress,
   SendContent,
 } from "./types";
-import { formatDataSize, visibleDiagnosticLogs } from "./utils";
+import { formatDataSize, looksLikeLink, visibleDiagnosticLogs } from "./utils";
 
 function App() {
   const appWindow = getCurrentWindow();
@@ -71,6 +72,20 @@ function App() {
     null,
   );
   const [sendContent, setSendContent] = useState<SendContent | null>(null);
+  // "Send as link": the receiving device shows the text as a link with an Open
+  // action instead of copying it. Only available when the text is a valid web link.
+  const [sendAsLink, setSendAsLink] = useState(false);
+  const linkableText =
+    sendContent?.source === "written"
+      ? sendContent.text
+      : sendContent?.source === "clipboard" &&
+          sendContent.clipboard.kind !== "image"
+        ? sendContent.clipboard.text
+        : null;
+  const canSendAsLink = linkableText !== null && looksLikeLink(linkableText);
+  useEffect(() => {
+    if (!canSendAsLink) setSendAsLink(false);
+  }, [canSendAsLink]);
 
   const [editingText, setEditingText] = useState(false);
   const [textDraft, setTextDraft] = useState("");
@@ -463,6 +478,14 @@ function App() {
       .catch((e) => showToast(`${e}`, { variant: "error" }));
   }
 
+  async function handleOpenLink(id: string) {
+    try {
+      await invoke<string>("open_clipboard_link", { id });
+    } catch (e) {
+      showToast(`${e}`, { variant: "error" });
+    }
+  }
+
   async function handleSaveHistoryImage(id: string) {
     try {
       await invoke<string>("save_clipboard_image", { id });
@@ -693,13 +716,15 @@ function App() {
     try {
       if (sendContent) {
         if (sendContent.source === "written") {
-          await invoke("send_text", {
+          await invoke(sendAsLink ? "send_link" : "send_text", {
             content: sendContent.text,
           });
         } else {
           const item = sendContent.clipboard;
 
-          if (item.kind === "rich_text") {
+          if (sendAsLink && item.kind !== "image") {
+            await invoke("send_link", { content: item.text });
+          } else if (item.kind === "rich_text") {
             await invoke("send_rich_text", {
               text: item.text,
               html: item.html || item.text,
@@ -741,7 +766,7 @@ function App() {
     } finally {
       setSendingReadyItems(false);
     }
-  }, [connectedCount, sendContent, outgoingFiles]);
+  }, [connectedCount, sendContent, sendAsLink, outgoingFiles]);
 
   async function handleDownloadHistoryFile(id: string) {
     try {
@@ -884,7 +909,9 @@ function App() {
 
     const contentKindLabel = !sendContent
       ? null
-      : sendContent.source === "written"
+      : sendAsLink
+        ? "Link"
+        : sendContent.source === "written"
         ? "Written text"
         : sendContent.clipboard.kind === "image"
           ? "Image"
@@ -940,6 +967,23 @@ function App() {
                       )}
 
                       <button
+                        className={`sync-icon-action word-button${sendAsLink ? " active" : ""}`}
+                        onClick={() => setSendAsLink((on) => !on)}
+                        title={
+                          canSendAsLink
+                            ? "Send as a link (opens on the other device)"
+                            : "Send as a link (needs a web address)"
+                        }
+                        aria-label="Send as link"
+                        aria-pressed={sendAsLink}
+                        disabled={
+                          !canSendAsLink || editingText || sendingReadyItems
+                        }
+                      >
+                        <Link2 size={16} />
+                      </button>
+
+                      <button
                         className="sync-icon-action word-button"
                         onClick={refreshCurrentClipboard}
                         title="Paste from system clipboard"
@@ -993,7 +1037,9 @@ function App() {
                   ) : sendContent ? (
                     <div className="sync-clipboard-preview">
                       <div className="sync-preview-icon">
-                        {sendContent.source === "written" ? (
+                        {sendAsLink ? (
+                          <Link2 size={16} />
+                        ) : sendContent.source === "written" ? (
                           <Type size={16} />
                         ) : sendContent.clipboard.kind === "image" ? (
                           <ImageIcon size={16} />
@@ -1012,9 +1058,11 @@ function App() {
                         </div>
 
                         <div className="sync-preview-meta">
-                          {sendContent.source === "written"
-                            ? "Written text"
-                            : "From system clipboard"}
+                          {sendAsLink
+                            ? "Sent as a link · opens on the other device"
+                            : sendContent.source === "written"
+                              ? "Written text"
+                              : "From system clipboard"}
                         </div>
                       </div>
 
@@ -1340,6 +1388,7 @@ function App() {
                     onRemove={handleRemoveHistory}
                     onDownload={handleDownloadHistoryFile}
                     onSaveImage={handleSaveHistoryImage}
+                    onOpenLink={handleOpenLink}
                     onReveal={handleRevealHistoryFile}
                     transfer={
                       downloadProgress[item.id] ??

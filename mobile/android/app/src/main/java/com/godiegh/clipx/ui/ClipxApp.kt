@@ -195,6 +195,8 @@ fun ClipxApp(viewModel: ClipxCoreViewModel) {
                                 onSaveWrittenText = viewModel::saveWrittenText,
                                 onClearWrittenText = viewModel::clearWrittenText,
                                 onSendText = viewModel::sendWrittenText,
+                                canSendAsLink = viewModel::canSendAsLink,
+                                onSendLink = viewModel::sendLink,
                                 onPickFiles = {
                                     pickFiles.launch(arrayOf("*/*"))
                                 },
@@ -314,6 +316,12 @@ fun ClipxApp(viewModel: ClipxCoreViewModel) {
 
                         else -> null
                     },
+                    onOpenLink = if (item.type == ClipType.LINK) {
+                        {
+                            viewModel.openLink(context, item.content)
+                            selectedHistory = null
+                        }
+                    } else null,
                     onRemove = {
                         viewModel.removeHistory(item.id)
                         selectedHistory = null

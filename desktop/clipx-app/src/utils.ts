@@ -64,3 +64,54 @@ export function formatDataSize(bytes: number): string {
   }
   return `${v.toFixed(2)} ${units[i]}`;
 }
+
+/**
+ * Whether `text` can be sent as a link. This mirrors the core's check (http or
+ * https only, printable ASCII, no username/password, valid port) so the toggle can
+ * be disabled up front; the core still validates on send and on receive.
+ */
+export function looksLikeLink(text: string): boolean {
+  const value = text.trim();
+  if (!value || value.length > 8 * 1024 || !/^[\x21-\x7E]+$/.test(value)) {
+    return false;
+  }
+  const hasScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(value);
+  if (!hasScheme) {
+    // Same rule as the core: a bare word is text, not an address. Checked on
+    // the typed text because URL() rewrites hosts such as "1234" to "0.0.4.210".
+    const bareHost = value.split(/[/?#]/)[0].replace(/:\d*$/, "");
+    if (!bareHost.includes(".") && bareHost.toLowerCase() !== "localhost") {
+      return false;
+    }
+  }
+  const candidate = hasScheme ? value : `https://${value}`;
+  try {
+    const url = new URL(candidate);
+    return (
+      (url.protocol === "http:" || url.protocol === "https:") &&
+      !url.username &&
+      !url.password &&
+      url.port !== "0" &&
+      url.hostname.length > 0 &&
+      // Keep in step with the core's host check (link.rs `validate_host`):
+      // no IPv6 literals, no empty or hyphen-edged labels (trailing dot),
+      // and no empty port ("host:").
+      !url.hostname.startsWith("[") &&
+      !url.hostname
+        .split(".")
+        .some((label) => !label || label.startsWith("-") || label.endsWith("-")) &&
+      !/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*:(?:[/?#]|$)/i.test(candidate)
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** The host of a link, for showing next to it. */
+export function linkHost(link: string): string | null {
+  try {
+    return new URL(link).hostname || null;
+  } catch {
+    return null;
+  }
+}

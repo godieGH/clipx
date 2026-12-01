@@ -127,6 +127,7 @@ impl NotificationCenter {
                     Ok(ContentKind::RichText) => "richText",
                     Ok(ContentKind::Image) => "image",
                     Ok(ContentKind::File) => "file",
+                    Ok(ContentKind::Link) => "link",
                     _ => "text",
                 };
                 self.store().on_prompt(
@@ -379,6 +380,7 @@ pub async fn nc_resolve(
         "allow" => (Decision::Allow, "allowed"),
         "deny" => (Decision::Deny, "denied"),
         "copy" => (Decision::Copy, "copied"),
+        "open" => (Decision::Open, "opened"),
         "ignore" => (Decision::Ignore, "ignored"),
         _ => return Err("Unknown answer".into()),
     };

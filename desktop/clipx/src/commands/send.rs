@@ -12,6 +12,8 @@ pub struct SendArgs {
 enum SendSubcmd {
     #[command(about = "Send plain text to a connected device")]
     Text { content: String },
+    #[command(about = "Send a web link (http/https) that opens on the other device")]
+    Link { content: String },
     #[command(about = "Send rich-text content to a connected device")]
     RichText {
         text: String,
@@ -41,7 +43,18 @@ impl SendArgs {
         let request = match args.cmd {
             SendSubcmd::Text { content } => clipx::IpcRequest {
                 request: Some(clipx::ipc_request::Request::SendText(
-                    clipx::SendTextRequest { content },
+                    clipx::SendTextRequest {
+                        content,
+                        as_link: false,
+                    },
+                )),
+            },
+            SendSubcmd::Link { content } => clipx::IpcRequest {
+                request: Some(clipx::ipc_request::Request::SendText(
+                    clipx::SendTextRequest {
+                        content,
+                        as_link: true,
+                    },
                 )),
             },
             SendSubcmd::RichText { text, html } => clipx::IpcRequest {

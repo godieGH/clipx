@@ -415,6 +415,8 @@ pub fn run() {
             remove_clipboard_entry,
             clear_clipboard_history,
             send_text,
+            send_link,
+            open_clipboard_link,
             send_rich_text,
             send_image,
             send_file,
@@ -593,6 +595,16 @@ async fn clear_clipboard_history(state: State<'_, AppState>) -> Result<(), Strin
 #[tauri::command]
 async fn send_text(state: State<'_, AppState>, content: String) -> Result<String, String> {
     state.ipc.lock().await.send_text(content).await
+}
+
+#[tauri::command]
+async fn send_link(state: State<'_, AppState>, content: String) -> Result<String, String> {
+    state.ipc.lock().await.send_link(content).await
+}
+
+#[tauri::command]
+async fn open_clipboard_link(state: State<'_, AppState>, id: String) -> Result<String, String> {
+    state.ipc.lock().await.open_clipboard_link(id).await
 }
 
 #[tauri::command]

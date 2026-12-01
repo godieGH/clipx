@@ -24,7 +24,7 @@ import type {
 } from "./types";
 
 export interface CardHandlers {
-  onResolve: (id: string, decision: PromptDecision) => void;
+  onResolve: (id: string, decision: PromptDecision, content?: string) => void;
   onTransfer: (id: string, action: TransferAction) => void;
   onMarkRead: (id: string) => void;
   onRemove: (id: string) => void;
@@ -131,13 +131,21 @@ function PromptCard({ n, now, onResolve, onMarkRead, onRemove }: CardProps) {
         <div className="nc-actions">
           <button
             className="device-action"
-            onClick={() => onResolve(n.id, actions.accept[1])}
+            onClick={() => onResolve(n.id, actions.accept[1], p.content)}
           >
             {actions.accept[0]}
           </button>
+          {actions.secondary && (
+            <button
+              className="word-button"
+              onClick={() => onResolve(n.id, actions.secondary![1], p.content)}
+            >
+              {actions.secondary[0]}
+            </button>
+          )}
           <button
             className="word-button"
-            onClick={() => onResolve(n.id, actions.refuse[1])}
+            onClick={() => onResolve(n.id, actions.refuse[1], p.content)}
           >
             {actions.refuse[0]}
           </button>

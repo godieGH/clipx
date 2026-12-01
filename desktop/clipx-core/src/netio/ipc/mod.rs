@@ -348,6 +348,7 @@ impl IpcService {
             clipx::ipc_request::Request::DownloadClipboardFile(_) => "download_clipboard_file",
             clipx::ipc_request::Request::CopyClipboardEntry(_) => "copy_clipboard_entry",
             clipx::ipc_request::Request::SaveClipboardImage(_) => "save_clipboard_image",
+            clipx::ipc_request::Request::OpenClipboardLink(_) => "open_clipboard_link",
             clipx::ipc_request::Request::Shutdown(_) => "shutdown",
             clipx::ipc_request::Request::AttachNotificationCenter(_) => {
                 "attach_notification_center"
@@ -634,6 +635,7 @@ impl IpcService {
                                         }
                                         crate::clipboard::clipstore::ClipKind::Image => "image",
                                         crate::clipboard::clipstore::ClipKind::File => "file",
+                                        crate::clipboard::clipstore::ClipKind::Link => "link",
                                     }
                                     .into(),
                                     html: item.html.unwrap_or_default(),
@@ -687,7 +689,11 @@ impl IpcService {
                     }
                 } else {
                     let _ = clipboard_tx.send(ClipboardCommand::SendLocal {
-                        payload: crate::clipboard::manager::ClipboardPayload::Text(req.content),
+                        payload: if req.as_link {
+                            crate::clipboard::manager::ClipboardPayload::Link(req.content)
+                        } else {
+                            crate::clipboard::manager::ClipboardPayload::Text(req.content)
+                        },
                     });
                     clipx::IpcResponse {
                         response: Some(clipx::ipc_response::Response::Send(clipx::SendResponse {
@@ -846,6 +852,22 @@ impl IpcService {
                         clipx::ClipboardCopyResponse {
                             copied: result.is_ok(),
                             message: result.err().unwrap_or_else(|| "copied".into()),
+                        },
+                    )),
+                }
+            }
+            clipx::ipc_request::Request::OpenClipboardLink(req) => {
+                let (tx, rx) = oneshot::channel();
+                let _ = clipboard_tx.send(ClipboardCommand::OpenHistoryLink {
+                    id: req.id,
+                    reply_to: tx,
+                });
+                let result = rx.await?;
+                clipx::IpcResponse {
+                    response: Some(clipx::ipc_response::Response::OpenClipboardLink(
+                        clipx::OpenClipboardLinkResponse {
+                            opened: result.is_ok(),
+                            message: result.err().unwrap_or_else(|| "opened".into()),
                         },
                     )),
                 }

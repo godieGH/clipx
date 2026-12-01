@@ -4,13 +4,14 @@ import {
   ChevronDown,
   Copy,
   Download,
+  ExternalLink,
   FolderOpen,
   ImageIcon,
   X,
 } from "lucide-react";
 import { COLLAPSE_THRESHOLD } from "../types";
 import type { ClipItem, TransferProgress } from "../types";
-import { formatDataSize, timeAgo } from "../utils";
+import { formatDataSize, linkHost, timeAgo } from "../utils";
 import { ScrollFade } from "./ScrollFade";
 import { EmptyState } from "./DeviceParts";
 import { MoreActionsMenu } from "./MoreActionsMenu";
@@ -21,6 +22,7 @@ export function ClipRow({
   onRemove,
   onDownload,
   onSaveImage,
+  onOpenLink,
   onReveal,
   transfer,
   nowMs,
@@ -30,6 +32,7 @@ export function ClipRow({
   onRemove: (id: string) => void;
   onDownload: (id: string) => void;
   onSaveImage: (id: string) => void;
+  onOpenLink: (id: string) => void;
   onReveal: (path: string) => void;
   transfer?: TransferProgress;
   nowMs: number;
@@ -74,6 +77,14 @@ export function ClipRow({
                   <ImageIcon size={14} />
                   Clipboard image
                 </span>
+              ) : item.kind === "link" ? (
+                <>
+                  <span className="clip-link-host">
+                    <ExternalLink size={14} />
+                    {linkHost(item.content) ?? "Link"}
+                  </span>
+                  <span className="clip-link-url">{item.content}</span>
+                </>
               ) : (
                 item.content
               )}
@@ -127,7 +138,25 @@ export function ClipRow({
                 ]}
               />
             )}
-            {item.kind !== "file" && item.kind !== "image" && (
+            {item.kind === "link" && (
+              <MoreActionsMenu
+                actions={[
+                  {
+                    id: "open",
+                    label: "Open link",
+                    icon: <ExternalLink size={14} />,
+                    onSelect: () => onOpenLink(item.id),
+                  },
+                  {
+                    id: "copy",
+                    label: "Copy link",
+                    icon: <Copy size={14} />,
+                    onSelect: () => onCopy(item.id),
+                  },
+                ]}
+              />
+            )}
+            {item.kind !== "file" && item.kind !== "image" && item.kind !== "link" && (
               <button
                 className="icon-button"
                 title="Copy to clipboard"

@@ -82,6 +82,7 @@ pub enum Decision {
     Allow,
     Deny,
     Copy,
+    Open,
     Ignore,
 }
 
@@ -176,6 +177,12 @@ impl PromptHub {
             }
             (PromptKind::IncomingClipboard, Decision::Copy) => {
                 PromptResult::Clipboard(IncomingClipboardDecision::Copy)
+            }
+            (PromptKind::IncomingClipboard, Decision::Open) => {
+                if info.content_kind != IncomingClipboardKind::Link {
+                    return Err("Only incoming links can be opened".into());
+                }
+                PromptResult::Clipboard(IncomingClipboardDecision::Open)
             }
             (PromptKind::IncomingClipboard, Decision::Ignore) => {
                 PromptResult::Clipboard(IncomingClipboardDecision::Ignore)
@@ -297,7 +304,13 @@ fn info_for(prompt: &Prompt, timeout: Duration) -> PromptInfo {
         } => PromptInfo {
             kind: PromptKind::IncomingClipboard,
             peer_name: peer_name.clone(),
-            content: preview(content),
+            // The desktop notification center needs the complete URL for its
+            // Open action. Other clipboard previews remain bounded.
+            content: if *kind == IncomingClipboardKind::Link {
+                content.clone()
+            } else {
+                preview(content)
+            },
             content_kind: *kind,
             ..base
         },
@@ -447,6 +460,14 @@ mod tests {
         }
     }
 
+    fn link_prompt(content: &str) -> Prompt {
+        Prompt::IncomingClipboard {
+            peer_name: "Pixel".into(),
+            content: content.into(),
+            kind: IncomingClipboardKind::Link,
+        }
+    }
+
     /// Waits for the next prompt event on an attached receiver.
     async fn next_prompt(rx: &mut broadcast::Receiver<HubEvent>) -> PromptInfo {
         loop {
@@ -572,6 +593,56 @@ mod tests {
         assert!(shown.content.starts_with("movie.mp4"));
         hub.resolve(&shown.prompt_id, Decision::Copy).unwrap();
         assert_eq!(file.await.unwrap(), IncomingClipboardDecision::Copy);
+    }
+
+    #[tokio::test]
+    async fn an_incoming_link_can_be_opened_and_keeps_its_complete_url() {
+        let engine = IpcNotificationEngine::new(Recorder::default());
+        let hub = engine.hub();
+        let (_guard, mut rx, _) = hub.attach();
+        let url = format!(
+            "https://example.com/{}",
+            "x".repeat(MAX_CONTENT_PREVIEW_CHARS + 100)
+        );
+
+        let asked = tokio::spawn({
+            let engine = engine.clone();
+            let url = url.clone();
+            async move {
+                engine
+                    .ask_clipboard(link_prompt(&url), Duration::from_secs(5))
+                    .await
+            }
+        });
+
+        let shown = next_prompt(&mut rx).await;
+        assert_eq!(shown.content_kind, IncomingClipboardKind::Link);
+        assert_eq!(
+            shown.content, url,
+            "Open needs the complete URL, not its preview"
+        );
+        hub.resolve(&shown.prompt_id, Decision::Open).unwrap();
+        assert_eq!(asked.await.unwrap(), IncomingClipboardDecision::Open);
+    }
+
+    #[tokio::test]
+    async fn an_open_decision_is_rejected_for_non_link_clipboard_content() {
+        let engine = IpcNotificationEngine::new(Recorder::default());
+        let hub = engine.hub();
+        let (_guard, mut rx, _) = hub.attach();
+        let asked = tokio::spawn({
+            let engine = engine.clone();
+            async move {
+                engine
+                    .ask_clipboard(file_prompt(), Duration::from_secs(5))
+                    .await
+            }
+        });
+
+        let shown = next_prompt(&mut rx).await;
+        assert!(hub.resolve(&shown.prompt_id, Decision::Open).is_err());
+        hub.resolve(&shown.prompt_id, Decision::Ignore).unwrap();
+        assert_eq!(asked.await.unwrap(), IncomingClipboardDecision::Ignore);
     }
 
     #[tokio::test]

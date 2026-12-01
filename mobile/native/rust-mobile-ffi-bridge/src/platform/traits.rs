@@ -17,7 +17,14 @@ pub enum NotifierDecision {
 pub trait NotificationPlatform: Send + Sync {
     fn show_pair_request(&self, prompt_id: String, device_name: String);
     fn show_pair_code(&self, prompt_id: String, device_name: String, code: String);
-    fn show_received_clipboard(&self, prompt_id: String, device_name: String, action: String);
+    fn show_received_clipboard(
+        &self,
+        prompt_id: String,
+        device_name: String,
+        action: String,
+        content: String,
+        is_link: bool,
+    );
     fn notify_info(&self, title: String, message: String);
 }
 

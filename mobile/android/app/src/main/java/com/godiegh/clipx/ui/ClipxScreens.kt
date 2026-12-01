@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -979,6 +980,8 @@ fun SendScreen(
     onSaveWrittenText: (String) -> Unit,
     onClearWrittenText: () -> Unit,
     onSendText: (String) -> Unit,
+    canSendAsLink: (String) -> Boolean = { false },
+    onSendLink: (String) -> Unit = {},
     onPickFiles: () -> Unit,
     onRemovePendingFile: (Uri) -> Unit,
     onRetryFile: (Uri) -> Unit,
@@ -1010,6 +1013,18 @@ fun SendScreen(
     val canSend = connectedDeviceCount > 0 && readyCount > 0 && !editingText
 
     val palette = LocalClipxPalette.current
+
+    // "Send as link": the receiving device shows the text as a link with an
+    // Open action instead of copying it. Only offered for plain text that the
+    // core accepts as a web link.
+    var sendAsLink by rememberSaveable { mutableStateOf(false) }
+    val linkText: String? = when {
+        writtenTextReady -> writtenText
+        item != null && clipboardReady && item.isText && !item.isImage && !item.isFile -> item.text
+        else -> null
+    }
+    val linkable = linkText != null && canSendAsLink(linkText)
+    LaunchedEffect(linkable) { if (!linkable) sendAsLink = false }
 
     Column(modifier = Modifier.fillMaxSize()) {
         AppTopBar(
@@ -1146,6 +1161,7 @@ fun SendScreen(
                             if (contentReady) {
                                 Text(
                                     when {
+                                        sendAsLink -> "Link"
                                         writtenTextReady -> "Written text"
                                         item?.isImage == true -> "Image"
                                         item?.isFile == true -> "File"
@@ -1302,6 +1318,55 @@ fun SendScreen(
                                 }
                             }
                         }
+
+                        if (linkText != null && !editingText) {
+                            Spacer(Modifier.height(8.dp))
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    Icons.Filled.Link,
+                                    contentDescription = null,
+                                    tint = if (linkable) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        palette.mutedText
+                                    },
+                                    modifier = Modifier.size(20.dp),
+                                )
+
+                                Spacer(Modifier.width(12.dp))
+
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        "Send as link",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+
+                                    Text(
+                                        if (linkable) {
+                                            "Opens on the other device"
+                                        } else {
+                                            "Needs a web address (http or https)"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = palette.mutedText,
+                                    )
+                                }
+
+                                Spacer(Modifier.width(10.dp))
+
+                                Switch(
+                                    checked = sendAsLink,
+                                    onCheckedChange = { sendAsLink = it },
+                                    enabled = linkable,
+                                    colors = SwitchDefaults.colors(uncheckedThumbColor = Color(0xFF5F6875)),
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1405,6 +1470,7 @@ fun SendScreen(
                 Button(
                     onClick = {
                         when {
+                            sendAsLink && linkText != null -> onSendLink(linkText)
                             writtenTextReady -> onSendText(writtenText.orEmpty())
                             clipboardReady -> onSend(item)
                         }

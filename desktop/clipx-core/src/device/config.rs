@@ -2,7 +2,7 @@ use crate::message::proto::{
     DeviceType,
     PeerCapabilities::{
         self, CapabilityFileTransferControl, CapabilityFileTransferStallingReRequests,
-        CapabilityWifiDirect,
+        CapabilityLinkContent, CapabilityWifiDirect,
     },
 };
 use directories::ProjectDirs;
@@ -307,5 +307,6 @@ pub fn get_device_capabilities() -> ThisDeviceCapabilities {
         CapabilityWifiDirect,
         CapabilityFileTransferStallingReRequests,
         CapabilityFileTransferControl,
+        CapabilityLinkContent,
     ])
 }

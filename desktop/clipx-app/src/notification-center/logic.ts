@@ -63,6 +63,8 @@ export function promptHeading(p: PromptView, kind: AppNotification["kind"]): str
       return "Incoming image";
     case "richText":
       return "Incoming formatted text";
+    case "link":
+      return "Incoming link";
     default:
       return "Incoming text";
   }
@@ -79,9 +81,20 @@ export function promptBody(p: PromptView, kind: AppNotification["kind"]): string
 export function promptActions(
   p: PromptView,
   kind: AppNotification["kind"],
-): { accept: [string, "allow" | "copy"]; refuse: [string, "deny" | "ignore"] } {
+): {
+  accept: [string, "allow" | "copy" | "open"];
+  secondary?: [string, "copy"];
+  refuse: [string, "deny" | "ignore"];
+} {
   if (kind === "pairRequest") return { accept: ["Allow", "allow"], refuse: ["Deny", "deny"] };
   if (kind === "confirmCode") return { accept: ["Confirm", "allow"], refuse: ["Reject", "deny"] };
+  if (p.contentKind === "link") {
+    return {
+      accept: ["Open link", "open"],
+      secondary: ["Copy link", "copy"],
+      refuse: ["Ignore", "ignore"],
+    };
+  }
   return {
     accept: [p.contentKind === "file" ? "Download" : "Copy", "copy"],
     refuse: ["Ignore", "ignore"],
@@ -98,6 +111,8 @@ export function outcomeText(p: PromptView): string {
       return "Denied";
     case "copied":
       return p.contentKind === "file" ? "Download started" : "Copied";
+    case "opened":
+      return "Opened link";
     case "ignored":
       return "Ignored";
     case "handledElsewhere":

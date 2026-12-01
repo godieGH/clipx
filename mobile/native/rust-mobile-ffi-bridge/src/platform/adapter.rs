@@ -48,8 +48,16 @@ impl clipx_core::platform::NotificationPrompter for NotificationAdapter {
         self.0.show_pair_code(prompt_id, peer_name, code);
     }
 
-    fn show_received_clipboard(&self, prompt_id: String, peer_name: String, action: String) {
-        self.0.show_received_clipboard(prompt_id, peer_name, action);
+    fn show_received_clipboard(
+        &self,
+        prompt_id: String,
+        peer_name: String,
+        action: String,
+        content: String,
+        is_link: bool,
+    ) {
+        self.0
+            .show_received_clipboard(prompt_id, peer_name, action, content, is_link);
     }
 
     fn notify_info(&self, title: String, message: String) {

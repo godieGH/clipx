@@ -5,6 +5,8 @@
 
 /// Persistent clipboard storage and item serialization helpers.
 pub mod clipstore;
+/// Link validation and opening.
+pub mod link;
 /// Clipboard manager commands, event flow, and buffer coordination.
 pub mod manager;
 

@@ -10,6 +10,16 @@ use crate::platform::{
     NotificationPlatform, NotifierDecision,
 };
 
+fn incoming_clipboard_decision_from_ffi(
+    value: u8,
+) -> clipx_core::notification::IncomingClipboardDecision {
+    match value {
+        0 => clipx_core::notification::IncomingClipboardDecision::Copy,
+        2 => clipx_core::notification::IncomingClipboardDecision::Open,
+        _ => clipx_core::notification::IncomingClipboardDecision::Ignore,
+    }
+}
+
 /// Device metadata returned to the host app after the core initializes.
 #[derive(uniffi::Record, Clone)]
 pub struct MobileIdentity {
@@ -198,12 +208,7 @@ impl BridgeService {
                 PromptResult::Pair(decision)
             }
             NotifierDecision::IncomingClipboardDecision(value) => {
-                let decision = if value == 0 {
-                    clipx_core::notification::IncomingClipboardDecision::Copy
-                } else {
-                    clipx_core::notification::IncomingClipboardDecision::Ignore
-                };
-                PromptResult::Clipboard(decision)
+                PromptResult::Clipboard(incoming_clipboard_decision_from_ffi(value))
             }
         };
 
@@ -304,6 +309,30 @@ impl BridgeService {
             },
         )
         .map_err(|_| BridgeError::from("core clipboard manager is stopped"))
+    }
+
+    pub async fn send_link(&self, content: String) -> Result<(), BridgeError> {
+        let link =
+            clipx_core::clipboard::link::normalize_link(&content).map_err(BridgeError::from)?;
+        self.require_connected_device().await?;
+        let tx = self
+            .inner
+            .lock()
+            .await
+            .clipboard_cmd_tx
+            .clone()
+            .ok_or_else(|| "core clipboard manager is stopped".to_string())?;
+        tx.send(
+            clipx_core::clipboard::manager::ClipboardCommand::SendLocal {
+                payload: clipx_core::clipboard::manager::ClipboardPayload::Link(link),
+            },
+        )
+        .map_err(|_| "core clipboard manager is stopped".to_string())
+        .map_err(BridgeError::from)
+    }
+
+    pub fn normalize_link(&self, input: String) -> Result<String, BridgeError> {
+        clipx_core::clipboard::link::normalize_link(&input).map_err(BridgeError::from)
     }
 
     pub async fn send_image(
@@ -701,6 +730,7 @@ impl BridgeService {
                     clipx_core::clipboard::clipstore::ClipKind::RichText => "rich_text",
                     clipx_core::clipboard::clipstore::ClipKind::Image => "image",
                     clipx_core::clipboard::clipstore::ClipKind::File => "file",
+                    clipx_core::clipboard::clipstore::ClipKind::Link => "link",
                 }
                 .into(),
                 html: item.html.unwrap_or_default(),
@@ -853,5 +883,20 @@ impl BridgeService {
             .device_tx
             .clone()
             .ok_or_else(|| "core device manager is stopped".to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ffi_incoming_clipboard_values_match_the_core_decisions() {
+        use clipx_core::notification::IncomingClipboardDecision as Decision;
+
+        assert_eq!(incoming_clipboard_decision_from_ffi(0), Decision::Copy);
+        assert_eq!(incoming_clipboard_decision_from_ffi(1), Decision::Ignore);
+        assert_eq!(incoming_clipboard_decision_from_ffi(2), Decision::Open);
+        assert_eq!(incoming_clipboard_decision_from_ffi(255), Decision::Ignore);
     }
 }
