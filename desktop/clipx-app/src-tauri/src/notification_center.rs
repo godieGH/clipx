@@ -177,6 +177,7 @@ impl NotificationCenter {
             tokio::time::sleep(Duration::from_millis(80)).await;
             this.emit_scheduled.store(false, Ordering::Release);
             this.update_badge();
+            this.sync_window();
             let _ = this.app.emit("nc-changed", ());
         });
     }
@@ -212,6 +213,18 @@ impl NotificationCenter {
 
     fn transfer(&self, id: &str) -> Option<TransferView> {
         self.store().get(id).and_then(|n| n.transfer.clone())
+    }
+
+    /// Window state that follows from the list. Safe to call any time.
+    fn sync_window(&self) {
+        let Some(w) = self.app.get_webview_window(WINDOW_LABEL) else {
+            return;
+        };
+        let pin = self.store().waiting_prompt_count() > 0;
+        // Ask the window itself instead of keeping a second copy of the state.
+        if w.is_always_on_top().unwrap_or(false) != pin {
+            let _ = w.set_always_on_top(pin);
+        }
     }
 }
 
@@ -251,6 +264,9 @@ pub fn show_center(app: &AppHandle) -> tauri::Result<()> {
         let _ = window.unminimize();
         window.show()?;
         let _ = window.set_focus();
+        if let Some(nc) = app.try_state::<Arc<NotificationCenter>>() {
+            nc.sync_window();
+        }
         return Ok(());
     }
     let window = WebviewWindowBuilder::new(app, WINDOW_LABEL, WebviewUrl::App("index.html".into()))
@@ -270,6 +286,9 @@ pub fn show_center(app: &AppHandle) -> tauri::Result<()> {
     window.show()?;
     keep_inside_work_area(&window);
     let _ = window.set_focus();
+    if let Some(nc) = app.try_state::<Arc<NotificationCenter>>() {
+        nc.sync_window();
+    }
     Ok(())
 }
 
