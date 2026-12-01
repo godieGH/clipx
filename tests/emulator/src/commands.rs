@@ -74,6 +74,7 @@ fn describe(m: &proto::PeerMessage) -> String {
                 "Clipboard{{file_offer id={}, name={:?}, mime={}, size={}, expires_at_ms={}}}",
                 f.file_id, f.name, f.mime_type, f.size, f.expires_at_ms
             ),
+            Some(clipboard_message::Content::Link(_)) => todo!(),
             None => "Clipboard{empty}".to_string(),
         },
         Some(Body::FileDownloadRequest(r)) => format!(
