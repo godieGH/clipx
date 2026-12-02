@@ -143,7 +143,11 @@ impl NotificationCenter {
                     now,
                 );
                 self.changed();
-                // Something is waiting for an answer: make sure the user can see it.
+                // Something is waiting for an answer: the window must show the Unread
+                // tab, even if it was left (or is open) on Read, or the prompt would
+                // sit out of sight until it times out.
+                let _ = self.app.emit("nc-show-unread", ());
+                // And make sure the user can see the window.
                 self.show_if_hidden();
             }
             Event::NotificationClosed(c) => {
@@ -261,9 +265,15 @@ const OVERLAP_DROP: f64 = 150.0;
 /// user can move it and it stays where they left it.
 pub fn show_center(app: &AppHandle) -> tauri::Result<()> {
     if let Some(window) = app.get_webview_window(WINDOW_LABEL) {
+        // Coming back from hidden: start on Unread instead of the tab it was
+        // closed on. A window that is already open keeps the tab the user chose.
+        let was_hidden = !window.is_visible().unwrap_or(false);
         let _ = window.unminimize();
         window.show()?;
         let _ = window.set_focus();
+        if was_hidden {
+            let _ = app.emit("nc-show-unread", ());
+        }
         if let Some(nc) = app.try_state::<Arc<NotificationCenter>>() {
             nc.sync_window();
         }

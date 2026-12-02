@@ -69,10 +69,13 @@ export default function NotificationCenter() {
       .catch(() => {})
       .finally(refresh);
     const unlisten = listen("nc-changed", () => void refresh());
+    // The window was brought back, or a prompt arrived: go to Unread.
+    const unlistenTab = listen("nc-show-unread", () => setTab("unread"));
     const onFocus = () => void refresh();
     window.addEventListener("focus", onFocus);
     return () => {
       void unlisten.then((fn) => fn());
+      void unlistenTab.then((fn) => fn());
       window.removeEventListener("focus", onFocus);
     };
   }, [refresh]);
