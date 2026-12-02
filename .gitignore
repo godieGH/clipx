@@ -16,7 +16,11 @@ clipx.bundle
 
 # IDE state
 mobile/android/.idea/
-.vscode/
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
 
 # personal issues-tool settings
 issues/config.local.toml
