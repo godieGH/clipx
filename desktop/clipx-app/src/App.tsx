@@ -1527,6 +1527,7 @@ function App() {
           onDisconnect={handleDisconnect}
           onForget={handleForget}
           onToggleAutoConnect={handleToggleAutoConnect}
+          onToggleAutoSend={handleAutoSend}
         />
       )}
 

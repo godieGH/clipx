@@ -19,6 +19,8 @@ import { groupFingerprint } from "../utils";
 import { Popover, anchorOf } from "./Popover";
 import type { Anchor } from "./Popover";
 import { showToast } from "./toast";
+import { ClipKind, FilterChips } from "./FilterChip";
+import { useState } from "react";
 
 export function DeviceIcon({
   type,
@@ -222,6 +224,7 @@ export function DeviceDetail({
   onDisconnect,
   onForget,
   onToggleAutoConnect,
+  onToggleAutoSend,
 }: {
   device: PairedDevice;
   anchor: Anchor | null;
@@ -229,11 +232,13 @@ export function DeviceDetail({
   onDisconnect: (fp: string) => void;
   onForget: (fp: string) => void;
   onToggleAutoConnect: (fp: string, value: boolean) => void;
+  onToggleAutoSend: (fp: string, value: boolean) => void;
 }) {
   const grouped = groupFingerprint(device.fingerprint);
   const isConnected =
     device.connection === "connected" || device.connection === "connecting";
   const deviceAvailable = device.connection !== "unavailable";
+  const [filters, setFilters] = useState<ClipKind[]>(["text", "image", "file", "link"]);
 
   return (
     <Popover
@@ -296,13 +301,20 @@ export function DeviceDetail({
                 Send to this device automatically when clipboard changes
               </div>
             </div>
-            <Toggle checked={false} onChange={(v) => {
-              console.debug(v)
-              showToast("This feature is not implemented yet")
-            }}/>
+            <Toggle
+              checked={device.autoSend}
+              onChange={(v) => onToggleAutoSend(device.fingerprint, v)}
+            />
           </div>
 
-          
+          <div className="detail-setting detail-setting-stack">
+            <div className="detail-setting-text">
+              <div className="detail-setting-hint">
+                Only these types are sent to this device
+              </div>
+            </div>
+            <FilterChips value={filters} onChange={setFilters} />
+          </div>
 
           <div className="detail-actions">
             {isConnected && (
