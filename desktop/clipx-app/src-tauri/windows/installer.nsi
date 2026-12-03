@@ -658,6 +658,13 @@ Section "!ClipX app and core (required)" SecClipxMain
 
   !insertmacro CheckIfAppIsRunning "${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
 
+  ; CLIPX: the core can outlive the app. The app is closed by now, so nothing
+  ; restarts the core; stop it before its files are replaced so an old core never
+  ; keeps running against a new app.
+  !ifmacrodef CLIPX_STOP_CORE
+    !insertmacro CLIPX_STOP_CORE
+  !endif
+
   ; Copy main executable
   File "${MAINBINARYSRCPATH}"
 
@@ -799,6 +806,11 @@ Section Uninstall
   !endif
 
   !insertmacro CheckIfAppIsRunning "${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+
+  ; CLIPX: same on uninstall, so the core's files can be deleted.
+  !ifmacrodef CLIPX_STOP_CORE
+    !insertmacro CLIPX_STOP_CORE
+  !endif
 
   ; Delete the app directory and its content from disk
   ; Copy main executable

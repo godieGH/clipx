@@ -12,6 +12,10 @@ pub mod types {
         pub device_type: String,
         pub ws_port: u32,
         pub ip_address: String,
+        /// Build version of the core that answered; empty from an older core.
+        pub core_version: String,
+        /// The core honors target devices on sends. False from an older core.
+        pub supports_targeted_send: bool,
     }
 
     #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -316,6 +320,8 @@ impl IpcCmdBridge for crate::ipc::non_blocking::Client {
                     device_type: String::from(device_type),
                     ws_port: response.ws_port,
                     ip_address: response.ip_address,
+                    core_version: response.core_version,
+                    supports_targeted_send: response.supports_targeted_send,
                 })
             }
             _ => Err("Failed to fetch device Identity: unexpected response variant".into()),
@@ -569,6 +575,7 @@ impl IpcCmdBridge for crate::ipc::non_blocking::Client {
         }
     }
     async fn send_text(&mut self, content: String, targets: Vec<String>) -> Result<String, String> {
+        self.ensure_targets_supported(&targets).await?;
         if !self.is_running() {
             self.start().await?;
         }
@@ -589,6 +596,7 @@ impl IpcCmdBridge for crate::ipc::non_blocking::Client {
         }
     }
     async fn send_link(&mut self, content: String, targets: Vec<String>) -> Result<String, String> {
+        self.ensure_targets_supported(&targets).await?;
         if !self.is_running() {
             self.start().await?;
         }
@@ -630,6 +638,7 @@ impl IpcCmdBridge for crate::ipc::non_blocking::Client {
         html: String,
         targets: Vec<String>,
     ) -> Result<String, String> {
+        self.ensure_targets_supported(&targets).await?;
         if !self.is_running() {
             self.start().await?;
         }
@@ -656,6 +665,7 @@ impl IpcCmdBridge for crate::ipc::non_blocking::Client {
         rgba: Vec<u8>,
         targets: Vec<String>,
     ) -> Result<String, String> {
+        self.ensure_targets_supported(&targets).await?;
         if !self.is_running() {
             self.start().await?;
         }
@@ -683,6 +693,7 @@ impl IpcCmdBridge for crate::ipc::non_blocking::Client {
         data: Vec<u8>,
         targets: Vec<String>,
     ) -> Result<String, String> {
+        self.ensure_targets_supported(&targets).await?;
         if !self.is_running() {
             self.start().await?;
         }
@@ -710,6 +721,7 @@ impl IpcCmdBridge for crate::ipc::non_blocking::Client {
         path: String,
         targets: Vec<String>,
     ) -> Result<String, String> {
+        self.ensure_targets_supported(&targets).await?;
         if !self.is_running() {
             self.start().await?;
         }
@@ -944,5 +956,71 @@ mod resolve_tests {
         assert!(resolve_device_refs(&devs(), &["nope".into()]).is_err());
         assert!(resolve_device_refs(&devs(), &["laptop".into()]).is_err());
         assert!(resolve_device_refs(&devs(), &["bbbb".into()]).is_err());
+    }
+}
+
+/// The version this build was compiled as. The core, app and CLI all take it
+/// from the one workspace version, so a healthy install has them equal.
+pub const BUILD_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Shown when a send names target devices but the running core cannot honor
+/// them (it would send to every device instead).
+pub const TARGETING_UNSUPPORTED: &str = "The running ClipX core is out of date and would send to every connected device instead of the ones you picked. Quit ClipX completely (tray icon included) and start it again.";
+
+/// A message for the user when the running core is not this build's version,
+/// or `None` when they match. A core that predates the version field reports
+/// an empty string, which counts as a mismatch.
+pub fn core_version_mismatch(core_version: &str) -> Option<String> {
+    if core_version == BUILD_VERSION {
+        return None;
+    }
+    let core = if core_version.is_empty() {
+        "an older version".to_string()
+    } else {
+        format!("version {core_version}")
+    };
+    Some(format!(
+        "The ClipX core that is running is {core}, but this is ClipX {BUILD_VERSION}. \
+         Some features may not work until they match. Quit ClipX completely \
+         (tray icon included) and start it again."
+    ))
+}
+
+impl crate::ipc::non_blocking::Client {
+    /// Refuses a send that names targets when the core cannot honor them, so a
+    /// stale core never turns "send to Pixel" into "send to everyone".
+    async fn ensure_targets_supported(&mut self, targets: &[String]) -> Result<(), String> {
+        if targets.is_empty() {
+            return Ok(());
+        }
+        let identity = self.get_this_device_identity().await?;
+        if identity.supports_targeted_send {
+            Ok(())
+        } else {
+            Err(TARGETING_UNSUPPORTED.to_string())
+        }
+    }
+}
+
+#[cfg(test)]
+mod version_tests {
+    use super::*;
+
+    #[test]
+    fn the_same_version_is_fine() {
+        assert_eq!(core_version_mismatch(BUILD_VERSION), None);
+    }
+
+    #[test]
+    fn a_different_version_is_reported_with_both_versions() {
+        let msg = core_version_mismatch("0.0.0-test").unwrap();
+        assert!(msg.contains("version 0.0.0-test"), "{msg}");
+        assert!(msg.contains(BUILD_VERSION), "{msg}");
+    }
+
+    #[test]
+    fn a_core_without_the_field_counts_as_older() {
+        let msg = core_version_mismatch("").unwrap();
+        assert!(msg.contains("an older version"), "{msg}");
     }
 }

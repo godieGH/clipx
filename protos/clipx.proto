@@ -187,7 +187,9 @@ message SeenResponse { repeated DeviceInfo devices = 1; }
 message TrustedRequest {}
 message TrustedResponse { repeated DeviceInfo devices = 1; }
 message IdentityRequest {}
-message IdentityResponse { string device_id = 1; string device_name = 2; string public_key_hex = 3; uint32 ws_port = 4; DeviceType device_type = 5; string ip_address = 6; }
+// core_version: the core's own build version. supports_targeted_send: this core honors
+// target_device_ids on Send* requests. Both are empty/false from a core that predates them.
+message IdentityResponse { string device_id = 1; string device_name = 2; string public_key_hex = 3; uint32 ws_port = 4; DeviceType device_type = 5; string ip_address = 6; string core_version = 7; bool supports_targeted_send = 8; }
 message ErrorResponse { string message = 1; }
 message PairRequest { string device_id = 1; }
 message PairResponse { string device_id = 1; string status = 2; string message = 3; string pairing_code = 4; }

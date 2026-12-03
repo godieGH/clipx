@@ -200,6 +200,19 @@ pub fn run() {
         return;
     }
 
+    // A core left over from an older install can still be running; say so,
+    // without holding up startup.
+    if let Ok(identity) =
+        tauri::async_runtime::block_on(async { ipc.lock().await.get_this_device_identity().await })
+    {
+        if let Some(message) = clipx_lib::message::core_version_mismatch(&identity.core_version) {
+            #[cfg(windows)]
+            std::thread::spawn(move || error_dialog::show_core_version_mismatch(&message));
+            #[cfg(not(windows))]
+            eprintln!("{message}");
+        }
+    }
+
     let state = AppState {
         ipc,
         supervisor: supervisor.clone(),

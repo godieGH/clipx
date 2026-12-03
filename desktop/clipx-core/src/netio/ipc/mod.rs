@@ -441,6 +441,8 @@ impl IpcService {
                             ws_port: snapshot.ws_port,
                             device_type: snapshot.device_type as i32,
                             ip_address: snapshot.ip_addr,
+                            core_version: env!("CARGO_PKG_VERSION").to_string(),
+                            supports_targeted_send: true,
                         },
                     )),
                 }

@@ -1,6 +1,6 @@
 use crate::{clipx, ipc::Client};
 use clap::{Args, Subcommand};
-use clipx_lib::message::resolve_device_refs;
+use clipx_lib::message::{resolve_device_refs, TARGETING_UNSUPPORTED};
 use std::{fs, path::Path};
 
 #[derive(Args, Debug)]
@@ -172,6 +172,19 @@ fn resolve_targets(refs: &[String], ipc: &mut Client) -> Result<Vec<String>, Str
     let Some(clipx::ipc_response::Response::Trusted(trusted)) = res.response else {
         return Err("Could not list paired devices".into());
     };
+
+    // An old core ignores targets and would send to every device.
+    let identity = ipc
+        .send(clipx::IpcRequest {
+            request: Some(clipx::ipc_request::Request::Identity(
+                clipx::IdentityRequest {},
+            )),
+        })
+        .map_err(|e| format!("Could not check the ClipX core: {e}"))?;
+    match identity.response {
+        Some(clipx::ipc_response::Response::Identity(i)) if i.supports_targeted_send => {}
+        _ => return Err(TARGETING_UNSUPPORTED.into()),
+    }
     let devices: Vec<(String, String)> = trusted
         .devices
         .into_iter()
