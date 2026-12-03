@@ -65,12 +65,36 @@ pub enum ClipboardPayload {
     },
 }
 
+/// Where an outbound clipboard item came from. Per-device auto-send settings
+/// (on/off and the allowed content kinds) only apply to `Auto`; an explicit
+/// send by the user ignores them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SendOrigin {
+    /// Picked up by the clipboard watcher. Goes to every connected peer whose
+    /// auto-send setting allows it.
+    Auto,
+    /// Sent on purpose (send button, CLI, drag and drop, Android overlay).
+    /// `targets` are the device ids to send to; empty means every connected
+    /// peer.
+    Manual { targets: Vec<String> },
+}
+
+impl SendOrigin {
+    /// A deliberate send to every connected peer.
+    pub fn manual_all() -> Self {
+        SendOrigin::Manual {
+            targets: Vec::new(),
+        }
+    }
+}
+
 /// Outbound instructions emitted by the clipboard manager toward the network or
 /// device layers.
 #[derive(Debug)]
 pub enum ClipboardOutbound {
-    Payload(ClipboardPayload),
+    Payload(ClipboardPayload, SendOrigin),
     FileOffer {
+        origin: SendOrigin,
         file_id: String,
         name: String,
         mime_type: String,
@@ -112,6 +136,7 @@ struct StagedFile {
     /// Size of the staged bytes, or why staging failed (nothing is left behind).
     result: Result<u64, String>,
     reply_to: Option<oneshot::Sender<Result<(), String>>>,
+    origin: SendOrigin,
 }
 
 #[allow(unused)]
@@ -173,6 +198,8 @@ pub enum ClipboardCommand {
     },
     SendLocal {
         payload: ClipboardPayload,
+        /// Device ids to send to; empty means every connected peer.
+        targets: Vec<String>,
     },
     SendFilePath {
         name: String,
@@ -183,6 +210,8 @@ pub enum ClipboardCommand {
         /// instead of copying it a second time. Never set this for a file the
         /// user owns.
         take_ownership: bool,
+        /// `Auto` for a background sync, `Manual` for an explicit send.
+        origin: SendOrigin,
         reply_to: oneshot::Sender<Result<(), String>>,
     },
     PeerFileDownloadRequest {
@@ -455,17 +484,25 @@ impl<E: Engine + Clone + 'static, S: ClipboardSink + 'static> ClipboardManager<E
                 path,
             } => self.finish_file_download(source_device_id, file_id, path),
             ClipboardCommand::LocalChangeDetected { payload } => self.on_local_change(payload),
-            ClipboardCommand::SendLocal { payload } => self.send_local(payload),
+            ClipboardCommand::SendLocal { payload, targets } => self.send_local(payload, targets),
             ClipboardCommand::SendFilePath {
                 name,
                 mime_type,
                 path,
                 take_ownership,
+                origin,
                 reply_to,
             } => {
                 // Replies once the file is staged and offered; the manager keeps
                 // serving other commands in the meantime.
-                self.begin_file_offer(path, name, mime_type, take_ownership, Some(reply_to));
+                self.begin_file_offer(
+                    path,
+                    name,
+                    mime_type,
+                    take_ownership,
+                    Some(reply_to),
+                    origin,
+                );
             }
             ClipboardCommand::PeerFileDownloadRequest {
                 device_id,
@@ -493,7 +530,7 @@ impl<E: Engine + Clone + 'static, S: ClipboardSink + 'static> ClipboardManager<E
         }
     }
 
-    fn send_local(&mut self, payload: ClipboardPayload) {
+    fn send_local(&mut self, payload: ClipboardPayload, targets: Vec<String>) {
         // Send the normalized link (scheme added, whitespace trimmed), not what
         // the user typed, so peers without link support get a usable URL as text.
         let payload = match payload {
@@ -517,7 +554,7 @@ impl<E: Engine + Clone + 'static, S: ClipboardSink + 'static> ClipboardManager<E
             "local clipboard payload submitted for sending"
         );
         self.remember_hash(payload_hash(&payload));
-        self.emit_local_payload(payload);
+        self.emit_local_payload(payload, SendOrigin::Manual { targets });
     }
 
     fn on_local_change(&mut self, payload: ClipboardPayload) {
@@ -537,7 +574,7 @@ impl<E: Engine + Clone + 'static, S: ClipboardSink + 'static> ClipboardManager<E
         }
         tracing::debug!(kind, bytes, items, "local clipboard change accepted");
         self.remember_hash(hash);
-        self.emit_local_payload(payload);
+        self.emit_local_payload(payload, SendOrigin::Auto);
     }
 
     fn validate_clipboard_payload(&self, payload: &ClipboardPayload) -> bool {
@@ -580,7 +617,7 @@ impl<E: Engine + Clone + 'static, S: ClipboardSink + 'static> ClipboardManager<E
         }
     }
 
-    fn emit_local_payload(&mut self, payload: ClipboardPayload) {
+    fn emit_local_payload(&mut self, payload: ClipboardPayload, origin: SendOrigin) {
         match payload {
             ClipboardPayload::Files(paths) => {
                 for path in paths {
@@ -595,7 +632,14 @@ impl<E: Engine + Clone + 'static, S: ClipboardSink + 'static> ClipboardManager<E
                             .unwrap_or("clipboard-file")
                             .to_string();
                         let mime_type = mime_from_name(&name);
-                        self.begin_file_offer(path_buf, name, mime_type, false, None);
+                        self.begin_file_offer(
+                            path_buf,
+                            name,
+                            mime_type,
+                            false,
+                            None,
+                            origin.clone(),
+                        );
                     }
                 }
             }
@@ -604,14 +648,15 @@ impl<E: Engine + Clone + 'static, S: ClipboardSink + 'static> ClipboardManager<E
                 name,
                 mime_type,
             } => {
-                self.begin_file_offer(path, name, mime_type, false, None);
+                self.begin_file_offer(path, name, mime_type, false, None, origin);
             }
             ClipboardPayload::FileBytes {
                 name,
                 mime_type,
                 data,
             } => {
-                if let Err(error) = self.store_file_offer_from_bytes(name, mime_type, data) {
+                if let Err(error) = self.store_file_offer_from_bytes(name, mime_type, data, origin)
+                {
                     tracing::warn!(%error, "failed to stage clipboard file bytes");
                 }
             }
@@ -634,25 +679,34 @@ impl<E: Engine + Clone + 'static, S: ClipboardSink + 'static> ClipboardManager<E
                 }
 
                 if rgba.len() > MAX_IMAGE_BYTES {
-                    self.send_oversized_image_as_file(width, height, rgba);
+                    self.send_oversized_image_as_file(width, height, rgba, origin);
                     return;
                 }
 
-                let _ =
-                    self.outbound_tx
-                        .send(ClipboardOutbound::Payload(ClipboardPayload::Image {
-                            width,
-                            height,
-                            rgba,
-                        }));
+                let _ = self.outbound_tx.send(ClipboardOutbound::Payload(
+                    ClipboardPayload::Image {
+                        width,
+                        height,
+                        rgba,
+                    },
+                    origin,
+                ));
             }
             other => {
-                let _ = self.outbound_tx.send(ClipboardOutbound::Payload(other));
+                let _ = self
+                    .outbound_tx
+                    .send(ClipboardOutbound::Payload(other, origin));
             }
         }
     }
 
-    fn send_oversized_image_as_file(&mut self, width: u32, height: u32, rgba: Vec<u8>) {
+    fn send_oversized_image_as_file(
+        &mut self,
+        width: u32,
+        height: u32,
+        rgba: Vec<u8>,
+        origin: SendOrigin,
+    ) {
         tracing::debug!(
             width,
             height,
@@ -692,6 +746,7 @@ impl<E: Engine + Clone + 'static, S: ClipboardSink + 'static> ClipboardManager<E
                 part,
                 result,
                 reply_to: None,
+                origin,
             });
         });
     }
@@ -709,6 +764,7 @@ impl<E: Engine + Clone + 'static, S: ClipboardSink + 'static> ClipboardManager<E
         mime_type: String,
         take_ownership: bool,
         reply_to: Option<oneshot::Sender<Result<(), String>>>,
+        origin: SendOrigin,
     ) {
         let file_id = uuid::Uuid::new_v4().to_string();
         tracing::trace!(%file_id, take_ownership, "starting clipboard file staging");
@@ -725,6 +781,7 @@ impl<E: Engine + Clone + 'static, S: ClipboardSink + 'static> ClipboardManager<E
                 part,
                 result,
                 reply_to,
+                origin,
             });
         });
     }
@@ -737,11 +794,12 @@ impl<E: Engine + Clone + 'static, S: ClipboardSink + 'static> ClipboardManager<E
             part,
             result,
             reply_to,
+            origin,
         } = staged;
         self.staging_in_flight.remove(&file_id);
         let staged_file_id = file_id.clone();
-        let outcome =
-            result.and_then(|size| self.finish_file_offer(file_id, name, mime_type, part, size));
+        let outcome = result
+            .and_then(|size| self.finish_file_offer(file_id, name, mime_type, part, size, origin));
         match &outcome {
             Ok(offered_file_id) => {
                 tracing::debug!(file_id = %offered_file_id, "clipboard file staged and offered")
@@ -762,6 +820,7 @@ impl<E: Engine + Clone + 'static, S: ClipboardSink + 'static> ClipboardManager<E
         mime_type: String,
         part: PathBuf,
         size: u64,
+        origin: SendOrigin,
     ) -> Result<String, String> {
         let destination = self.files_dir.join(&file_id);
         if let Err(error) = fs::rename(&part, &destination) {
@@ -790,6 +849,7 @@ impl<E: Engine + Clone + 'static, S: ClipboardSink + 'static> ClipboardManager<E
         if self
             .outbound_tx
             .send(ClipboardOutbound::FileOffer {
+                origin,
                 file_id: file_id.clone(),
                 name,
                 mime_type,
@@ -810,6 +870,7 @@ impl<E: Engine + Clone + 'static, S: ClipboardSink + 'static> ClipboardManager<E
         name: String,
         mime_type: String,
         data: Vec<u8>,
+        origin: SendOrigin,
     ) -> Result<String, String> {
         let file_id = uuid::Uuid::new_v4().to_string();
         let path = self.files_dir.join(&file_id);
@@ -830,6 +891,7 @@ impl<E: Engine + Clone + 'static, S: ClipboardSink + 'static> ClipboardManager<E
         if self
             .outbound_tx
             .send(ClipboardOutbound::FileOffer {
+                origin,
                 file_id: file_id.clone(),
                 name,
                 mime_type,

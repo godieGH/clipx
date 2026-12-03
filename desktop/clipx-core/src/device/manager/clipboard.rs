@@ -25,17 +25,50 @@ fn incoming_link_payload(url: String) -> Option<crate::clipboard::manager::Incom
 }
 
 impl<E: Engine + Clone + 'static> DeviceManager<E> {
+    /// Whether auto-send may send this kind of content to `device_id`.
+    fn auto_send_allows(&self, device_id: &str, kind_bit: u32) -> bool {
+        self.trusted
+            .get(device_id)
+            .is_some_and(|d| d.auto_send && d.send_kinds & kind_bit != 0)
+    }
+
     /// Dispatches clipboard payloads to every currently connected, trusted peer.
+    /// Items with `SendOrigin::Auto` only go to peers whose auto-send setting
+    /// is on and allows this kind of content. A manual send goes to its
+    /// targets, or to every connected peer when it names none.
     pub(super) fn broadcast_clipboard(
         &self,
         payload: ClipboardPayload,
         file_offer: Option<proto::FileOffer>,
+        origin: SendOrigin,
     ) {
+        use crate::device::types::{SEND_FILE, SEND_IMAGE, SEND_LINK, SEND_TEXT};
         if self.connected.is_empty() {
             return;
         }
+        let kind_bit = match &payload {
+            ClipboardPayload::Text(_) | ClipboardPayload::RichText { .. } => SEND_TEXT,
+            ClipboardPayload::Link(_) => SEND_LINK,
+            ClipboardPayload::Image { .. } => SEND_IMAGE,
+            ClipboardPayload::Files(_)
+            | ClipboardPayload::FileBytes { .. }
+            | ClipboardPayload::FilePath { .. } => SEND_FILE,
+        };
         let ids: Vec<String> = self.connected.keys().cloned().collect();
         for device_id in ids {
+            match &origin {
+                SendOrigin::Auto => {
+                    if !self.auto_send_allows(&device_id, kind_bit) {
+                        tracing::trace!(%device_id, kind_bit, "auto-send skipped for this device");
+                        continue;
+                    }
+                }
+                SendOrigin::Manual { targets } => {
+                    if !targets.is_empty() && !targets.contains(&device_id) {
+                        continue;
+                    }
+                }
+            }
             let content = match (&payload, file_offer.as_ref()) {
                 (ClipboardPayload::Text(text), _) => {
                     Some(clipboard_message::Content::Text(text.clone()))
@@ -97,8 +130,11 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
         _clipboard_tx: &mpsc::UnboundedSender<ClipboardCommand>,
     ) {
         match outbound {
-            ClipboardOutbound::Payload(payload) => self.broadcast_clipboard(payload, None),
+            ClipboardOutbound::Payload(payload, origin) => {
+                self.broadcast_clipboard(payload, None, origin)
+            }
             ClipboardOutbound::FileOffer {
+                origin,
                 file_id,
                 name,
                 mime_type,
@@ -118,6 +154,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
                         size,
                         expires_at_ms,
                     }),
+                    origin,
                 );
             }
             ClipboardOutbound::FileRequest {

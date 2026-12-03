@@ -40,6 +40,8 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
                     connection: connection as i32,
                     auto_connect: trusted_device.auto_connect,
                     trusted: true,
+                    auto_send: trusted_device.auto_send,
+                    send_kinds: trusted_device.send_kinds,
                 }
             })
             .collect();
@@ -145,6 +147,20 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
                     self.notify_devices_changed();
                 }
                 let _ = reply_to.send(ok);
+            }
+            DeviceCommands::SetSendPrefs {
+                device_id,
+                auto_send,
+                send_kinds,
+                reply_to,
+            } => {
+                let result = self
+                    .trusted
+                    .set_send_prefs(&device_id, auto_send, send_kinds);
+                if result.is_some() {
+                    self.notify_devices_changed();
+                }
+                let _ = reply_to.send(result);
             }
             DeviceCommands::ForgetDevice {
                 device_id,

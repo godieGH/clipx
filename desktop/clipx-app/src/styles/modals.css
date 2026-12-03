@@ -175,8 +175,65 @@
 .detail-setting-hint {
   font-size: 0.68rem;
   opacity: 0.55;
-  margin-top: 2px;
   max-width: 220px;
+  line-height: 1.3;
+}
+
+.detail-setting-stack {
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  justify-content: center;
+  width: 100%;
+}
+
+.filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.6rem;
+  font-weight: 500;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.05);
+  border: 1px solid #396cd8;
+  box-shadow: none;
+  color: inherit;
+  opacity: 0.7;
+  transition: background 0.15s ease, opacity 0.15s ease;
+}
+
+.filter-chip:hover {
+  border-color: #396cd8;
+  opacity: 1;
+}
+
+.filter-chip.on {
+  background: #396cd8;
+  color: #fff;
+  opacity: 1;
+}
+
+.filter-chips.disabled {
+  opacity: 0.45;
+}
+
+.filter-chip:disabled {
+  cursor: not-allowed;
+}
+
+@media (prefers-color-scheme: dark) {
+  .filter-chip {
+    background: rgba(255, 255, 255, 0.08);
+  }
+  .filter-chip.on {
+    background: #396cd8;
+  }
 }
 
 .toggle {

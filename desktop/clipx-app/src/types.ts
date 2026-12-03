@@ -34,6 +34,10 @@ export interface PairedDevice {
   ipAddress: string;
   wsPort: number;
   autoConnect: boolean;
+  /** Auto-send clipboard changes to this device (on by default). */
+  autoSend: boolean;
+  /** Bitmask of kinds auto-send may send: 1 text, 2 image, 4 file, 8 link. */
+  sendKinds: number;
 }
 
 export interface AvailableDevice {

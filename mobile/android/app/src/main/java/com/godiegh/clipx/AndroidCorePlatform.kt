@@ -60,13 +60,18 @@ class AndroidClipboardPlatform(
             if (!item.canSend) continue
             val marker = markerFor(item)
             if (!force && marker == getLastSyncedMarker(context)) continue
-            runCatching { sendItem(item) }
+            runCatching { sendItem(item, manual = false) }
                 .onSuccess { setLastSyncedMarker(context, marker) }
                 .onFailure { showError(it.message ?: "Could not auto-sync clipboard") }
         }
     }
 
-    private suspend fun sendItem(item: SystemClipboardItem) {
+    /**
+     * `manual` is true for a deliberate one-tap send. Those always go to every
+     * connected device. The clipboard listener passes false, so the per-device
+     * auto-send toggle and type filter apply to it.
+     */
+    private suspend fun sendItem(item: SystemClipboardItem, manual: Boolean) {
         when {
             item.isFile -> {
                 val uri = item.fileUri?.let(android.net.Uri::parse) ?: return
@@ -74,7 +79,7 @@ class AndroidClipboardPlatform(
                 context.contentResolver.openInputStream(uri)?.use { input -> staged.outputStream().use { output -> input.copyTo(output, 256 * 1024) } }
                     ?: throw IllegalStateException("Unable to read clipboard file")
                 try {
-                    bridgeService.sendTempFilePath(item.fileName ?: "clipboard-file", item.fileMimeType ?: "application/octet-stream", staged.absolutePath)
+                    sendTempFile(manual, item.fileName ?: "clipboard-file", item.fileMimeType ?: "application/octet-stream", staged.absolutePath)
                 } finally {
                     staged.delete()
                 }
@@ -95,28 +100,38 @@ class AndroidClipboardPlatform(
                 if (pixelCount > inlineCapBytes / 4L) {
                     // Too large for an inline RGBA clipboard message.
                     // Send the original image as a normal file instead.
-                    sendImageAsFile(item, uri)
+                    sendImageAsFile(item, uri, manual)
                     android.util.Log.d("ClipxImage", "image ${width}x$height over inline cap, sending as file")
                     showError("Image is over the ${inlineCapBytes / (1024 * 1024)} MB inline limit, sending as file")
                 } else {
                     val image = decodeImage(context, uri)
                         ?: throw IllegalStateException("Unable to decode clipboard image")
 
-                    bridgeService.autoSyncImage(
-                        image.first.toUInt(),
-                        image.second.toUInt(),
-                        image.third,
-                    )
+                    if (manual) {
+                        bridgeService.sendImage(image.first.toUInt(), image.second.toUInt(), image.third, emptyList())
+                    } else {
+                        bridgeService.autoSyncImage(image.first.toUInt(), image.second.toUInt(), image.third)
+                    }
                 }
             }
-            item.isRichText -> bridgeService.autoSyncRichText(item.text.orEmpty(), item.htmlText.orEmpty())
-            item.isText -> bridgeService.autoSyncText(item.text.orEmpty())
+            item.isRichText ->
+                if (manual) bridgeService.sendRichText(item.text.orEmpty(), item.htmlText.orEmpty(), emptyList())
+                else bridgeService.autoSyncRichText(item.text.orEmpty(), item.htmlText.orEmpty())
+            item.isText ->
+                if (manual) bridgeService.sendClipboard(item.text.orEmpty(), emptyList())
+                else bridgeService.autoSyncText(item.text.orEmpty())
         }
+    }
+
+    private suspend fun sendTempFile(manual: Boolean, name: String, mimeType: String, path: String) {
+        if (manual) bridgeService.sendTempFilePath(name, mimeType, path, emptyList())
+        else bridgeService.autoSyncTempFilePath(name, mimeType, path)
     }
 
     private suspend fun sendImageAsFile(
         item: SystemClipboardItem,
         uri: android.net.Uri,
+        manual: Boolean,
     ) {
         val staged = java.io.File(
             context.cacheDir,
@@ -145,7 +160,8 @@ class AndroidClipboardPlatform(
                     it.isNotBlank() && it != "clipboard-file"
                 } ?: "clipboard-image.$extension"
 
-            bridgeService.sendTempFilePath(
+            sendTempFile(
+                manual,
                 fileName,
                 mimeType,
                 staged.absolutePath,
@@ -190,7 +206,7 @@ class AndroidClipboardPlatform(
             val marker = markerFor(item)
             if (marker == getLastSyncedMarker(context)) continue
             try {
-                sendItem(item)
+                sendItem(item, manual = true)
                 setLastSyncedMarker(context, marker)
                 sent++
             } catch (t: Throwable) {

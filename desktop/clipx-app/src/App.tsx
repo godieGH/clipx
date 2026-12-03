@@ -95,6 +95,14 @@ function App() {
     outgoingRef.current = outgoingFiles;
   }, [outgoingFiles]);
   const [isFileDragActive, setIsFileDragActive] = useState(false);
+  // Devices picked on the Send screen. Empty means every connected device.
+  const [sendTargets, setSendTargets] = useState<string[]>([]);
+  // Device row a file is currently being dragged over (devices screen).
+  const [dropTargetFp, setDropTargetFp] = useState<string | null>(null);
+  const pairedRef = useRef<PairedDevice[]>([]);
+  useEffect(() => {
+    pairedRef.current = paired;
+  }, [paired]);
   const [downloadProgress, setDownloadProgress] = useState<
     Record<string, TransferProgress>
   >({});
@@ -180,15 +188,33 @@ function App() {
     let unlisten: (() => void) | undefined;
     appWindow
       .onDragDropEvent((event) => {
-        if (cancelled || screen !== "sync") return;
-        if (event.payload.type === "enter" || event.payload.type === "over") {
-          setIsFileDragActive(true);
-        } else if (event.payload.type === "leave") {
+        if (cancelled) return;
+        const p = event.payload;
+        // The device row under the pointer (devices screen only).
+        const deviceAt = (): string | null => {
+          if (screen !== "devices" || !("position" in p)) return null;
+          const dpr = window.devicePixelRatio || 1;
+          const el = document.elementFromPoint(p.position.x / dpr, p.position.y / dpr);
+          return el?.closest<HTMLElement>("[data-device-fp]")?.dataset.deviceFp ?? null;
+        };
+        if (p.type === "enter" || p.type === "over") {
+          if (screen === "devices") setDropTargetFp(deviceAt());
+          else if (screen === "sync") setIsFileDragActive(true);
+        } else if (p.type === "leave") {
+          setDropTargetFp(null);
           setIsFileDragActive(false);
-        } else if (event.payload.type === "drop") {
+        } else if (p.type === "drop") {
+          const fp = deviceAt();
+          setDropTargetFp(null);
           setIsFileDragActive(false);
-          const paths = event.payload.paths ?? [];
+          const paths = p.paths ?? [];
           if (!paths.length) return;
+          if (screen === "devices") {
+            // Dropped on a device: send straight to that device.
+            if (fp) void sendDroppedToDevice(fp, paths);
+            return;
+          }
+          if (screen !== "sync") return;
           invoke<PickedFile[]>("get_dropped_files", { paths })
             .then((files) => addPickedFiles(files))
             .catch((e) => showToast(`${e}`, { variant: "error" }));
@@ -438,6 +464,44 @@ function App() {
     }
   }
 
+  async function updateSendPrefs(
+    fingerprint: string,
+    patch: { autoSend?: boolean; sendKinds?: number },
+  ) {
+    setPaired((prev) =>
+      prev.map((d) => (d.fingerprint === fingerprint ? { ...d, ...patch } : d)),
+    );
+    try {
+      const applied = await invoke<{ autoSend: boolean; sendKinds: number }>(
+        "set_send_prefs",
+        {
+          deviceId: fingerprint,
+          autoSend: patch.autoSend ?? null,
+          sendKinds: patch.sendKinds ?? null,
+        },
+      );
+      // show what the core actually applied
+      setPaired((prev) =>
+        prev.map((d) =>
+          d.fingerprint === fingerprint
+            ? { ...d, autoSend: applied.autoSend, sendKinds: applied.sendKinds }
+            : d,
+        ),
+      );
+    } catch (e) {
+      showToast(`${e}`, { variant: "error" });
+      refreshPaired();
+    }
+  }
+
+  function handleToggleAutoSend(fingerprint: string, value: boolean) {
+    return updateSendPrefs(fingerprint, { autoSend: value });
+  }
+
+  function handleChangeSendKinds(fingerprint: string, mask: number) {
+    return updateSendPrefs(fingerprint, { sendKinds: mask });
+  }
+
   async function handlePair(fingerprint: string) {
     setAvailable((prev) =>
       prev.map((d) =>
@@ -536,9 +600,51 @@ function App() {
     setEditingText(false);
   }
 
-  const connectedCount = paired.filter(
-    (d) => d.connection === "connected",
-  ).length;
+  const connectedDevices = paired.filter((d) => d.connection === "connected");
+  const connectedCount = connectedDevices.length;
+  // Picked devices that are still connected. Empty = send to all connected.
+  const activeTargets = sendTargets.filter((fp) =>
+    connectedDevices.some((d) => d.fingerprint === fp),
+  );
+  // Devices were picked, but none of them is connected any more.
+  const targetsUnavailable = sendTargets.length > 0 && activeTargets.length === 0;
+  const targetNames = connectedDevices
+    .filter((d) => activeTargets.includes(d.fingerprint))
+    .map((d) => d.name)
+    .join(", ");
+
+  function toggleSendTarget(fp: string) {
+    setSendTargets((prev) =>
+      prev.includes(fp) ? prev.filter((x) => x !== fp) : [...prev, fp],
+    );
+  }
+
+  async function sendDroppedToDevice(fp: string, paths: string[]) {
+    const device = pairedRef.current.find((d) => d.fingerprint === fp);
+    if (!device) return;
+    if (device.connection !== "connected") {
+      showToast(`${device.name} is not connected`, { variant: "error" });
+      return;
+    }
+    try {
+      const files = await invoke<PickedFile[]>("get_dropped_files", { paths });
+      if (!files.length) {
+        showToast("Only files can be dropped on a device", { variant: "error" });
+        return;
+      }
+      for (const file of files) {
+        await invoke("send_file_path", {
+          name: file.name,
+          mimeType: file.mimeType,
+          path: file.path,
+          targets: [fp],
+        });
+      }
+      showToast(`${files.length} file(s) offered to ${device.name}`);
+    } catch (e) {
+      showToast(`${e}`, { variant: "error" });
+    }
+  }
 
   const refreshCurrentClipboard = useCallback(async () => {
     const clipboard = navigator.clipboard;
@@ -704,6 +810,12 @@ function App() {
       return;
     }
 
+    if (targetsUnavailable) {
+      showToast("The selected device is not connected", { variant: "error" });
+      return;
+    }
+    const targets = activeTargets;
+
     const hasContent = !!sendContent;
 
     if (!hasContent && outgoingFiles.length === 0) {
@@ -718,16 +830,18 @@ function App() {
         if (sendContent.source === "written") {
           await invoke(sendAsLink ? "send_link" : "send_text", {
             content: sendContent.text,
+            targets,
           });
         } else {
           const item = sendContent.clipboard;
 
           if (sendAsLink && item.kind !== "image") {
-            await invoke("send_link", { content: item.text });
+            await invoke("send_link", { content: item.text, targets });
           } else if (item.kind === "rich_text") {
             await invoke("send_rich_text", {
               text: item.text,
               html: item.html || item.text,
+              targets,
             });
           } else if (
             item.kind === "image" &&
@@ -739,10 +853,12 @@ function App() {
               width: item.width,
               height: item.height,
               rgba: item.rgba,
+              targets,
             });
           } else {
             await invoke("send_text", {
               content: item.text,
+              targets,
             });
           }
         }
@@ -753,6 +869,7 @@ function App() {
           name: file.name,
           mimeType: file.mimeType,
           path: file.path,
+          targets,
         });
       }
 
@@ -766,7 +883,14 @@ function App() {
     } finally {
       setSendingReadyItems(false);
     }
-  }, [connectedCount, sendContent, sendAsLink, outgoingFiles]);
+  }, [
+    connectedCount,
+    sendContent,
+    sendAsLink,
+    outgoingFiles,
+    activeTargets,
+    targetsUnavailable,
+  ]);
 
   async function handleDownloadHistoryFile(id: string) {
     try {
@@ -869,6 +993,7 @@ function App() {
                   device={d}
                   onConnect={handleConnect}
                   onOpenDetail={handleOpenDetail}
+                  dropActive={dropTargetFp === d.fingerprint}
                 />
               )}
               emptyTitle="No paired devices"
@@ -1207,20 +1332,56 @@ function App() {
                     )}
                   </div>
 
+                  {connectedDevices.length > 0 && (
+                    <div className="sync-recipients">
+                      <div className="sync-recipients-title">Send to</div>
+                      <div className="filter-chips">
+                        <button
+                          type="button"
+                          className={`filter-chip${sendTargets.length === 0 ? " on" : ""}`}
+                          aria-pressed={sendTargets.length === 0}
+                          onClick={() => setSendTargets([])}
+                        >
+                          All connected
+                        </button>
+                        {connectedDevices.map((d) => {
+                          const on = sendTargets.includes(d.fingerprint);
+                          return (
+                            <button
+                              key={d.fingerprint}
+                              type="button"
+                              className={`filter-chip${on ? " on" : ""}`}
+                              aria-pressed={on}
+                              onClick={() => toggleSendTarget(d.fingerprint)}
+                            >
+                              {d.name}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
                   <div className="sync-summary-destination">
                     <span
                       className={`status-dot ${connectedCount > 0 ? "connected" : "disconnected"}`}
                     />
                     <div>
                       <div>
-                        {connectedCount > 0
-                          ? "Connected devices"
-                          : "No connected devices"}
+                        {connectedCount === 0
+                          ? "No connected devices"
+                          : activeTargets.length > 0
+                            ? "Selected devices"
+                            : "Connected devices"}
                       </div>
                       <small>
-                        {connectedCount > 0
-                          ? "The bundle will be sent to connected peers."
-                          : "Connect a paired device first."}
+                        {connectedCount === 0
+                          ? "Connect a paired device first."
+                          : targetsUnavailable
+                            ? "The selected device is not connected."
+                            : activeTargets.length > 0
+                              ? `Only ${targetNames} will receive this.`
+                              : "The bundle will be sent to connected peers."}
                       </small>
                     </div>
                   </div>
@@ -1231,6 +1392,7 @@ function App() {
                     disabled={
                       sendingReadyItems ||
                       connectedCount === 0 ||
+                      targetsUnavailable ||
                       readyCount === 0
                     }
                   >
@@ -1527,6 +1689,8 @@ function App() {
           onDisconnect={handleDisconnect}
           onForget={handleForget}
           onToggleAutoConnect={handleToggleAutoConnect}
+          onToggleAutoSend={handleToggleAutoSend}
+          onChangeSendKinds={handleChangeSendKinds}
         />
       )}
 

@@ -21,6 +21,30 @@ pub struct TrustedDevice {
 
     #[serde(default)]
     pub auto_connect: bool,
+
+    /// Send clipboard changes to this device automatically. On by default,
+    /// including for devices saved before this setting existed.
+    #[serde(default = "default_auto_send")]
+    pub auto_send: bool,
+
+    /// Which content kinds auto-send may send to this device (`SEND_*` bits).
+    /// Everything by default. Only limits auto-send; a manual send ignores it.
+    #[serde(default = "default_send_kinds")]
+    pub send_kinds: u32,
+}
+
+pub const SEND_TEXT: u32 = 1; // plain and rich text
+pub const SEND_IMAGE: u32 = 2;
+pub const SEND_FILE: u32 = 4;
+pub const SEND_LINK: u32 = 8;
+pub const SEND_ALL: u32 = SEND_TEXT | SEND_IMAGE | SEND_FILE | SEND_LINK;
+
+fn default_auto_send() -> bool {
+    true
+}
+
+fn default_send_kinds() -> u32 {
+    SEND_ALL
 }
 
 /// A device currently visible via discovery. Purely in-memory, ephemeral —

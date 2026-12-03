@@ -27,6 +27,17 @@ Var ClipxCli
 
 !define CLIPX_REG_KEY "Software\godiegh\Clipx"
 
+; ---- stop a leftover core (see "; CLIPX:" in installer.nsi) ----
+; The core is a separate process that can outlive the app. The installer calls
+; this right after the app has been closed, so the app's watchdog is gone and
+; cannot restart it. Killing by image name also catches a core started by the
+; CLI. A transfer in progress is lost; nothing else is kept only in the core.
+!macro CLIPX_STOP_CORE
+  nsExec::Exec 'taskkill /F /T /IM clipx-core.exe'
+  Pop $0
+  Sleep 500
+!macroend
+
 ; ---- user PATH helpers (registry value stays unexpanded, REG_EXPAND_SZ) ----
 !macro CLIPX_PATH_ADD
   nsExec::ExecToLog `powershell -NoProfile -ExecutionPolicy Bypass -Command "$$d='$INSTDIR\cli'; $$k=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment',$$true); $$p=[string]$$k.GetValue('Path','',[Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames); $$a=@($$p -split ';' | Where-Object { $$_ -and ($$_ -ne $$d) }); $$k.SetValue('Path',(($$a+$$d) -join ';'),[Microsoft.Win32.RegistryValueKind]::ExpandString); $$k.Close()"`

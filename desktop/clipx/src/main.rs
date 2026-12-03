@@ -45,10 +45,28 @@ enum Cmd {
     Download(DownloadArgs),
 }
 
+/// Prints a one-line warning to stderr when the running core is not this
+/// build's version (for example an old core left running after an update).
+fn warn_if_core_differs(ipc: &mut ipc::Client) {
+    let Ok(res) = ipc.send(clipx::IpcRequest {
+        request: Some(clipx::ipc_request::Request::Identity(
+            clipx::IdentityRequest {},
+        )),
+    }) else {
+        return;
+    };
+    if let Some(clipx::ipc_response::Response::Identity(identity)) = res.response {
+        if let Some(message) = clipx_lib::message::core_version_mismatch(&identity.core_version) {
+            eprintln!("warning: {message}");
+        }
+    }
+}
+
 /// Starts the desktop CLI and dispatches the selected action to the IPC client.
 fn main() {
     let cli = Cli::parse();
     let mut ipc = ipc::Client::new("clipx").start();
+    warn_if_core_differs(&mut ipc);
 
     match cli.cmd {
         Cmd::Seen(args) => {

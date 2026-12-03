@@ -18,7 +18,8 @@ import type {
 import { groupFingerprint } from "../utils";
 import { Popover, anchorOf } from "./Popover";
 import type { Anchor } from "./Popover";
-import { showToast } from "./toast";
+import { FilterChips, kindsToMask, maskToKinds } from "./FilterChip";
+import type { ClipKind } from "./FilterChip";
 
 export function DeviceIcon({
   type,
@@ -68,15 +69,21 @@ export function PairedRow({
   device,
   onConnect,
   onOpenDetail,
+  dropActive = false,
 }: {
   device: PairedDevice;
   onConnect: (fp: string) => void;
   onOpenDetail: (fp: string, anchor: Anchor | null) => void;
+  /** A file is being dragged over this row; releasing sends it to this device. */
+  dropActive?: boolean;
 }) {
   const clickable = device.connection === "disconnected";
 
   return (
-    <div className="device-row">
+    <div
+      className={`device-row${dropActive ? " drop-active" : ""}`}
+      data-device-fp={device.fingerprint}
+    >
       <button
         className="device-hit"
         onClick={(e) =>
@@ -222,6 +229,8 @@ export function DeviceDetail({
   onDisconnect,
   onForget,
   onToggleAutoConnect,
+  onToggleAutoSend,
+  onChangeSendKinds,
 }: {
   device: PairedDevice;
   anchor: Anchor | null;
@@ -229,11 +238,14 @@ export function DeviceDetail({
   onDisconnect: (fp: string) => void;
   onForget: (fp: string) => void;
   onToggleAutoConnect: (fp: string, value: boolean) => void;
+  onToggleAutoSend: (fp: string, value: boolean) => void;
+  onChangeSendKinds: (fp: string, mask: number) => void;
 }) {
   const grouped = groupFingerprint(device.fingerprint);
   const isConnected =
     device.connection === "connected" || device.connection === "connecting";
   const deviceAvailable = device.connection !== "unavailable";
+  const filters: ClipKind[] = maskToKinds(device.sendKinds);
 
   return (
     <Popover
@@ -296,13 +308,26 @@ export function DeviceDetail({
                 Send to this device automatically when clipboard changes
               </div>
             </div>
-            <Toggle checked={false} onChange={(v) => {
-              console.debug(v)
-              showToast("This feature is not implemented yet")
-            }}/>
+            <Toggle
+              checked={device.autoSend}
+              onChange={(v) => onToggleAutoSend(device.fingerprint, v)}
+            />
           </div>
 
-          
+          <div className="detail-setting detail-setting-stack">
+            <div className="detail-setting-text">
+              <div className="detail-setting-hint">
+                Only these types are sent automatically
+              </div>
+            </div>
+            <FilterChips
+              value={filters}
+              disabled={!device.autoSend}
+              onChange={(next) =>
+                onChangeSendKinds(device.fingerprint, kindsToMask(next))
+              }
+            />
+          </div>
 
           <div className="detail-actions">
             {isConnected && (

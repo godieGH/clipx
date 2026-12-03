@@ -12,6 +12,10 @@ pub mod types {
         pub device_type: String,
         pub ws_port: u32,
         pub ip_address: String,
+        /// Build version of the core that answered; empty from an older core.
+        pub core_version: String,
+        /// The core honors target devices on sends. False from an older core.
+        pub supports_targeted_send: bool,
     }
 
     #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -24,6 +28,17 @@ pub mod types {
         pub ip_address: String,
         pub ws_port: u32,
         pub auto_connect: bool,
+        pub auto_send: bool,
+        /// Bitmask: 1 text, 2 image, 4 file, 8 link.
+        pub send_kinds: u32,
+    }
+
+    /// Auto-send settings now in effect for a device.
+    #[derive(Debug, Serialize, Deserialize, Clone)]
+    #[serde(rename_all = "camelCase")]
+    pub struct SendPrefs {
+        pub auto_send: bool,
+        pub send_kinds: u32,
     }
 
     #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -132,6 +147,8 @@ pub mod types {
                 ip_address: d.address,
                 ws_port: d.ws_port,
                 auto_connect: d.auto_connect,
+                auto_send: d.auto_send,
+                send_kinds: d.send_kinds,
             }
         }
     }
@@ -174,6 +191,12 @@ pub trait IpcCmdBridge {
         device_id: String,
         auto_connect: bool,
     ) -> impl std::future::Future<Output = Result<bool, String>> + Send;
+    fn set_send_prefs(
+        &mut self,
+        device_id: String,
+        auto_send: Option<bool>,
+        send_kinds: Option<u32>,
+    ) -> impl std::future::Future<Output = Result<types::SendPrefs, String>> + Send;
     fn forget_device(
         &mut self,
         device_id: String,
@@ -192,12 +215,14 @@ pub trait IpcCmdBridge {
     fn send_text(
         &mut self,
         content: String,
+        targets: Vec<String>,
     ) -> impl std::future::Future<Output = Result<String, String>> + Send;
     /// Sends `content` as a link (the core validates it and falls back to
     /// plain text for peers that do not know links).
     fn send_link(
         &mut self,
         content: String,
+        targets: Vec<String>,
     ) -> impl std::future::Future<Output = Result<String, String>> + Send;
     /// Opens a received link history entry in the system browser.
     fn open_clipboard_link(
@@ -208,24 +233,28 @@ pub trait IpcCmdBridge {
         &mut self,
         text: String,
         html: String,
+        targets: Vec<String>,
     ) -> impl std::future::Future<Output = Result<String, String>> + Send;
     fn send_image(
         &mut self,
         width: u32,
         height: u32,
         rgba: Vec<u8>,
+        targets: Vec<String>,
     ) -> impl std::future::Future<Output = Result<String, String>> + Send;
     fn send_file(
         &mut self,
         name: String,
         mime_type: String,
         data: Vec<u8>,
+        targets: Vec<String>,
     ) -> impl std::future::Future<Output = Result<String, String>> + Send;
     fn send_file_path(
         &mut self,
         name: String,
         mime_type: String,
         path: String,
+        targets: Vec<String>,
     ) -> impl std::future::Future<Output = Result<String, String>> + Send;
     fn download_clipboard_file(
         &mut self,
@@ -291,6 +320,8 @@ impl IpcCmdBridge for crate::ipc::non_blocking::Client {
                     device_type: String::from(device_type),
                     ws_port: response.ws_port,
                     ip_address: response.ip_address,
+                    core_version: response.core_version,
+                    supports_targeted_send: response.supports_targeted_send,
                 })
             }
             _ => Err("Failed to fetch device Identity: unexpected response variant".into()),
@@ -426,6 +457,40 @@ impl IpcCmdBridge for crate::ipc::non_blocking::Client {
         }
     }
 
+    async fn set_send_prefs(
+        &mut self,
+        device_id: String,
+        auto_send: Option<bool>,
+        send_kinds: Option<u32>,
+    ) -> Result<types::SendPrefs, String> {
+        if !self.is_running() {
+            self.start().await?;
+        }
+        let req = clipx::IpcRequest {
+            request: Some(clipx::ipc_request::Request::SetSendPrefs(
+                clipx::SetSendPrefsRequest {
+                    device_id,
+                    auto_send,
+                    send_kinds,
+                },
+            )),
+        };
+        let res = self
+            .send(req)
+            .await
+            .map_err(|e| format!("Failed to update send settings: {}", e))?;
+        match res.response {
+            Some(clipx::ipc_response::Response::SetSendPrefs(r)) if r.ok => Ok(types::SendPrefs {
+                auto_send: r.auto_send,
+                send_kinds: r.send_kinds,
+            }),
+            Some(clipx::ipc_response::Response::SetSendPrefs(_)) => {
+                Err("Device is not paired".into())
+            }
+            _ => Err("Failed to update send settings: unexpected response variant".into()),
+        }
+    }
+
     async fn forget_device(&mut self, device_id: String) -> Result<String, String> {
         if !self.is_running() {
             self.start().await?;
@@ -509,7 +574,8 @@ impl IpcCmdBridge for crate::ipc::non_blocking::Client {
             _ => Err("Failed to clear clipboard history: unexpected response variant".into()),
         }
     }
-    async fn send_text(&mut self, content: String) -> Result<String, String> {
+    async fn send_text(&mut self, content: String, targets: Vec<String>) -> Result<String, String> {
+        self.ensure_targets_supported(&targets).await?;
         if !self.is_running() {
             self.start().await?;
         }
@@ -518,6 +584,7 @@ impl IpcCmdBridge for crate::ipc::non_blocking::Client {
                 clipx::SendTextRequest {
                     content,
                     as_link: false,
+                    target_device_ids: targets,
                 },
             )),
         };
@@ -528,7 +595,8 @@ impl IpcCmdBridge for crate::ipc::non_blocking::Client {
             _ => Err("Unexpected send response".into()),
         }
     }
-    async fn send_link(&mut self, content: String) -> Result<String, String> {
+    async fn send_link(&mut self, content: String, targets: Vec<String>) -> Result<String, String> {
+        self.ensure_targets_supported(&targets).await?;
         if !self.is_running() {
             self.start().await?;
         }
@@ -537,6 +605,7 @@ impl IpcCmdBridge for crate::ipc::non_blocking::Client {
                 clipx::SendTextRequest {
                     content,
                     as_link: true,
+                    target_device_ids: targets,
                 },
             )),
         };
@@ -563,13 +632,23 @@ impl IpcCmdBridge for crate::ipc::non_blocking::Client {
             _ => Err("Unexpected open-link response".into()),
         }
     }
-    async fn send_rich_text(&mut self, text: String, html: String) -> Result<String, String> {
+    async fn send_rich_text(
+        &mut self,
+        text: String,
+        html: String,
+        targets: Vec<String>,
+    ) -> Result<String, String> {
+        self.ensure_targets_supported(&targets).await?;
         if !self.is_running() {
             self.start().await?;
         }
         let req = clipx::IpcRequest {
             request: Some(clipx::ipc_request::Request::SendRichText(
-                clipx::SendRichTextRequest { text, html },
+                clipx::SendRichTextRequest {
+                    text,
+                    html,
+                    target_device_ids: targets,
+                },
             )),
         };
         let res = self.send(req).await.map_err(|e| e.to_string())?;
@@ -584,7 +663,9 @@ impl IpcCmdBridge for crate::ipc::non_blocking::Client {
         width: u32,
         height: u32,
         rgba: Vec<u8>,
+        targets: Vec<String>,
     ) -> Result<String, String> {
+        self.ensure_targets_supported(&targets).await?;
         if !self.is_running() {
             self.start().await?;
         }
@@ -594,6 +675,7 @@ impl IpcCmdBridge for crate::ipc::non_blocking::Client {
                     width,
                     height,
                     rgba,
+                    target_device_ids: targets,
                 },
             )),
         };
@@ -609,7 +691,9 @@ impl IpcCmdBridge for crate::ipc::non_blocking::Client {
         name: String,
         mime_type: String,
         data: Vec<u8>,
+        targets: Vec<String>,
     ) -> Result<String, String> {
+        self.ensure_targets_supported(&targets).await?;
         if !self.is_running() {
             self.start().await?;
         }
@@ -619,6 +703,7 @@ impl IpcCmdBridge for crate::ipc::non_blocking::Client {
                     name,
                     mime_type,
                     data,
+                    target_device_ids: targets,
                 },
             )),
         };
@@ -634,7 +719,9 @@ impl IpcCmdBridge for crate::ipc::non_blocking::Client {
         name: String,
         mime_type: String,
         path: String,
+        targets: Vec<String>,
     ) -> Result<String, String> {
+        self.ensure_targets_supported(&targets).await?;
         if !self.is_running() {
             self.start().await?;
         }
@@ -644,6 +731,7 @@ impl IpcCmdBridge for crate::ipc::non_blocking::Client {
                     name,
                     mime_type,
                     path,
+                    target_device_ids: targets,
                 },
             )),
         };
@@ -785,5 +873,154 @@ impl IpcCmdBridge for crate::ipc::non_blocking::Client {
             Some(clipx::ipc_response::Response::ListTransfers(r)) => Ok(r.transfers),
             _ => Err("Unexpected transfers response".into()),
         }
+    }
+}
+
+/// Turns what a person typed for "send to this device" into device ids.
+///
+/// Each entry may be a full device id, a unique prefix of one (4+ characters),
+/// or a device name (case-insensitive). `devices` is `(id, name)` for the
+/// paired devices. Errors name the entry that matched nothing or was ambiguous.
+pub fn resolve_device_refs(
+    devices: &[(String, String)],
+    refs: &[String],
+) -> Result<Vec<String>, String> {
+    let mut ids: Vec<String> = Vec::new();
+    for r in refs {
+        let needle = r.trim();
+        if needle.is_empty() {
+            continue;
+        }
+        let lower = needle.to_lowercase();
+        let mut hits: Vec<&(String, String)> =
+            devices.iter().filter(|(id, _)| id == needle).collect();
+        if hits.is_empty() {
+            hits = devices
+                .iter()
+                .filter(|(_, name)| name.to_lowercase() == lower)
+                .collect();
+        }
+        if hits.is_empty() && needle.len() >= 4 {
+            hits = devices
+                .iter()
+                .filter(|(id, _)| id.to_lowercase().starts_with(&lower))
+                .collect();
+        }
+        match hits.as_slice() {
+            [] => return Err(format!("No paired device matches \"{needle}\"")),
+            [(id, _)] => {
+                if !ids.contains(id) {
+                    ids.push(id.clone());
+                }
+            }
+            _ => {
+                return Err(format!(
+                    "\"{needle}\" matches more than one device; use its id"
+                ))
+            }
+        }
+    }
+    Ok(ids)
+}
+
+#[cfg(test)]
+mod resolve_tests {
+    use super::resolve_device_refs;
+
+    fn devs() -> Vec<(String, String)> {
+        vec![
+            ("aaaa1111".into(), "Pixel".into()),
+            ("bbbb2222".into(), "Laptop".into()),
+            ("bbbb3333".into(), "Laptop".into()),
+        ]
+    }
+
+    #[test]
+    fn matches_name_id_and_prefix() {
+        assert_eq!(
+            resolve_device_refs(&devs(), &["pixel".into()]).unwrap(),
+            vec!["aaaa1111"]
+        );
+        assert_eq!(
+            resolve_device_refs(&devs(), &["aaaa".into()]).unwrap(),
+            vec!["aaaa1111"]
+        );
+        assert_eq!(
+            resolve_device_refs(&devs(), &["bbbb3333".into()]).unwrap(),
+            vec!["bbbb3333"]
+        );
+    }
+
+    #[test]
+    fn rejects_unknown_and_ambiguous() {
+        assert!(resolve_device_refs(&devs(), &["nope".into()]).is_err());
+        assert!(resolve_device_refs(&devs(), &["laptop".into()]).is_err());
+        assert!(resolve_device_refs(&devs(), &["bbbb".into()]).is_err());
+    }
+}
+
+/// The version this build was compiled as. The core, app and CLI all take it
+/// from the one workspace version, so a healthy install has them equal.
+pub const BUILD_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Shown when a send names target devices but the running core cannot honor
+/// them (it would send to every device instead).
+pub const TARGETING_UNSUPPORTED: &str = "The running ClipX core is out of date and would send to every connected device instead of the ones you picked. Quit ClipX completely (tray icon included) and start it again.";
+
+/// A message for the user when the running core is not this build's version,
+/// or `None` when they match. A core that predates the version field reports
+/// an empty string, which counts as a mismatch.
+pub fn core_version_mismatch(core_version: &str) -> Option<String> {
+    if core_version == BUILD_VERSION {
+        return None;
+    }
+    let core = if core_version.is_empty() {
+        "an older version".to_string()
+    } else {
+        format!("version {core_version}")
+    };
+    Some(format!(
+        "The ClipX core that is running is {core}, but this is ClipX {BUILD_VERSION}. \
+         Some features may not work until they match. Quit ClipX completely \
+         (tray icon included) and start it again."
+    ))
+}
+
+impl crate::ipc::non_blocking::Client {
+    /// Refuses a send that names targets when the core cannot honor them, so a
+    /// stale core never turns "send to Pixel" into "send to everyone".
+    async fn ensure_targets_supported(&mut self, targets: &[String]) -> Result<(), String> {
+        if targets.is_empty() {
+            return Ok(());
+        }
+        let identity = self.get_this_device_identity().await?;
+        if identity.supports_targeted_send {
+            Ok(())
+        } else {
+            Err(TARGETING_UNSUPPORTED.to_string())
+        }
+    }
+}
+
+#[cfg(test)]
+mod version_tests {
+    use super::*;
+
+    #[test]
+    fn the_same_version_is_fine() {
+        assert_eq!(core_version_mismatch(BUILD_VERSION), None);
+    }
+
+    #[test]
+    fn a_different_version_is_reported_with_both_versions() {
+        let msg = core_version_mismatch("0.0.0-test").unwrap();
+        assert!(msg.contains("version 0.0.0-test"), "{msg}");
+        assert!(msg.contains(BUILD_VERSION), "{msg}");
+    }
+
+    #[test]
+    fn a_core_without_the_field_counts_as_older() {
+        let msg = core_version_mismatch("").unwrap();
+        assert!(msg.contains("an older version"), "{msg}");
     }
 }
