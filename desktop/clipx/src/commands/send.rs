@@ -1,9 +1,17 @@
 use crate::{clipx, ipc::Client};
 use clap::{Args, Subcommand};
+use clipx_lib::message::resolve_device_refs;
 use std::{fs, path::Path};
 
 #[derive(Args, Debug)]
 pub struct SendArgs {
+    #[arg(
+        long = "to",
+        global = true,
+        value_name = "DEVICE",
+        help = "Send only to this device (name, id, or unique id prefix). Repeat for several devices. Without it, goes to every connected device"
+    )]
+    to: Vec<String>,
     #[command(subcommand)]
     cmd: SendSubcmd,
 }
@@ -40,12 +48,20 @@ enum SendSubcmd {
 
 impl SendArgs {
     pub fn run(args: SendArgs, ipc: &mut Client) {
+        let targets = match resolve_targets(&args.to, ipc) {
+            Ok(targets) => targets,
+            Err(error) => {
+                eprintln!("{error}");
+                return;
+            }
+        };
         let request = match args.cmd {
             SendSubcmd::Text { content } => clipx::IpcRequest {
                 request: Some(clipx::ipc_request::Request::SendText(
                     clipx::SendTextRequest {
                         content,
                         as_link: false,
+                        target_device_ids: targets.clone(),
                     },
                 )),
             },
@@ -54,12 +70,17 @@ impl SendArgs {
                     clipx::SendTextRequest {
                         content,
                         as_link: true,
+                        target_device_ids: targets.clone(),
                     },
                 )),
             },
             SendSubcmd::RichText { text, html } => clipx::IpcRequest {
                 request: Some(clipx::ipc_request::Request::SendRichText(
-                    clipx::SendRichTextRequest { text, html },
+                    clipx::SendRichTextRequest {
+                        text,
+                        html,
+                        target_device_ids: targets.clone(),
+                    },
                 )),
             },
             SendSubcmd::Image { path } => {
@@ -75,6 +96,7 @@ impl SendArgs {
                             width,
                             height,
                             rgba: rgba.into_raw(),
+                            target_device_ids: targets.clone(),
                         },
                     )),
                 }
@@ -105,6 +127,7 @@ impl SendArgs {
                             name,
                             mime_type,
                             data,
+                            target_device_ids: targets.clone(),
                         },
                     )),
                 }
@@ -119,6 +142,7 @@ impl SendArgs {
                         name,
                         mime_type,
                         path,
+                        target_device_ids: targets.clone(),
                     },
                 )),
             },
@@ -130,6 +154,30 @@ impl SendArgs {
             }
         }
     }
+}
+
+/// Resolves `--to` entries to device ids using the paired-device list.
+/// No entries means "every connected device" and needs no lookup.
+fn resolve_targets(refs: &[String], ipc: &mut Client) -> Result<Vec<String>, String> {
+    if refs.is_empty() {
+        return Ok(Vec::new());
+    }
+    let res = ipc
+        .send(clipx::IpcRequest {
+            request: Some(clipx::ipc_request::Request::Trusted(
+                clipx::TrustedRequest {},
+            )),
+        })
+        .map_err(|e| format!("Could not list paired devices: {e}"))?;
+    let Some(clipx::ipc_response::Response::Trusted(trusted)) = res.response else {
+        return Err("Could not list paired devices".into());
+    };
+    let devices: Vec<(String, String)> = trusted
+        .devices
+        .into_iter()
+        .map(|d| (d.id, d.name))
+        .collect();
+    resolve_device_refs(&devices, refs)
 }
 
 fn infer_mime_type(name: &str) -> String {

@@ -36,7 +36,10 @@ data class PairedDevice(
     val status: ConnectionStatus, // CONNECTED, CONNECTING, DISCONNECTED, UNAVAILABLE,
     val ipAddress: String,
     val wsPort: Int,
-    val autoConnect: Boolean = false
+    val autoConnect: Boolean = false,
+    val autoSend: Boolean = true,
+    // Bitmask of kinds auto-send may send: 1 text, 2 image, 4 file, 8 link (15 = all)
+    val sendKinds: Int = 15,
 )
 
 data class AvailableDevice(

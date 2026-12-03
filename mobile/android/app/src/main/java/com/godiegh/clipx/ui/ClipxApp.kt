@@ -153,10 +153,11 @@ fun ClipxApp(viewModel: ClipxCoreViewModel) {
                                     onForget = {
                                         forgetDeviceId = detailDeviceId
                                     },
-                                    onAutoSendClick = {
-                                        Toast.makeText(
-                                            context, "This feature is not implemented yet.", Toast.LENGTH_SHORT
-                                        ).show()
+                                    onAutoSendChange = { checked ->
+                                        detailDeviceId?.let { viewModel.setAutoSend(it, checked) }
+                                    },
+                                    onSendKindsChange = { mask ->
+                                        detailDeviceId?.let { viewModel.setSendKinds(it, mask) }
                                     },
                                 )
                             }
@@ -213,6 +214,10 @@ fun ClipxApp(viewModel: ClipxCoreViewModel) {
                                 onClearClipboard = {
                                     viewModel.clearSyncClipboardItem()
                                 },
+                                connectedDevices = viewModel.connectedDevices(),
+                                selectedTargets = viewModel.sendTargets,
+                                onToggleTarget = viewModel::toggleSendTarget,
+                                onClearTargets = viewModel::clearSendTargets,
                             )
 
                             AppRoute.CANT_SEE_DEVICE -> CantSeeDeviceScreen(onBack = {

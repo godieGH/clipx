@@ -526,6 +526,16 @@
   padding: 2px 0;
 }
 
+.sync-recipients {
+  padding: 10px 0 0;
+}
+
+.sync-recipients-title {
+  font-size: 0.7rem;
+  font-weight: 500;
+  margin-bottom: 6px;
+}
+
 .sync-summary-destination {
   display: flex;
   align-items: flex-start;

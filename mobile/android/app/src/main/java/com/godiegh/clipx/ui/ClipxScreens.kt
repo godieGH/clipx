@@ -36,6 +36,10 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.WifiOff
+import androidx.compose.material.icons.filled.TextFields
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.sp
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.DividerDefaults
@@ -320,6 +324,133 @@ fun DevicesScreen(
     }
 }
 
+/** Picks which connected devices the next send goes to; none picked = all of them. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SendRecipientsCard(
+    devices: List<PairedDevice>,
+    selected: Set<String>,
+    onToggle: (String) -> Unit,
+    onClear: () -> Unit,
+) {
+    val palette = LocalClipxPalette.current
+    GlassCard(modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp)) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Text("Send to", style = MaterialTheme.typography.titleSmall)
+            Spacer(Modifier.height(2.dp))
+            Text(
+                if (selected.isEmpty()) "Every connected device" else "Only the selected devices",
+                color = palette.mutedText,
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Spacer(Modifier.height(8.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                CompactChip(
+                    label = "All",
+                    selected = selected.isEmpty(),
+                    onClick = onClear,
+                )
+                devices.forEach { device ->
+                    CompactChip(
+                        label = device.name,
+                        selected = device.id in selected,
+                        onClick = { onToggle(device.id) },
+                        modifier = Modifier.widthIn(max = 160.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+private val SEND_KIND_CHIPS = listOf(
+    Triple("Text", 1, Icons.Filled.TextFields),
+    Triple("Images", 2, Icons.Filled.Image),
+    Triple("Files", 4, Icons.AutoMirrored.Filled.InsertDriveFile),
+    Triple("Links", 8, Icons.Filled.Link),
+)
+
+/**
+ * Small pill toggle in the style of the desktop filter chips: [icon] [label].
+ * About 28dp tall, so four short chips fit one row on a 360dp-wide phone
+ * (e.g. Galaxy S10e) and a FlowRow wraps them onto more rows on narrower ones.
+ */
+@Composable
+private fun CompactChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    enabled: Boolean = true,
+) {
+    val palette = LocalClipxPalette.current
+    val accent = MaterialTheme.colorScheme.primary
+    val shape = RoundedCornerShape(50)
+    Row(
+        modifier = modifier
+            .alpha(if (enabled) 1f else 0.45f)
+            .clip(shape)
+            .background(if (selected) accent.copy(alpha = 0.16f) else Color.Transparent)
+            .border(1.dp, if (selected) accent.copy(alpha = 0.7f) else palette.divider, shape)
+            .clickable(enabled = enabled, role = Role.Checkbox, onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+    ) {
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(12.dp),
+                tint = if (selected) accent else palette.mutedText,
+            )
+        }
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            color = if (selected) accent else palette.mutedText,
+        )
+    }
+}
+
+/** Which content types auto-send may send to a device (bits match clipx-core SEND_*). */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SendKindChips(mask: Int, enabled: Boolean, onMaskChange: (Int) -> Unit) {
+    val palette = LocalClipxPalette.current
+    Column(modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)) {
+        Text(
+            "Only these types are sent automatically",
+            color = palette.mutedText,
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        Spacer(Modifier.height(6.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            SEND_KIND_CHIPS.forEach { (label, bit, icon) ->
+                val on = mask and bit != 0
+                CompactChip(
+                    label = label,
+                    icon = icon,
+                    selected = on,
+                    enabled = enabled,
+                    // Share each row's width equally; a row that can't hold them all wraps.
+                    modifier = Modifier.weight(1f),
+                    onClick = { onMaskChange(if (on) mask and bit.inv() else mask or bit) },
+                )
+            }
+        }
+    }
+}
+
 @Composable
 fun DeviceDetailsScreen(
     device: PairedDevice?,
@@ -327,7 +458,8 @@ fun DeviceDetailsScreen(
     onAutoConnectChange: (Boolean) -> Unit,
     onDisconnect: () -> Unit,
     onForget: () -> Unit,
-    onAutoSendClick: () -> Unit = {},
+    onAutoSendChange: (Boolean) -> Unit = {},
+    onSendKindsChange: (Int) -> Unit = {},
 ) {
     val palette = LocalClipxPalette.current
     if (device == null) {
@@ -415,8 +547,13 @@ fun DeviceDetailsScreen(
                     ToggleRow(
                         label = "Auto-send",
                         description = "Send to this device automatically when clipboard changes",
-                        checked = false,
-                        onCheckedChange = { onAutoSendClick() },
+                        checked = device.autoSend,
+                        onCheckedChange = onAutoSendChange,
+                    )
+                    SendKindChips(
+                        mask = device.sendKinds,
+                        enabled = device.autoSend,
+                        onMaskChange = onSendKindsChange,
                     )
                 }
             }
@@ -990,6 +1127,10 @@ fun SendScreen(
     sendingFiles: Boolean,
     onBack: () -> Unit,
     onClearClipboard: () -> Unit,
+    connectedDevices: List<PairedDevice> = emptyList(),
+    selectedTargets: Set<String> = emptySet(),
+    onToggleTarget: (String) -> Unit = {},
+    onClearTargets: () -> Unit = {},
 ) {
     val listState = rememberLazyListState()
     val elevated by remember {
@@ -1010,7 +1151,11 @@ fun SendScreen(
 
     val sendableFiles = pendingFiles.count { it.phase == null || it.phase == SendPhase.FAILED }
     val readyCount = (if (contentReady) 1 else 0) + sendableFiles
-    val canSend = connectedDeviceCount > 0 && readyCount > 0 && !editingText
+    // Devices were picked, but none of them is connected any more.
+    val targetsUnavailable =
+        selectedTargets.isNotEmpty() && connectedDevices.none { it.id in selectedTargets }
+    val canSend =
+        connectedDeviceCount > 0 && !targetsUnavailable && readyCount > 0 && !editingText
 
     val palette = LocalClipxPalette.current
 
@@ -1416,6 +1561,17 @@ fun SendScreen(
                 }
             }
 
+            if (connectedDevices.isNotEmpty()) {
+                item {
+                    SendRecipientsCard(
+                        devices = connectedDevices,
+                        selected = selectedTargets,
+                        onToggle = onToggleTarget,
+                        onClear = onClearTargets,
+                    )
+                }
+            }
+
             item {
                 Spacer(Modifier.height(6.dp))
             }
@@ -1437,6 +1593,7 @@ fun SendScreen(
                     Text(
                         when {
                             connectedDeviceCount == 0 -> "Connect a device to send"
+                            targetsUnavailable -> "Selected device is not connected"
                             readyCount == 0 -> "Nothing selected"
                             else -> "$readyCount ready to send"
                         },

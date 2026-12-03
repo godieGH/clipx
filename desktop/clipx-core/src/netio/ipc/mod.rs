@@ -336,6 +336,7 @@ impl IpcService {
             clipx::ipc_request::Request::GetPaired(_) => "get_paired",
             clipx::ipc_request::Request::Disconnect(_) => "disconnect",
             clipx::ipc_request::Request::SetAutoConnect(_) => "set_auto_connect",
+            clipx::ipc_request::Request::SetSendPrefs(_) => "set_send_prefs",
             clipx::ipc_request::Request::ForgetDevice(_) => "forget_device",
             clipx::ipc_request::Request::ClipboardHistory(_) => "clipboard_history",
             clipx::ipc_request::Request::ClipboardRemove(_) => "clipboard_remove",
@@ -388,6 +389,8 @@ impl IpcService {
                                 connection: clipx::ConnectionState::Disconnected as i32,
                                 auto_connect: false,
                                 trusted: false,
+                                auto_send: false,
+                                send_kinds: 0,
                             })
                             .collect(),
                     })),
@@ -415,6 +418,8 @@ impl IpcService {
                                     connection: clipx::ConnectionState::Disconnected as i32,
                                     auto_connect: false,
                                     trusted: false,
+                                    auto_send: false,
+                                    send_kinds: 0,
                                 })
                                 .collect(),
                         },
@@ -537,6 +542,8 @@ impl IpcService {
                                     connection: clipx::ConnectionState::Disconnected as i32,
                                     auto_connect: false,
                                     trusted: false,
+                                    auto_send: false,
+                                    send_kinds: 0,
                                 })
                                 .collect(),
                         },
@@ -588,6 +595,27 @@ impl IpcService {
                         clipx::SetAutoConnectResponse {
                             device_id,
                             auto_connect: if ok { auto_connect } else { !auto_connect }, // report what actually took effect
+                        },
+                    )),
+                }
+            }
+            clipx::ipc_request::Request::SetSendPrefs(req) => {
+                let device_id = req.device_id.clone();
+                let (cmdres_tx, cmdres_rx) = oneshot::channel();
+                let _ = device_tx.send(DeviceCommands::SetSendPrefs {
+                    device_id: device_id.clone(),
+                    auto_send: req.auto_send,
+                    send_kinds: req.send_kinds,
+                    reply_to: cmdres_tx,
+                });
+                let result = cmdres_rx.await?;
+                clipx::IpcResponse {
+                    response: Some(clipx::ipc_response::Response::SetSendPrefs(
+                        clipx::SetSendPrefsResponse {
+                            device_id,
+                            ok: result.is_some(),
+                            auto_send: result.map(|r| r.0).unwrap_or_default(),
+                            send_kinds: result.map(|r| r.1).unwrap_or_default(),
                         },
                     )),
                 }
@@ -680,11 +708,12 @@ impl IpcService {
             clipx::ipc_request::Request::SendText(req) => {
                 let (tx, rx) = oneshot::channel();
                 let _ = device_tx.send(DeviceCommands::Connected { reply_to: tx });
-                if rx.await?.is_empty() {
+                let connected_ids: Vec<String> = rx.await?.into_iter().map(|d| d.id).collect();
+                if let Some(blocked) = send_blocked(&connected_ids, &req.target_device_ids) {
                     clipx::IpcResponse {
                         response: Some(clipx::ipc_response::Response::Send(clipx::SendResponse {
                             sent: false,
-                            message: "No connected devices".into(),
+                            message: blocked,
                         })),
                     }
                 } else {
@@ -694,6 +723,7 @@ impl IpcService {
                         } else {
                             crate::clipboard::manager::ClipboardPayload::Text(req.content)
                         },
+                        targets: req.target_device_ids,
                     });
                     clipx::IpcResponse {
                         response: Some(clipx::ipc_response::Response::Send(clipx::SendResponse {
@@ -706,11 +736,12 @@ impl IpcService {
             clipx::ipc_request::Request::SendRichText(req) => {
                 let (tx, rx) = oneshot::channel();
                 let _ = device_tx.send(DeviceCommands::Connected { reply_to: tx });
-                if rx.await?.is_empty() {
+                let connected_ids: Vec<String> = rx.await?.into_iter().map(|d| d.id).collect();
+                if let Some(blocked) = send_blocked(&connected_ids, &req.target_device_ids) {
                     clipx::IpcResponse {
                         response: Some(clipx::ipc_response::Response::Send(clipx::SendResponse {
                             sent: false,
-                            message: "No connected devices".into(),
+                            message: blocked,
                         })),
                     }
                 } else {
@@ -719,6 +750,7 @@ impl IpcService {
                             text: req.text,
                             html: req.html,
                         },
+                        targets: req.target_device_ids,
                     });
                     clipx::IpcResponse {
                         response: Some(clipx::ipc_response::Response::Send(clipx::SendResponse {
@@ -731,11 +763,12 @@ impl IpcService {
             clipx::ipc_request::Request::SendImage(req) => {
                 let (tx, rx) = oneshot::channel();
                 let _ = device_tx.send(DeviceCommands::Connected { reply_to: tx });
-                if rx.await?.is_empty() {
+                let connected_ids: Vec<String> = rx.await?.into_iter().map(|d| d.id).collect();
+                if let Some(blocked) = send_blocked(&connected_ids, &req.target_device_ids) {
                     clipx::IpcResponse {
                         response: Some(clipx::ipc_response::Response::Send(clipx::SendResponse {
                             sent: false,
-                            message: "No connected devices".into(),
+                            message: blocked,
                         })),
                     }
                 } else {
@@ -745,6 +778,7 @@ impl IpcService {
                             height: req.height,
                             rgba: req.rgba,
                         },
+                        targets: req.target_device_ids,
                     });
                     clipx::IpcResponse {
                         response: Some(clipx::ipc_response::Response::Send(clipx::SendResponse {
@@ -757,11 +791,12 @@ impl IpcService {
             clipx::ipc_request::Request::SendFile(req) => {
                 let (tx, rx) = oneshot::channel();
                 let _ = device_tx.send(DeviceCommands::Connected { reply_to: tx });
-                if rx.await?.is_empty() {
+                let connected_ids: Vec<String> = rx.await?.into_iter().map(|d| d.id).collect();
+                if let Some(blocked) = send_blocked(&connected_ids, &req.target_device_ids) {
                     clipx::IpcResponse {
                         response: Some(clipx::ipc_response::Response::Send(clipx::SendResponse {
                             sent: false,
-                            message: "No connected devices".into(),
+                            message: blocked,
                         })),
                     }
                 } else {
@@ -771,6 +806,7 @@ impl IpcService {
                             mime_type: req.mime_type,
                             data: req.data,
                         },
+                        targets: req.target_device_ids,
                     });
                     clipx::IpcResponse {
                         response: Some(clipx::ipc_response::Response::Send(clipx::SendResponse {
@@ -783,11 +819,12 @@ impl IpcService {
             clipx::ipc_request::Request::SendFilePath(req) => {
                 let (tx, rx) = oneshot::channel();
                 let _ = device_tx.send(DeviceCommands::Connected { reply_to: tx });
-                if rx.await?.is_empty() {
+                let connected_ids: Vec<String> = rx.await?.into_iter().map(|d| d.id).collect();
+                if let Some(blocked) = send_blocked(&connected_ids, &req.target_device_ids) {
                     clipx::IpcResponse {
                         response: Some(clipx::ipc_response::Response::Send(clipx::SendResponse {
                             sent: false,
-                            message: "No connected devices".into(),
+                            message: blocked,
                         })),
                     }
                 } else {
@@ -798,6 +835,9 @@ impl IpcService {
                             mime_type: req.mime_type,
                             path: std::path::PathBuf::from(req.path),
                             take_ownership: false,
+                            origin: crate::clipboard::manager::SendOrigin::Manual {
+                                targets: req.target_device_ids,
+                            },
                             reply_to: reply_tx,
                         })
                         .map_err(|_| anyhow::anyhow!("clipboard manager stopped"))?;
@@ -984,6 +1024,23 @@ impl IpcService {
                 Err(error.into())
             }
         }
+    }
+}
+
+/// Why a manual send cannot go ahead, or `None` if it can. `targets` empty
+/// means "every connected device"; otherwise each target must be connected.
+fn send_blocked(connected_ids: &[String], targets: &[String]) -> Option<String> {
+    if connected_ids.is_empty() {
+        return Some("No connected devices".into());
+    }
+    let missing = targets
+        .iter()
+        .filter(|t| !connected_ids.contains(t))
+        .count();
+    match missing {
+        0 => None,
+        1 if targets.len() == 1 => Some("That device is not connected".into()),
+        n => Some(format!("{n} of the selected devices are not connected")),
     }
 }
 

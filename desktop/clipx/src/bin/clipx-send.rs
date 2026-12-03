@@ -1,6 +1,9 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
-use clipx_lib::{ipc::non_blocking::Client, message::IpcCmdBridge};
+use clipx_lib::{
+    ipc::non_blocking::Client,
+    message::{resolve_device_refs, IpcCmdBridge},
+};
 
 use std::{
     collections::HashSet,
@@ -89,17 +92,26 @@ async fn connect_to_core(client: &mut Client) -> Result<Option<Child>, String> {
 
 /// Wait for discovery/auto-connect to finish before asking the core to offer the file.
 /// This deliberately respects each paired device's persisted auto-connect preference.
-async fn wait_for_connected_peer(client: &mut Client) -> Result<(), String> {
+async fn wait_for_connected_peer(client: &mut Client, targets: &[String]) -> Result<(), String> {
     let deadline = tokio::time::Instant::now() + DEVICE_CONNECTION_TIMEOUT;
     let mut connect_requested = HashSet::new();
 
     loop {
         let devices = client.get_paired_devices().await?;
 
-        if devices
-            .iter()
-            .any(|device| device.connection == "connected")
-        {
+        // With explicit targets, wait for those devices; otherwise any device.
+        let ready = if targets.is_empty() {
+            devices
+                .iter()
+                .any(|device| device.connection == "connected")
+        } else {
+            targets.iter().all(|id| {
+                devices
+                    .iter()
+                    .any(|d| &d.fingerprint == id && d.connection == "connected")
+            })
+        };
+        if ready {
             return Ok(());
         }
 
@@ -107,7 +119,10 @@ async fn wait_for_connected_peer(client: &mut Client) -> Result<(), String> {
         // auto-connect. This also handles the case where the core was already
         // running and had discovered a peer before this helper was launched.
         for device in &devices {
-            if device.auto_connect
+            // A device named with --to is connected on request, even if its
+            // auto-connect setting is off: naming it is an explicit choice.
+            let wanted = targets.contains(&device.fingerprint);
+            if (device.auto_connect || wanted)
                 && device.connection == "disconnected"
                 && !device.ip_address.is_empty()
                 && connect_requested.insert(device.fingerprint.clone())
@@ -178,11 +193,30 @@ async fn run() -> Result<(), String> {
     let mut args = std::env::args_os();
     let _program = args.next();
 
-    let Some(raw_path) = args.next() else {
+    // Usage: clipx-send [--to <device>]... <file>
+    // `--to` takes a device name, id, or unique id prefix; repeat it for
+    // several devices. Without it the file goes to every connected device.
+    let mut device_refs: Vec<String> = Vec::new();
+    let mut positional: Vec<std::ffi::OsString> = Vec::new();
+    while let Some(arg) = args.next() {
+        if arg == "--to" {
+            let Some(value) = args.next() else {
+                return Err("--to needs a device name or id.".into());
+            };
+            device_refs.push(value.to_string_lossy().into_owned());
+        } else if let Some(value) = arg.to_str().and_then(|a| a.strip_prefix("--to=")) {
+            device_refs.push(value.to_string());
+        } else {
+            positional.push(arg);
+        }
+    }
+    let mut positional = positional.into_iter();
+
+    let Some(raw_path) = positional.next() else {
         return Err("No file path was provided.".into());
     };
 
-    if args.next().is_some() {
+    if positional.next().is_some() {
         return Err("This version of Send with ClipX supports one file at a time. Select a single file and try again.".into());
     }
 
@@ -208,9 +242,19 @@ async fn run() -> Result<(), String> {
     let _owned_core = connect_to_core(&mut client).await?;
 
     let send_result = async {
-        wait_for_connected_peer(&mut client).await?;
+        let targets = if device_refs.is_empty() {
+            Vec::new()
+        } else {
+            let paired = client.get_paired_devices().await?;
+            let known: Vec<(String, String)> = paired
+                .iter()
+                .map(|d| (d.fingerprint.clone(), d.name.clone()))
+                .collect();
+            resolve_device_refs(&known, &device_refs)?
+        };
+        wait_for_connected_peer(&mut client, &targets).await?;
         client
-            .send_file_path(name.to_string(), mime_type, path_string)
+            .send_file_path(name.to_string(), mime_type, path_string, targets)
             .await
             .map(|_| ())
             .map_err(|error| format!("Could not offer the file: {error}"))

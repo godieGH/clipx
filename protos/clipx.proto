@@ -148,6 +148,7 @@ message IpcRequest {
     ListTransfersRequest list_transfers = 27;
     SaveClipboardImageRequest save_clipboard_image = 28;
     OpenClipboardLinkRequest open_clipboard_link = 29;
+    SetSendPrefsRequest set_send_prefs = 30;
   }
 }
 message IpcResponse {
@@ -178,6 +179,7 @@ message IpcResponse {
     ListTransfersResponse list_transfers = 24;
     SaveClipboardImageResponse save_clipboard_image = 25;
     OpenClipboardLinkResponse open_clipboard_link = 26;
+    SetSendPrefsResponse set_send_prefs = 27;
   }
 }
 message SeenRequest { enum Mode { ALL = 0; TRUSTED = 1; UNTRUSTED = 2; } Mode mode = 1; }
@@ -199,13 +201,18 @@ message ConnectResponse { string device_id = 1; string status = 2; string messag
 message ConnectedRequest {}
 message ConnectedResponse { repeated DeviceInfo devices = 1; }
 enum ConnectionState { DISCONNECTED = 0; CONNECTING = 1; CONNECTED = 2; UNAVAILABLE = 3; }
-message DeviceInfo { string id = 1; string name = 2; DeviceType device_type = 3; string address = 4; uint64 last_seen_ms = 5; uint32 ws_port = 6; ConnectionState connection = 7; bool auto_connect = 8; bool trusted = 9; }
+message DeviceInfo { string id = 1; string name = 2; DeviceType device_type = 3; string address = 4; uint64 last_seen_ms = 5; uint32 ws_port = 6; ConnectionState connection = 7; bool auto_connect = 8; bool trusted = 9; bool auto_send = 10; uint32 send_kinds = 11; }
 message GetPairedRequest {}
 message GetPairedResponse { repeated DeviceInfo devices = 1; }
 message DisconnectRequest { string device_id = 1; }
 message DisconnectResponse { string device_id = 1; string status = 2; string message = 3; }
 message SetAutoConnectRequest { string device_id = 1; bool auto_connect = 2; }
 message SetAutoConnectResponse { string device_id = 1; bool auto_connect = 2; }
+// Per-device auto-send settings. Unset fields are left unchanged.
+// send_kinds is a bitmask: 1 text, 2 image, 4 file, 8 link (15 = all).
+message SetSendPrefsRequest { string device_id = 1; optional bool auto_send = 2; optional uint32 send_kinds = 3; }
+// Values now in effect; ok is false if the device is not trusted.
+message SetSendPrefsResponse { string device_id = 1; bool ok = 2; bool auto_send = 3; uint32 send_kinds = 4; }
 message ForgetDeviceRequest { string device_id = 1; }
 message ForgetDeviceResponse { string device_id = 1; string status = 2; }
 
@@ -230,16 +237,18 @@ message ClipboardRemoveRequest { string id = 1; }
 message ClipboardRemoveResponse { bool removed = 1; }
 message ClipboardClearRequest {}
 message ClipboardClearResponse {}
+// Every Send* request takes optional target_device_ids: send only to those connected
+// devices. Empty (or from an older client) means every connected device.
 // as_link = true sends `content` as a link (it must be a valid http/https URL). Builds that
 // predate the field read it as false and send plain text.
-message SendTextRequest { string content = 1; bool as_link = 2; }
+message SendTextRequest { string content = 1; bool as_link = 2; repeated string target_device_ids = 3; }
 // Opens a received link history entry in the system browser (desktop core only).
 message OpenClipboardLinkRequest { string id = 1; }
 message OpenClipboardLinkResponse { bool opened = 1; string message = 2; }
-message SendRichTextRequest { string text = 1; string html = 2; }
-message SendImageRequest { uint32 width = 1; uint32 height = 2; bytes rgba = 3; }
-message SendFileRequest { string name = 1; string mime_type = 2; bytes data = 3; }
-message SendFilePathRequest { string name = 1; string mime_type = 2; string path = 3; }
+message SendRichTextRequest { string text = 1; string html = 2; repeated string target_device_ids = 3; }
+message SendImageRequest { uint32 width = 1; uint32 height = 2; bytes rgba = 3; repeated string target_device_ids = 4; }
+message SendFileRequest { string name = 1; string mime_type = 2; bytes data = 3; repeated string target_device_ids = 4; }
+message SendFilePathRequest { string name = 1; string mime_type = 2; string path = 3; repeated string target_device_ids = 4; }
 message SendResponse { bool sent = 1; string message = 2; }
 message DownloadClipboardFileRequest { string entry_id = 1; }
 message DownloadClipboardFileResponse { bool started = 1; string message = 2; }

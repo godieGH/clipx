@@ -41,6 +41,29 @@ class ClipxCoreViewModel(
         private set
     var availableDevices by androidx.compose.runtime.mutableStateOf<List<AvailableDevice>>(emptyList())
         private set
+
+    /** Device ids picked on the Send screen. Empty means every connected device. */
+    var sendTargets by androidx.compose.runtime.mutableStateOf<Set<String>>(emptySet())
+        private set
+
+    fun toggleSendTarget(deviceId: String) {
+        sendTargets = if (deviceId in sendTargets) sendTargets - deviceId else sendTargets + deviceId
+    }
+
+    fun clearSendTargets() {
+        sendTargets = emptySet()
+    }
+
+    /** Picked devices that are still connected; empty means send to all connected. */
+    private fun activeTargets(): List<String> =
+        sendTargets.filter { id -> pairedDevices.any { it.id == id && it.status == ConnectionStatus.CONNECTED } }
+
+    /** Why a send cannot start right now, or null if it can. */
+    private fun sendBlockedReason(): String? = when {
+        connectedDeviceCount() == 0 -> "No connected devices"
+        sendTargets.isNotEmpty() && activeTargets().isEmpty() -> "The selected device is not connected"
+        else -> null
+    }
     var historyItems by androidx.compose.runtime.mutableStateOf<List<ClipxHistoryItem>>(emptyList())
         private set
     var systemClipboardItem by androidx.compose.runtime.mutableStateOf<SystemClipboardItem?>(null)
@@ -180,6 +203,8 @@ class ClipxCoreViewModel(
                             ipAddress = it.ipAddress,
                             wsPort = it.wsPort.toInt(),
                             autoConnect = it.autoConnect,
+                            autoSend = it.autoSend,
+                            sendKinds = it.sendKinds.toInt(),
                         )
                     }
                 }
@@ -293,6 +318,20 @@ class ClipxCoreViewModel(
                         if (ok) refreshPaired() else emitMessage("Could not update auto-connect")
                     }
                     .onFailure { emitMessage(it.message ?: "Could not update auto-connect") }
+            }
+        }
+    }
+
+    fun setAutoSend(deviceId: String, enabled: Boolean) = updateSendPrefs(deviceId, autoSend = enabled)
+
+    fun setSendKinds(deviceId: String, mask: Int) = updateSendPrefs(deviceId, sendKinds = mask)
+
+    private fun updateSendPrefs(deviceId: String, autoSend: Boolean? = null, sendKinds: Int? = null) {
+        viewModelScope.launch {
+            bridge?.let { service ->
+                runCatching { service.setSendPrefs(deviceId, autoSend, sendKinds?.toUInt()) }
+                    .onSuccess { refreshPaired() }
+                    .onFailure { emitMessage(it.message ?: "Could not update send settings") }
             }
         }
     }
@@ -438,15 +477,18 @@ class ClipxCoreViewModel(
 
     fun connectedDeviceCount(): Int = pairedDevices.count { it.status == ConnectionStatus.CONNECTED }
 
+    fun connectedDevices(): List<PairedDevice> = pairedDevices.filter { it.status == ConnectionStatus.CONNECTED }
+
     fun sendSelectedClipboardItem(item: SystemClipboardItem?, context: Context, onDone: () -> Unit = {}) {
         if (item == null) { emitMessage("Select clipboard content to send"); return }
-        if (connectedDeviceCount() == 0) { emitMessage("No connected devices"); return }
+        sendBlockedReason()?.let { emitMessage(it); return }
+        val targets = activeTargets()
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             runCatching {
                 when {
                     item.isFile -> {
                         val uri = item.fileUri?.let(android.net.Uri::parse) ?: error("Clipboard file is unavailable")
-                        sendUriAsFile(context, uri, item.fileName ?: "clipboard-file", item.fileMimeType ?: "application/octet-stream")
+                        sendUriAsFile(context, uri, item.fileName ?: "clipboard-file", item.fileMimeType ?: "application/octet-stream", targets = targets)
                     }
                     item.isImage -> {
                         val uri = item.fileUri?.let(android.net.Uri::parse)
@@ -474,7 +516,7 @@ class ClipxCoreViewModel(
                                 ?.takeIf { it.isNotBlank() && it != "clipboard-file" }
                                 ?: "clipboard-image.$extension"
 
-                            sendUriAsFile(context, uri, fileName, mimeType)
+                            sendUriAsFile(context, uri, fileName, mimeType, targets = targets)
                         } else {
                             val image = readImage(context, uri)
                                 ?: error("Unable to decode clipboard image")
@@ -483,11 +525,12 @@ class ClipxCoreViewModel(
                                 image.first.toUInt(),
                                 image.second.toUInt(),
                                 image.third,
+                                targets,
                             ) ?: error("Clipx core is not ready")
                         }
                     }
-                    item.isRichText -> bridge?.sendRichText(item.text.orEmpty(), item.htmlText.orEmpty()) ?: error("Clipx core is not ready")
-                    item.isText -> bridge?.sendClipboard(item.text.orEmpty()) ?: error("Clipx core is not ready")
+                    item.isRichText -> bridge?.sendRichText(item.text.orEmpty(), item.htmlText.orEmpty(), targets) ?: error("Clipx core is not ready")
+                    item.isText -> bridge?.sendClipboard(item.text.orEmpty(), targets) ?: error("Clipx core is not ready")
                     else -> error("Clipboard content is not supported")
                 }
             }.onSuccess {
@@ -503,15 +546,16 @@ class ClipxCoreViewModel(
             return
         }
 
-        if (connectedDeviceCount() == 0) {
-            emitMessage("No connected devices")
+        sendBlockedReason()?.let {
+            emitMessage(it)
             return
         }
 
+        val targets = activeTargets()
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             runCatching {
                 val service = bridge ?: error("Clipx core is not ready")
-                service.sendClipboard(text)
+                service.sendClipboard(text, targets)
             }.onSuccess {
                 withContext(kotlinx.coroutines.Dispatchers.Main) {
                     emitMessage("Text sent")
@@ -530,15 +574,16 @@ class ClipxCoreViewModel(
 
     /** Sends [text] as a link; the receiving device shows it with an Open action. */
     fun sendLink(text: String) {
-        if (connectedDeviceCount() == 0) {
-            emitMessage("No connected devices")
+        sendBlockedReason()?.let {
+            emitMessage(it)
             return
         }
 
+        val targets = activeTargets()
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             runCatching {
                 val service = bridge ?: error("Clipx core is not ready")
-                service.sendLink(text)
+                service.sendLink(text, targets)
             }.onSuccess {
                 withContext(kotlinx.coroutines.Dispatchers.Main) {
                     emitMessage("Link sent")
@@ -565,19 +610,20 @@ class ClipxCoreViewModel(
     }
 
     fun sendPendingFiles(context: Context, onDone: () -> Unit = {}) {
-        if (connectedDeviceCount() == 0) { emitMessage("No connected devices"); return }
+        sendBlockedReason()?.let { emitMessage(it); return }
         val todo = pendingFiles.filter { it.phase == null || it.phase == SendPhase.FAILED }
         if (todo.isEmpty()) { emitMessage("Select at least one file"); return }
         todo.forEach { startSend(context, it.uri, onDone) }
     }
 
     fun retrySend(context: Context, uri: Uri) {
-        if (connectedDeviceCount() == 0) { emitMessage("No connected devices"); return }
+        sendBlockedReason()?.let { emitMessage(it); return }
         startSend(context, uri)
     }
 
     private fun startSend(context: Context, uri: Uri, onDone: () -> Unit = {}) {
         if (sendJobs[uri]?.isActive == true) return
+        val targets = activeTargets()
         updateFile(uri) { it.copy(phase = SendPhase.QUEUED, progress = null, error = null) }
         sendJobs[uri] = viewModelScope.launch {   // Main: every state write happens on one thread
             try {
@@ -587,6 +633,7 @@ class ClipxCoreViewModel(
                     withContext(Dispatchers.IO) {
                         sendUriAsFile(
                             context, file.uri, file.name, file.mimeType, file.size,
+                            targets = targets,
                             onProgress = { p -> withContext(Dispatchers.Main) { updateFile(uri) { it.copy(progress = p) } } },
                             onOffering = { withContext(Dispatchers.Main) { updateFile(uri) { it.copy(phase = SendPhase.OFFERING) } } },
                         )
@@ -625,6 +672,7 @@ class ClipxCoreViewModel(
         name: String,
         mimeType: String,
         size: Long = 0L,
+        targets: List<String> = emptyList(),
         onProgress: suspend (Float) -> Unit = {},
         onOffering: suspend () -> Unit = {},
     ) {
@@ -654,7 +702,7 @@ class ClipxCoreViewModel(
             }
             android.util.Log.d("elapsed-time", "copy to cache: $copyTime ($name, $size bytes)")
             onOffering()
-            val elapsed = kotlin.time.measureTime { service.sendTempFilePath(name, mimeType, staged.absolutePath) }
+            val elapsed = kotlin.time.measureTime { service.sendTempFilePath(name, mimeType, staged.absolutePath, targets) }
             android.util.Log.d("elapsed-time", "time elapsed: $elapsed")
         } finally {
             staged.delete()   // canceled or failed: the partial copy goes away
@@ -868,7 +916,7 @@ class ClipxCoreViewModel(
                 emitMessage("Clipx core is not ready")
                 return@launch
             }
-            runCatching { service.sendClipboard(content) }
+            runCatching { service.sendClipboard(content, activeTargets()) }
                 .onSuccess {
                     AndroidClipboardPlatform.setLastSyncedMarker(application, "text:$content")
                     emitMessage("Clipboard sent")

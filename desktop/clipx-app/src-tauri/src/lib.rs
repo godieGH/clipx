@@ -410,6 +410,7 @@ pub fn run() {
             disconnect_device,
             pair_device,
             set_auto_connect,
+            set_send_prefs,
             forget_device,
             get_clipboard_history,
             remove_clipboard_entry,
@@ -571,6 +572,21 @@ async fn set_auto_connect(
 }
 
 #[tauri::command]
+async fn set_send_prefs(
+    state: State<'_, AppState>,
+    device_id: String,
+    auto_send: Option<bool>,
+    send_kinds: Option<u32>,
+) -> Result<types::SendPrefs, String> {
+    state
+        .ipc
+        .lock()
+        .await
+        .set_send_prefs(device_id, auto_send, send_kinds)
+        .await
+}
+
+#[tauri::command]
 async fn forget_device(state: State<'_, AppState>, device_id: String) -> Result<String, String> {
     state.ipc.lock().await.forget_device(device_id).await
 }
@@ -593,13 +609,31 @@ async fn clear_clipboard_history(state: State<'_, AppState>) -> Result<(), Strin
     state.ipc.lock().await.clear_clipboard_history().await
 }
 #[tauri::command]
-async fn send_text(state: State<'_, AppState>, content: String) -> Result<String, String> {
-    state.ipc.lock().await.send_text(content).await
+async fn send_text(
+    state: State<'_, AppState>,
+    content: String,
+    targets: Option<Vec<String>>,
+) -> Result<String, String> {
+    state
+        .ipc
+        .lock()
+        .await
+        .send_text(content, targets.unwrap_or_default())
+        .await
 }
 
 #[tauri::command]
-async fn send_link(state: State<'_, AppState>, content: String) -> Result<String, String> {
-    state.ipc.lock().await.send_link(content).await
+async fn send_link(
+    state: State<'_, AppState>,
+    content: String,
+    targets: Option<Vec<String>>,
+) -> Result<String, String> {
+    state
+        .ipc
+        .lock()
+        .await
+        .send_link(content, targets.unwrap_or_default())
+        .await
 }
 
 #[tauri::command]
@@ -613,8 +647,14 @@ async fn send_image(
     width: u32,
     height: u32,
     rgba: Vec<u8>,
+    targets: Option<Vec<String>>,
 ) -> Result<String, String> {
-    state.ipc.lock().await.send_image(width, height, rgba).await
+    state
+        .ipc
+        .lock()
+        .await
+        .send_image(width, height, rgba, targets.unwrap_or_default())
+        .await
 }
 
 #[tauri::command]
@@ -622,8 +662,14 @@ async fn send_rich_text(
     state: State<'_, AppState>,
     text: String,
     html: String,
+    targets: Option<Vec<String>>,
 ) -> Result<String, String> {
-    state.ipc.lock().await.send_rich_text(text, html).await
+    state
+        .ipc
+        .lock()
+        .await
+        .send_rich_text(text, html, targets.unwrap_or_default())
+        .await
 }
 
 #[tauri::command]
@@ -632,12 +678,13 @@ async fn send_file(
     name: String,
     mime_type: String,
     data: Vec<u8>,
+    targets: Option<Vec<String>>,
 ) -> Result<String, String> {
     state
         .ipc
         .lock()
         .await
-        .send_file(name, mime_type, data)
+        .send_file(name, mime_type, data, targets.unwrap_or_default())
         .await
 }
 
@@ -740,12 +787,13 @@ async fn send_file_path(
     name: String,
     mime_type: String,
     path: String,
+    targets: Option<Vec<String>>,
 ) -> Result<String, String> {
     state
         .ipc
         .lock()
         .await
-        .send_file_path(name, mime_type, path)
+        .send_file_path(name, mime_type, path, targets.unwrap_or_default())
         .await
 }
 

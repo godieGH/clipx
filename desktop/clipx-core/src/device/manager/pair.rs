@@ -367,6 +367,8 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
             paired_at: std::time::SystemTime::now(),
             public_key: pubkey,
             auto_connect: true,
+            auto_send: true,
+            send_kinds: crate::device::types::SEND_ALL,
         });
         self.connected
             .insert(device_id.to_string(), "connected".to_string());

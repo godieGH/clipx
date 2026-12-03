@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use clipx_core::clipboard::manager::SendOrigin;
 use clipx_core::device::manager::{DeviceCommands, SeenMode, TransferAction};
 use clipx_core::message::proto::{ConnectionState, DeviceType};
 use clipx_core::notification::platform::{PlatformNotificationEngine, PromptResult};
@@ -58,6 +59,17 @@ pub struct MobilePairedDevice {
     pub ip_address: String,
     pub ws_port: u32,
     pub auto_connect: bool,
+    /// Auto-send clipboard changes to this device.
+    pub auto_send: bool,
+    /// Kinds auto-send may send: bitmask 1 text, 2 image, 4 file, 8 link.
+    pub send_kinds: u32,
+}
+
+/// Auto-send settings now in effect for a paired device.
+#[derive(uniffi::Record, Clone)]
+pub struct MobileSendPrefs {
+    pub auto_send: bool,
+    pub send_kinds: u32,
 }
 
 /// Remote peer discovered on the local network but not yet paired.
@@ -226,7 +238,9 @@ impl BridgeService {
         }
     }
 
-    async fn require_connected_device(&self) -> Result<(), BridgeError> {
+    /// Errors unless something is connected and, when `targets` names devices,
+    /// every one of them is connected. Empty `targets` means "all connected".
+    async fn require_connected_device(&self, targets: &[String]) -> Result<(), BridgeError> {
         let tx = self.device_sender().await?;
         let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
         tx.send(DeviceCommands::Connected { reply_to: reply_tx })
@@ -237,7 +251,17 @@ impl BridgeService {
         if devices.is_empty() {
             return Err(BridgeError::from("No connected devices"));
         }
-        Ok(())
+        let missing = targets
+            .iter()
+            .filter(|t| !devices.iter().any(|d| &d.id == *t))
+            .count();
+        match missing {
+            0 => Ok(()),
+            1 if targets.len() == 1 => Err(BridgeError::from("That device is not connected")),
+            n => Err(BridgeError::Message {
+                reason: format!("{n} of the selected devices are not connected"),
+            }),
+        }
     }
 
     /// Auto-sync variants of the `send_*` calls. They go through the core's
@@ -276,8 +300,12 @@ impl BridgeService {
     /// Explicit user-initiated clipboard send from the mobile UI.
     /// This bypasses local-change deduplication because pressing Send is
     /// deliberate, including when the text is identical to a previous send.
-    pub async fn send_clipboard(&self, content: String) -> Result<(), BridgeError> {
-        self.require_connected_device().await?;
+    pub async fn send_clipboard(
+        &self,
+        content: String,
+        targets: Vec<String>,
+    ) -> Result<(), BridgeError> {
+        self.require_connected_device(&targets).await?;
         let tx = self
             .inner
             .lock()
@@ -288,14 +316,20 @@ impl BridgeService {
         tx.send(
             clipx_core::clipboard::manager::ClipboardCommand::SendLocal {
                 payload: clipx_core::clipboard::manager::ClipboardPayload::Text(content),
+                targets,
             },
         )
         .map_err(|_| "core clipboard manager is stopped".to_string())
         .map_err(BridgeError::from)
     }
 
-    pub async fn send_rich_text(&self, text: String, html: String) -> Result<(), BridgeError> {
-        self.require_connected_device().await?;
+    pub async fn send_rich_text(
+        &self,
+        text: String,
+        html: String,
+        targets: Vec<String>,
+    ) -> Result<(), BridgeError> {
+        self.require_connected_device(&targets).await?;
         let tx = self
             .inner
             .lock()
@@ -306,15 +340,20 @@ impl BridgeService {
         tx.send(
             clipx_core::clipboard::manager::ClipboardCommand::SendLocal {
                 payload: clipx_core::clipboard::manager::ClipboardPayload::RichText { text, html },
+                targets,
             },
         )
         .map_err(|_| BridgeError::from("core clipboard manager is stopped"))
     }
 
-    pub async fn send_link(&self, content: String) -> Result<(), BridgeError> {
+    pub async fn send_link(
+        &self,
+        content: String,
+        targets: Vec<String>,
+    ) -> Result<(), BridgeError> {
         let link =
             clipx_core::clipboard::link::normalize_link(&content).map_err(BridgeError::from)?;
-        self.require_connected_device().await?;
+        self.require_connected_device(&targets).await?;
         let tx = self
             .inner
             .lock()
@@ -325,6 +364,7 @@ impl BridgeService {
         tx.send(
             clipx_core::clipboard::manager::ClipboardCommand::SendLocal {
                 payload: clipx_core::clipboard::manager::ClipboardPayload::Link(link),
+                targets,
             },
         )
         .map_err(|_| "core clipboard manager is stopped".to_string())
@@ -340,8 +380,9 @@ impl BridgeService {
         width: u32,
         height: u32,
         rgba: Vec<u8>,
+        targets: Vec<String>,
     ) -> Result<(), BridgeError> {
-        self.require_connected_device().await?;
+        self.require_connected_device(&targets).await?;
         let tx = self
             .inner
             .lock()
@@ -356,6 +397,7 @@ impl BridgeService {
                     height,
                     rgba,
                 },
+                targets,
             },
         )
         .map_err(|_| BridgeError::from("core clipboard manager is stopped"))
@@ -366,8 +408,9 @@ impl BridgeService {
         name: String,
         mime_type: String,
         data: Vec<u8>,
+        targets: Vec<String>,
     ) -> Result<(), BridgeError> {
-        self.require_connected_device().await?;
+        self.require_connected_device(&targets).await?;
         let tx = self
             .inner
             .lock()
@@ -382,6 +425,7 @@ impl BridgeService {
                     mime_type,
                     data,
                 },
+                targets,
             },
         )
         .map_err(|_| BridgeError::from("core clipboard manager is stopped"))
@@ -394,8 +438,9 @@ impl BridgeService {
         name: String,
         mime_type: String,
         path: String,
+        targets: Vec<String>,
     ) -> Result<(), BridgeError> {
-        self.send_file_path_inner(name, mime_type, path, false)
+        self.send_file_path_inner(name, mime_type, path, false, SendOrigin::Manual { targets })
             .await
     }
 
@@ -408,8 +453,23 @@ impl BridgeService {
         name: String,
         mime_type: String,
         path: String,
+        targets: Vec<String>,
     ) -> Result<(), BridgeError> {
-        self.send_file_path_inner(name, mime_type, path, true).await
+        self.send_file_path_inner(name, mime_type, path, true, SendOrigin::Manual { targets })
+            .await
+    }
+
+    /// Background-sync variant of `send_temp_file_path`. Per-device auto-send
+    /// settings (on/off and allowed types) apply to it; they do not apply to
+    /// the explicit `send_*` calls.
+    pub async fn auto_sync_temp_file_path(
+        &self,
+        name: String,
+        mime_type: String,
+        path: String,
+    ) -> Result<(), BridgeError> {
+        self.send_file_path_inner(name, mime_type, path, true, SendOrigin::Auto)
+            .await
     }
 
     pub async fn download_clipboard_file(&self, id: String) -> Result<String, BridgeError> {
@@ -588,6 +648,8 @@ impl BridgeService {
                     ip_address: device.address,
                     ws_port: device.ws_port,
                     auto_connect: device.auto_connect,
+                    auto_send: device.auto_send,
+                    send_kinds: device.send_kinds,
                 })
             })
             .collect::<Result<Vec<_>, String>>()
@@ -674,6 +736,35 @@ impl BridgeService {
             .await
             .map_err(|_| "core device manager is stopped".to_string())
             .map_err(BridgeError::from)
+    }
+
+    /// Updates auto-send settings; `None` leaves that setting unchanged.
+    /// Returns the values now in effect.
+    pub async fn set_send_prefs(
+        &self,
+        device_id: String,
+        auto_send: Option<bool>,
+        send_kinds: Option<u32>,
+    ) -> Result<MobileSendPrefs, BridgeError> {
+        let tx = self.device_sender().await?;
+        let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+        tx.send(DeviceCommands::SetSendPrefs {
+            device_id,
+            auto_send,
+            send_kinds,
+            reply_to: reply_tx,
+        })
+        .map_err(|_| "core device manager is stopped".to_string())?;
+        let result = reply_rx
+            .await
+            .map_err(|_| "core device manager is stopped".to_string())?;
+        match result {
+            Some((auto_send, send_kinds)) => Ok(MobileSendPrefs {
+                auto_send,
+                send_kinds,
+            }),
+            None => Err(BridgeError::from("device is not paired")),
+        }
     }
 
     pub async fn forget_device(&self, device_id: String) -> Result<String, BridgeError> {
@@ -809,7 +900,7 @@ impl BridgeService {
         &self,
         payload: clipx_core::clipboard::manager::ClipboardPayload,
     ) -> Result<(), BridgeError> {
-        self.require_connected_device().await?;
+        self.require_connected_device(&[]).await?;
         let tx = self
             .inner
             .lock()
@@ -848,8 +939,13 @@ impl BridgeService {
         mime_type: String,
         path: String,
         take_ownership: bool,
+        origin: SendOrigin,
     ) -> Result<(), BridgeError> {
-        self.require_connected_device().await?;
+        let targets = match &origin {
+            SendOrigin::Manual { targets } => targets.clone(),
+            SendOrigin::Auto => Vec::new(),
+        };
+        self.require_connected_device(&targets).await?;
         let tx = self
             .inner
             .lock()
@@ -864,6 +960,7 @@ impl BridgeService {
                 mime_type,
                 path: std::path::PathBuf::from(path),
                 take_ownership,
+                origin,
                 reply_to: reply_tx,
             },
         )

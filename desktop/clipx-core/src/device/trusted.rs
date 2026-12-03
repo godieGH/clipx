@@ -69,6 +69,29 @@ impl TrustedDeviceStore {
         }
     }
 
+    /// Updates the auto-send settings that are `Some`, persists, and returns the
+    /// values now in effect, or `None` if the device is not trusted.
+    pub fn set_send_prefs(
+        &mut self,
+        device_id: &str,
+        auto_send: Option<bool>,
+        send_kinds: Option<u32>,
+    ) -> Option<(bool, u32)> {
+        let device = self.devices.get_mut(device_id)?;
+        if let Some(v) = auto_send {
+            device.auto_send = v;
+        }
+        if let Some(k) = send_kinds {
+            device.send_kinds = k & super::types::SEND_ALL;
+        }
+        let now = (device.auto_send, device.send_kinds);
+        tracing::debug!(%device_id, auto_send = now.0, send_kinds = now.1, "trusted-device send settings changed");
+        if let Err(e) = self.save() {
+            tracing::error!("failed to persist trusted devices: {e}");
+        }
+        Some(now)
+    }
+
     pub fn set_auto_connect(&mut self, device_id: &str, auto_connect: bool) -> bool {
         if let Some(device) = self.devices.get_mut(device_id) {
             device.auto_connect = auto_connect;

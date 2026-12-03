@@ -2,7 +2,9 @@ use super::seen::SeenDeviceRegistry;
 use super::transfer_profile::{ReceiverProfile, SenderProfile};
 use super::trusted::TrustedDeviceStore;
 use super::types::{IdentitySnapshot, SeenDevice, TrustedDevice};
-use crate::clipboard::manager::{ClipboardCommand, ClipboardOutbound, ClipboardPayload};
+use crate::clipboard::manager::{
+    ClipboardCommand, ClipboardOutbound, ClipboardPayload, SendOrigin,
+};
 use crate::device::config::{
     Gate, INLINE_IMAGE_CAP_BYTES as MAX_IMAGE_BYTES, check_proto_version, get_hostname,
 };
@@ -63,6 +65,7 @@ fn device_command_name(command: &DeviceCommands) -> &'static str {
         DeviceCommands::GetPaired { .. } => "get_paired",
         DeviceCommands::Disconnect { .. } => "disconnect",
         DeviceCommands::SetAutoConnect { .. } => "set_auto_connect",
+        DeviceCommands::SetSendPrefs { .. } => "set_send_prefs",
         DeviceCommands::ForgetDevice { .. } => "forget_device",
         DeviceCommands::PendingPairings { .. } => "pending_pairings",
         DeviceCommands::ApprovePairing { .. } => "approve_pairing",
@@ -333,6 +336,13 @@ pub enum DeviceCommands {
         device_id: String,
         auto_connect: bool,
         reply_to: oneshot::Sender<bool>,
+    },
+    SetSendPrefs {
+        device_id: String,
+        auto_send: Option<bool>,
+        send_kinds: Option<u32>,
+        /// The (auto_send, send_kinds) now in effect, or `None` if not trusted.
+        reply_to: oneshot::Sender<Option<(bool, u32)>>,
     },
     ForgetDevice {
         device_id: String,
