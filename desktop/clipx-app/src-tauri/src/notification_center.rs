@@ -24,6 +24,11 @@ use tauri::{
 
 const WINDOW_LABEL: &str = "notifications";
 
+/// How long the window stays after the last prompt is dealt with, before it
+/// closes itself (when a prompt opened it). Long enough to see the outcome, and
+/// to ride out a follow-up prompt such as the code check after a pairing request.
+const AUTO_CLOSE_DELAY: Duration = Duration::from_millis(1500);
+
 /// Id of the tray icon, so the center can update its tooltip.
 pub const TRAY_ID: &str = "clipx";
 
@@ -40,6 +45,10 @@ pub struct NotificationCenter {
     app: AppHandle,
     store: Mutex<Store>,
     emit_scheduled: AtomicBool,
+    /// The window was opened by a prompt, not by the user. Only then does it
+    /// close itself once nothing is waiting for an answer. Any opening by the
+    /// user (bell, tray) clears it, so a window they chose to open stays put.
+    auto_opened: AtomicBool,
     /// The tray's "Notifications" item, whose text carries the unread count.
     tray_item: Mutex<Option<MenuItem<Wry>>>,
 }
@@ -57,6 +66,7 @@ impl NotificationCenter {
             app,
             store: Mutex::new(Store::new()),
             emit_scheduled: AtomicBool::new(false),
+            auto_opened: AtomicBool::new(false),
             tray_item: Mutex::new(None),
         })
     }
@@ -182,6 +192,7 @@ impl NotificationCenter {
             this.emit_scheduled.store(false, Ordering::Release);
             this.update_badge();
             this.sync_window();
+            this.schedule_auto_close();
             let _ = this.app.emit("nc-changed", ());
         });
     }
@@ -196,15 +207,11 @@ impl NotificationCenter {
     /// flash, Dock bounce, urgency hint). Already in front: nothing to do.
     fn show_if_hidden(self: &Arc<Self>) {
         let Some(window) = self.app.get_webview_window(WINDOW_LABEL) else {
-            if let Err(error) = show_center(&self.app) {
-                eprintln!("ClipX: could not show the notification center: {error}");
-            }
+            self.open_for_prompt();
             return;
         };
         if !window.is_visible().unwrap_or(false) {
-            if let Err(error) = show_center(&self.app) {
-                eprintln!("ClipX: could not show the notification center: {error}");
-            }
+            self.open_for_prompt();
             return;
         }
         if window.is_minimized().unwrap_or(false) {
@@ -212,6 +219,45 @@ impl NotificationCenter {
         }
         if !window.is_focused().unwrap_or(false) {
             let _ = window.request_user_attention(Some(tauri::UserAttentionType::Critical));
+        }
+    }
+
+    /// Opens the window because a prompt needs answering, and remembers that
+    /// the user did not ask for it (`show_center` clears the mark, so it is
+    /// set after the call).
+    fn open_for_prompt(&self) {
+        match show_center(&self.app) {
+            Ok(()) => self.auto_opened.store(true, Ordering::Release),
+            Err(error) => {
+                eprintln!("ClipX: could not show the notification center: {error}");
+            }
+        }
+    }
+
+    /// When a prompt opened the window and none is waiting any more, closes it
+    /// after a short delay. A prompt arriving within the delay (the code check
+    /// that follows a pairing request) keeps it open.
+    fn schedule_auto_close(self: &Arc<Self>) {
+        if !self.auto_opened.load(Ordering::Acquire) || self.store().waiting_prompt_count() > 0 {
+            return;
+        }
+        let this = self.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(AUTO_CLOSE_DELAY).await;
+            this.auto_close_if_done();
+        });
+    }
+
+    fn auto_close_if_done(&self) {
+        if self.store().waiting_prompt_count() > 0 {
+            return;
+        }
+        // Take the mark so only one pending check closes the window.
+        if !self.auto_opened.swap(false, Ordering::AcqRel) {
+            return;
+        }
+        if let Some(window) = self.app.get_webview_window(WINDOW_LABEL) {
+            let _ = window.hide();
         }
     }
 
@@ -264,6 +310,11 @@ const OVERLAP_DROP: f64 = 150.0;
 /// is showing, otherwise in the corner the main window opens in. After that the
 /// user can move it and it stays where they left it.
 pub fn show_center(app: &AppHandle) -> tauri::Result<()> {
+    // Whoever calls this (bell, tray) is the user; a prompt's own opening
+    // marks the window again afterwards (see `open_for_prompt`).
+    if let Some(nc) = app.try_state::<Arc<NotificationCenter>>() {
+        nc.auto_opened.store(false, Ordering::Release);
+    }
     if let Some(window) = app.get_webview_window(WINDOW_LABEL) {
         // Coming back from hidden: start on Unread instead of the tab it was
         // closed on. A window that is already open keeps the tab the user chose.

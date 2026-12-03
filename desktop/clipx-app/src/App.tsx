@@ -117,7 +117,7 @@ function App() {
   const [diagnosticsLoading, setDiagnosticsLoading] = useState(false);
   const [diagnosticsError, setDiagnosticsError] = useState<string | null>(null);
 
-  const [toast, setToast] = useState<ToastState | null>(null);
+  const [toasts, setToasts] = useState<ToastState[]>([]);
   const [ownIdentity, setOwnIdentity] = useState<OwnIdentity>(OWN_IDENTITY);
   const [identityAnchor, setIdentityAnchor] = useState<Anchor | null>(null);
   const [detailAnchor, setDetailAnchor] = useState<Anchor | null>(null);
@@ -158,7 +158,7 @@ function App() {
     };
   }, []);
 
-  useEffect(() => subscribeToast(setToast), []);
+  useEffect(() => subscribeToast(setToasts), []);
 
   const [notifBadge, setNotifBadge] = useState({ unread: 0, waiting: 0 });
   useEffect(() => {
@@ -268,12 +268,16 @@ function App() {
     }
   }, []);
 
+  // Entries removed in the UI whose deletion is still waiting out the undo
+  // window. refreshHistory hides them so a core event can't bring them back.
+  const pendingRemovals = useRef<Set<string>>(new Set());
+
   const refreshHistory = useCallback(async () => {
     try {
       const result: ClipItem[] = await invoke("get_clipboard_history", {
         limit: null,
       });
-      setHistory(result);
+      setHistory(result.filter((i) => !pendingRemovals.current.has(i.id)));
     } catch (e) {
       showToast(`${e}`, { variant: "error" });
     }
@@ -559,18 +563,47 @@ function App() {
     }
   }
 
+  const UNDO_WINDOW_MS = 7000;
+
   function handleRemoveHistory(id: string) {
     setHistory((prev) => prev.filter((item) => item.id !== id));
-    invoke("remove_clipboard_entry", { id }).catch((e) =>
-      showToast(`${e}`, { variant: "error" }),
-    );
+    pendingRemovals.current.add(id);
+    const timer = setTimeout(() => {
+      invoke("remove_clipboard_entry", { id })
+        .catch((e) => showToast(`${e}`, { variant: "error" }))
+        .finally(() => pendingRemovals.current.delete(id));
+    }, UNDO_WINDOW_MS);
+    showToast("Removing clip item from history", {
+      variant: "info",
+      cancelLabel: "Undo",
+      duration: UNDO_WINDOW_MS,
+      onCancel: () => {
+        clearTimeout(timer);
+        pendingRemovals.current.delete(id);
+        refreshHistory();
+      },
+    });
   }
 
   function handleClearAll() {
+    const ids = history.map((item) => item.id);
+    ids.forEach((id) => pendingRemovals.current.add(id));
     setHistory([]);
-    invoke("clear_clipboard_history").catch((e) =>
-      showToast(`${e}`, { variant: "error" }),
-    );
+    const timer = setTimeout(() => {
+      invoke("clear_clipboard_history")
+        .catch((e) => showToast(`${e}`, { variant: "error" }))
+        .finally(() => ids.forEach((id) => pendingRemovals.current.delete(id)));
+    }, UNDO_WINDOW_MS);
+    showToast("Clear all clipboard history", {
+      variant: "info",
+      cancelLabel: "Undo",
+      duration: UNDO_WINDOW_MS,
+      onCancel: () => {
+        clearTimeout(timer);
+        ids.forEach((id) => pendingRemovals.current.delete(id));
+        refreshHistory();
+      },
+    });
   }
 
   function openTextEditor() {
@@ -1529,7 +1562,7 @@ function App() {
               )}
             </div>
             {history.length > 0 && (
-              <button className="word-button" onClick={handleClearAll}>
+              <button className="word-button critical" onClick={handleClearAll}>
                 Clear all
               </button>
             )}
@@ -1694,7 +1727,7 @@ function App() {
         />
       )}
 
-      <Toast toast={toast} />
+      <Toast toasts={toasts} />
     </>
   );
 }
