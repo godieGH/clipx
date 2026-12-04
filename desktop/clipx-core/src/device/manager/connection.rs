@@ -403,8 +403,18 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
             }
             Some(Body::PairResponse(res)) => self.on_pair_response(device_id, res, notify_tx),
             Some(Body::PairChallenge(c)) => self.on_pair_challenge(device_id, c, notify_tx),
-            Some(Body::PairChallengeResponse(r)) => self.on_pair_challenge_response(device_id, r),
-            Some(Body::PairAck(_)) => self.on_pair_ack(device_id),
+            Some(Body::PairChallengeResponse(r)) => {
+                self.on_pair_challenge_response(device_id.clone(), r);
+                if tls {
+                    self.trusted.mark_tls_required(&device_id);
+                }
+            }
+            Some(Body::PairAck(_)) => {
+                self.on_pair_ack(device_id.clone());
+                if tls {
+                    self.trusted.mark_tls_required(&device_id);
+                }
+            }
             Some(Body::ConnectChallenge(c)) => {
                 self.on_connect_challenge(device_id, connection_id, tls, c)
             }
