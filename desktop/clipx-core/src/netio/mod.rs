@@ -10,6 +10,8 @@ pub mod ipc;
 /// Windows Wi-Fi Direct link: hosts a legacy group and joins other ClipX hosts.
 #[cfg(windows)]
 pub mod p2p_windows;
+/// TLS 1.3 mutual-auth layer: certificates derived from the device identity.
+pub mod tls;
 /// Connection transport and low-level socket handling.
 pub mod transport;
 

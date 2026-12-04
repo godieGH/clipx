@@ -16,10 +16,13 @@ use tokio_tungstenite::{
 };
 use uuid::Uuid;
 
+use super::tls::{PeerIo, TLS_HANDSHAKE_BYTE, TlsContext};
 use super::transport_profile::{InboundMessageProfile, MessageTrace};
+use crate::device::identity::{DeviceIdentity, fingerprint_hex};
 use crate::message::proto::{self, peer_message::Body};
 
 const MAX_INBOUND_CONNECTIONS: usize = 32;
+const TLS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 #[derive(Debug, Clone)]
 pub struct ConnectedDevice {
     pub id: String,
@@ -44,6 +47,8 @@ pub enum TransportEvent {
         message: proto::PeerMessage,
         /// Timing metadata, only set for FileChunk / FileChunkAck.
         profile: Option<InboundMessageProfile>,
+        /// This connection runs inside an authenticated TLS session.
+        tls: bool,
     },
 }
 
@@ -52,6 +57,9 @@ pub enum TransportCommand {
     Connect {
         device_id: String,
         addr: SocketAddr,
+        /// Peer advertised CAPABILITY_TLS: wrap the socket in mutual TLS.
+        /// `false` keeps the legacy plaintext path for older peers.
+        use_tls: bool,
         reply_to: oneshot::Sender<bool>,
     },
     Disconnect {
@@ -134,6 +142,7 @@ pub struct Transport {
 
     // how many concurrent connections
     inbound_slots: Arc<Semaphore>,
+    tls: Arc<TlsContext>,
 }
 
 impl Transport {
@@ -172,7 +181,11 @@ impl Transport {
         shutdown_rx: watch::Receiver<bool>,
         command_rx: mpsc::UnboundedReceiver<TransportCommand>,
         event_tx: mpsc::UnboundedSender<TransportEvent>,
+        identity: &DeviceIdentity,
     ) -> std::io::Result<Self> {
+        let tls = TlsContext::new(identity)
+            .map(Arc::new)
+            .map_err(|e| std::io::Error::other(format!("TLS setup failed: {e:#}")))?;
         let listener = Self::bind_listener()?;
         let (register_tx, register_rx) = mpsc::unbounded_channel();
         Ok(Self {
@@ -185,6 +198,7 @@ impl Transport {
             register_tx,
             register_rx,
             inbound_slots: Arc::new(Semaphore::new(MAX_INBOUND_CONNECTIONS)),
+            tls,
         })
     }
 
@@ -272,6 +286,7 @@ impl Transport {
             TransportCommand::Connect {
                 device_id,
                 addr,
+                use_tls,
                 reply_to,
             } => {
                 tracing::debug!(%device_id, %addr, "outbound transport connection requested");
@@ -282,7 +297,7 @@ impl Transport {
                     let _ = reply_to.send(true);
                     return;
                 }
-                self.spawn_outbound(device_id, addr, reply_to);
+                self.spawn_outbound(device_id, addr, use_tls, reply_to);
             }
             TransportCommand::Disconnect {
                 device_id,
@@ -548,9 +563,16 @@ impl Transport {
         }
     }
 
-    fn spawn_outbound(&self, device_id: String, addr: SocketAddr, reply_to: oneshot::Sender<bool>) {
+    fn spawn_outbound(
+        &self,
+        device_id: String,
+        addr: SocketAddr,
+        use_tls: bool,
+        reply_to: oneshot::Sender<bool>,
+    ) {
         let register_tx = self.register_tx.clone();
         let event_tx = self.event_tx.clone();
+        let tls = self.tls.clone();
 
         tokio::spawn(async move {
             let tcp_started = Instant::now();
@@ -580,8 +602,48 @@ impl Transport {
             };
             let _ = stream.set_nodelay(true);
             tracing::debug!(%device_id, %addr, tcp_connect_us = tcp_started.elapsed().as_micros() as u64, "outbound TCP connection established");
+
+            // Optional TLS layer between TCP and WebSocket. The expected peer is
+            // `device_id` (hex sha256 of its Ed25519 key), so a relaying MITM
+            // presenting its own key fails here instead of after pairing.
+            let io: PeerIo = if use_tls {
+                let tls_started = Instant::now();
+                let handshake = tokio::time::timeout(TLS_HANDSHAKE_TIMEOUT, tls.connect(stream));
+                match handshake.await {
+                    Ok(Ok((io, peer_key))) => {
+                        if fingerprint_hex(&peer_key) != device_id {
+                            tracing::warn!(%device_id, %addr, "TLS peer key does not match expected device id; dropping connection");
+                            let _ = register_tx.send(Registration::Failed {
+                                device_id,
+                                reply_to: Some(reply_to),
+                            });
+                            return;
+                        }
+                        tracing::debug!(%device_id, %addr, tls_handshake_us = tls_started.elapsed().as_micros() as u64, "outbound TLS established");
+                        io
+                    }
+                    Ok(Err(e)) => {
+                        tracing::warn!("TLS handshake with {device_id} failed: {e:#}");
+                        let _ = register_tx.send(Registration::Failed {
+                            device_id,
+                            reply_to: Some(reply_to),
+                        });
+                        return;
+                    }
+                    Err(_) => {
+                        tracing::warn!("TLS handshake with {device_id} timed out");
+                        let _ = register_tx.send(Registration::Failed {
+                            device_id,
+                            reply_to: Some(reply_to),
+                        });
+                        return;
+                    }
+                }
+            } else {
+                Box::new(stream)
+            };
             let ws_started = Instant::now();
-            let ws = match client_async(format!("ws://{addr}/"), stream).await {
+            let ws = match client_async(format!("ws://{addr}/"), io).await {
                 Ok((ws, _resp)) => ws,
                 Err(e) => {
                     tracing::warn!("ws handshake with {device_id} failed: {e}");
@@ -610,6 +672,7 @@ impl Transport {
                 outbound_rx,
                 event_tx,
                 register_tx.clone(),
+                use_tls,
             )
             .await;
         });
@@ -625,23 +688,52 @@ impl Transport {
         };
 
         let _ = stream.set_nodelay(true);
+        let tls = self.tls.clone();
         tokio::spawn(async move {
             let _permit = permit;
             let handshake_started = Instant::now();
-            let mut ws =
-                match tokio::time::timeout(Duration::from_secs(10), accept_async(stream)).await {
-                    Ok(Ok(ws)) => ws,
 
-                    Ok(Err(e)) => {
-                        tracing::warn!("inbound handshake failed from {addr}: {e}");
-                        return;
-                    }
-
-                    Err(_) => {
-                        tracing::warn!("inbound handshake timed out from {addr}");
+            // One port serves both: a TLS ClientHello starts with 0x16, a
+            // legacy WebSocket upgrade starts with ASCII "GET".
+            let mut first = [0u8; 1];
+            let is_tls =
+                match tokio::time::timeout(TLS_HANDSHAKE_TIMEOUT, stream.peek(&mut first)).await {
+                    Ok(Ok(1)) => first[0] == TLS_HANDSHAKE_BYTE,
+                    _ => {
+                        tracing::warn!("inbound connection from {addr} sent nothing in time");
                         return;
                     }
                 };
+            let (io, tls_peer_key): (PeerIo, Option<[u8; 32]>) = if is_tls {
+                match tokio::time::timeout(TLS_HANDSHAKE_TIMEOUT, tls.accept(stream)).await {
+                    Ok(Ok((io, key))) => (io, Some(key)),
+                    Ok(Err(e)) => {
+                        tracing::warn!("inbound TLS handshake failed from {addr}: {e:#}");
+                        return;
+                    }
+                    Err(_) => {
+                        tracing::warn!("inbound TLS handshake timed out from {addr}");
+                        return;
+                    }
+                }
+            } else {
+                (Box::new(stream), None)
+            };
+
+            let mut ws = match tokio::time::timeout(Duration::from_secs(10), accept_async(io)).await
+            {
+                Ok(Ok(ws)) => ws,
+
+                Ok(Err(e)) => {
+                    tracing::warn!("inbound handshake failed from {addr}: {e}");
+                    return;
+                }
+
+                Err(_) => {
+                    tracing::warn!("inbound handshake timed out from {addr}");
+                    return;
+                }
+            };
             tracing::trace!(%addr, websocket_handshake_us = handshake_started.elapsed().as_micros() as u64, "inbound WebSocket handshake completed");
 
             // First frame must self-identify — a fresh PairRequest (carries
@@ -675,7 +767,22 @@ impl Transport {
                     return;
                 }
             };
-            tracing::debug!(%device_id, %addr, "inbound peer identified itself");
+
+            // Bind the TLS identity to the identity claimed in the first frame.
+            // The claimed fingerprint is sha256(public key), so the key that
+            // authenticated the TLS session must hash to it (and, for a fresh
+            // pairing, must be the very key the request carries).
+            if let Some(tls_key) = tls_peer_key {
+                let key_matches = match &message.body {
+                    Some(Body::PairRequest(req)) => req.public_key.as_slice() == tls_key.as_slice(),
+                    _ => true,
+                };
+                if !key_matches || fingerprint_hex(&tls_key) != device_id {
+                    tracing::warn!(%device_id, %addr, "TLS peer key does not match claimed device identity; dropping connection");
+                    return;
+                }
+            }
+            tracing::debug!(%device_id, %addr, tls = tls_peer_key.is_some(), "inbound peer identified itself");
 
             let connection_id = Uuid::new_v4().to_string();
             let (outbound_tx, outbound_rx) = mpsc::channel(8);
@@ -706,6 +813,7 @@ impl Transport {
                 connection_id: connection_id.clone(),
                 message,
                 profile: None,
+                tls: tls_peer_key.is_some(),
             });
 
             run_connection(
@@ -715,6 +823,7 @@ impl Transport {
                 outbound_rx,
                 event_tx,
                 register_tx.clone(),
+                tls_peer_key.is_some(),
             )
             .await;
         });
@@ -729,12 +838,13 @@ const WS_CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
 /// Drives one connection for its lifetime. No split — select! holds `&mut ws`
 /// across both its send and receive branches directly.
 async fn run_connection(
-    mut ws: WebSocketStream<TcpStream>,
+    mut ws: WebSocketStream<PeerIo>,
     device_id: String,
     connection_id: String,
     mut outbound_rx: mpsc::Receiver<OutboundFrame>,
     event_tx: mpsc::UnboundedSender<TransportEvent>,
     register_tx: mpsc::UnboundedSender<Registration>,
+    tls: bool,
 ) {
     tracing::debug!(%device_id, %connection_id, "transport connection task started");
     let mut ping_interval = tokio::time::interval(PING_INTERVAL);
@@ -861,6 +971,7 @@ async fn run_connection(
                                     connection_id: connection_id.clone(),
                                     message,
                                     profile,
+                                    tls,
                                 });
                             }
                             Err(e) => tracing::warn!("undecodable frame from {device_id}: {e}"),

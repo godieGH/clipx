@@ -28,6 +28,10 @@ if-addrs = "0.15.0"
 socket2 = { version = "0.5", features = ["all"] }
 interprocess = { version = "2.4.2", features = ["tokio"] }
 percent-encoding = "2"
+rustls = { version = "0.23.48", default-features = false, features = ["ring", "std"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring"] }
+rcgen = { version = "0.14.10", default-features = false, features = ["ring"] }
+x509-parser = { version = "0.18.1", default-features = false }
 
 
 [target.'cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))'.dependencies]

@@ -32,6 +32,10 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
             addr,
             ws_port: announce.ws_port,
             last_seen: Instant::now(),
+            supports_tls: announce.hello.as_ref().is_some_and(|h| {
+                h.capabilities
+                    .contains(&(proto::PeerCapabilities::CapabilityTls as i32))
+            }),
         });
 
         if just_appeared {
@@ -95,10 +99,15 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
         let Some(tx) = self.transport_tx.as_ref() else {
             return;
         };
+        // A device that has used TLS with us is always dialed over TLS, no
+        // matter what its (unauthenticated) announcement says.
+        let tls_required = self.trusted.get(device_id).is_some_and(|d| d.tls_required);
+        let use_tls = tls_required || self.seen.get(device_id).is_some_and(|s| s.supports_tls);
         let (reply_tx, _reply_rx) = oneshot::channel();
         let _ = tx.send(TransportCommand::Connect {
             device_id: device_id.to_string(),
             addr,
+            use_tls,
             reply_to: reply_tx,
         });
     }
@@ -147,6 +156,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
                 connection_id,
                 message,
                 profile,
+                tls,
             } => {
                 if self
                     .connected
@@ -168,7 +178,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
                 // Time spent processing the incoming message in DeviceManager.
                 let started = Instant::now();
 
-                self.on_peer_message(device_id, connection_id, message, notify_tx);
+                self.on_peer_message(device_id, connection_id, message, tls, notify_tx);
 
                 let manager_dispatch_us = started.elapsed().as_micros() as u64;
 
@@ -369,6 +379,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
         device_id: String,
         connection_id: String,
         message: proto::PeerMessage,
+        tls: bool,
         notify_tx: &mpsc::UnboundedSender<NotifyResult>,
     ) {
         if let Some(body) = message.body.as_ref() {
@@ -395,12 +406,12 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
             Some(Body::PairChallengeResponse(r)) => self.on_pair_challenge_response(device_id, r),
             Some(Body::PairAck(_)) => self.on_pair_ack(device_id),
             Some(Body::ConnectChallenge(c)) => {
-                self.on_connect_challenge(device_id, connection_id, c)
+                self.on_connect_challenge(device_id, connection_id, tls, c)
             }
             Some(Body::ConnectChallengeResponse(r)) => {
-                self.on_connect_challenge_response(device_id, connection_id, r)
+                self.on_connect_challenge_response(device_id, connection_id, tls, r)
             }
-            Some(Body::ConnectAck(_)) => self.on_connect_ack(device_id, connection_id),
+            Some(Body::ConnectAck(_)) => self.on_connect_ack(device_id, connection_id, tls),
             Some(Body::Control(ctrl)) => self.on_control(device_id, connection_id, ctrl),
             Some(Body::Clipboard(msg)) => self.on_clipboard_message(device_id, msg),
             Some(Body::FileDownloadRequest(req)) => {
@@ -460,6 +471,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
         &mut self,
         device_id: String,
         connection_id: String,
+        tls: bool,
         c: proto::PeerConnectChallenge,
     ) {
         if self
@@ -475,6 +487,20 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
                 &connection_id,
                 pairing::control::UNKNOWN_DEVICE,
                 "not a trusted device",
+            );
+            self.request_transport_disconnect_on_connection(&device_id, &connection_id);
+            return;
+        }
+
+        // A device that has authenticated over TLS before is never accepted in
+        // plaintext again: without TLS nothing proves the claimed identity.
+        if !tls && self.trusted.get(&device_id).is_some_and(|d| d.tls_required) {
+            tracing::warn!(device_id = %shorter!(&device_id), "plaintext connect from a TLS-only device; refusing");
+            self.send_control_on_connection(
+                &device_id,
+                &connection_id,
+                pairing::control::PROTOCOL_ERROR,
+                "TLS is required for this device",
             );
             self.request_transport_disconnect_on_connection(&device_id, &connection_id);
             return;
@@ -606,7 +632,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
         );
     }
 
-    pub(super) fn on_connect_ack(&mut self, device_id: String, connection_id: String) {
+    pub(super) fn on_connect_ack(&mut self, device_id: String, connection_id: String, tls: bool) {
         let Some(sess) = self.connect_sessions.get(&device_id) else {
             tracing::warn!("ConnectAck from {device_id} ignored: no connect session");
             return;
@@ -625,6 +651,9 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
             return;
         }
         tracing::info!("connected to {device_id} on {connection_id}");
+        if tls {
+            self.trusted.mark_tls_required(&device_id);
+        }
         self.connected.insert(device_id.clone(), connection_id);
         self.connect_sessions.remove(&device_id);
         self.resume_downloads_for_device(&device_id);
@@ -637,6 +666,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
         &mut self,
         device_id: String,
         connection_id: String,
+        tls: bool,
         r: proto::PeerConnectChallengeResponse,
     ) {
         let Some(sess) = self.connect_sessions.get(&device_id) else {
@@ -682,6 +712,9 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
             Body::ConnectAck(proto::ConnectAck {}),
         );
         tracing::info!("connected to {device_id} on {connection_id}");
+        if tls {
+            self.trusted.mark_tls_required(&device_id);
+        }
         self.connected.insert(device_id.clone(), connection_id);
         self.connect_sessions.remove(&device_id);
         self.resume_downloads_for_device(&device_id);

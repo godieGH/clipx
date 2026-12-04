@@ -92,6 +92,20 @@ impl TrustedDeviceStore {
         Some(now)
     }
 
+    pub fn mark_tls_required(&mut self, device_id: &str) {
+        let Some(device) = self.devices.get_mut(device_id) else {
+            return;
+        };
+        if device.tls_required {
+            return;
+        }
+        device.tls_required = true;
+        tracing::info!(%device_id, "device authenticated over TLS; plaintext now refused");
+        if let Err(e) = self.save() {
+            tracing::error!("failed to persist trusted devices: {e}");
+        }
+    }
+
     pub fn set_auto_connect(&mut self, device_id: &str, auto_connect: bool) -> bool {
         if let Some(device) = self.devices.get_mut(device_id) {
             device.auto_connect = auto_connect;

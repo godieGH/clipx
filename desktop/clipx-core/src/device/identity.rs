@@ -148,6 +148,19 @@ impl DeviceIdentity {
         self.signing_key.verifying_key().to_bytes()
     }
 
+    /// The private key as PKCS#8 DER, so the same Ed25519 identity can back the
+    /// TLS certificate (no second keypair). RFC 8410: fixed 16-byte prefix + seed.
+    pub fn tls_pkcs8_der(&self) -> Vec<u8> {
+        const PKCS8_ED25519_PREFIX: [u8; 16] = [
+            0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22,
+            0x04, 0x20,
+        ];
+        let mut der = Vec::with_capacity(48);
+        der.extend_from_slice(&PKCS8_ED25519_PREFIX);
+        der.extend_from_slice(&self.signing_key.to_bytes());
+        der
+    }
+
     /// Signs a message with this device's private key.
     pub fn sign(&self, message: &[u8]) -> [u8; 64] {
         self.signing_key.sign(message).to_bytes()
@@ -170,6 +183,11 @@ impl DeviceIdentity {
     pub fn get_fingerprint_for(public_key: [u8; 32]) -> [u8; 32] {
         Sha256::digest(public_key).into()
     }
+}
+
+/// Hex device id for a public key (hex of sha256), the form used as `device_id`.
+pub fn fingerprint_hex(public_key: &[u8; 32]) -> String {
+    hex::encode(DeviceIdentity::get_fingerprint_for(*public_key))
 }
 
 /// Verifies a signature against a claimed public key.

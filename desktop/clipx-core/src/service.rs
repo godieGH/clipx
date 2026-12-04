@@ -192,6 +192,7 @@ where
         shutdown_rx.clone(),
         transport_rx,
         peer_event_tx,
+        &identity,
     )
     .expect("websocket listener failed bind");
     tracing::trace!("spawning transport task");

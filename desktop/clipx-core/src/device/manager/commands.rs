@@ -100,6 +100,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
                             addr: IpAddr::V4(Ipv4Addr::UNSPECIFIED),
                             ws_port: 0,
                             last_seen: Instant::now(),
+                            supports_tls: false,
                         })
                     })
                     .collect::<Vec<SeenDevice>>();

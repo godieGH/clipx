@@ -31,6 +31,11 @@ pub struct TrustedDevice {
     /// Everything by default. Only limits auto-send; a manual send ignores it.
     #[serde(default = "default_send_kinds")]
     pub send_kinds: u32,
+
+    /// Set once this device has authenticated to us over TLS. From now on
+    /// plaintext from it is refused and we always dial from it over TLS
+    #[serde(default)]
+    pub tls_required: bool,
 }
 
 pub const SEND_TEXT: u32 = 1; // plain and rich text
@@ -57,6 +62,8 @@ pub struct SeenDevice {
     pub addr: IpAddr,
     pub ws_port: u32,
     pub last_seen: Instant,
+    /// Peer's announcement advertised CAPABILITY_TLS.
+    pub supports_tls: bool,
 }
 
 #[derive(Debug, Clone)]

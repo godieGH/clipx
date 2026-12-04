@@ -369,6 +369,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
             auto_connect: true,
             auto_send: true,
             send_kinds: crate::device::types::SEND_ALL,
+            tls_required: false,
         });
         self.connected
             .insert(device_id.to_string(), "connected".to_string());
