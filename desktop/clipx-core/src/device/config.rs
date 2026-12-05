@@ -30,7 +30,20 @@ const STATE_FILES: [&str; 4] = [
 static STATE_DIR: OnceLock<PathBuf> = OnceLock::new();
 static TRANSFER_DIR: OnceLock<PathBuf> = OnceLock::new();
 /// Maximum raw RGBA image size allowed in an inline clipboard message.
-pub const INLINE_IMAGE_CAP_BYTES: usize = 8 * 1024 * 1024;
+///
+/// Increased from 8 MiB to 10 MiB to accommodate more common mobile screen
+/// resolutions. However, some high-resolution screenshots and images may still
+/// exceed this limit and must be sent as regular file transfers instead.
+///
+/// Future consideration: support PNG encoding for clipboard images in transit.
+/// The core could encode RGBA images as PNG before sending, potentially reducing
+/// transfer size significantly. A user preference could allow choosing between
+/// raw RGBA and PNG encoding. If PNG encoding is adopted, this raw RGBA size
+/// limit may need to be replaced with a limit based on the encoded payload size.
+///
+/// TODO: Revisit the inline image size policy when alternative image encodings
+/// are introduced.
+pub const INLINE_IMAGE_CAP_BYTES: usize = 10 * 1024 * 1024;
 
 pub type ThisDeviceCapabilities = Vec<PeerCapabilities>;
 

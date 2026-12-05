@@ -93,21 +93,34 @@ impl ClipboardSink for ArboardClipboardSink {
             bytes = rgba.len(),
             "applying image to system clipboard"
         );
-        let image = arboard::ImageData {
-            width: width as usize,
-            height: height as usize,
-            bytes: std::borrow::Cow::Owned(rgba),
-        };
-        match arboard::Clipboard::new() {
-            Ok(mut clipboard) => {
-                if let Err(error) = clipboard.set_image(image) {
-                    tracing::warn!(%error, "failed to apply remote clipboard image");
-                } else {
-                    tracing::trace!(width, height, "image applied to system clipboard");
+        // On Windows the clipboard can be busy (watcher, clipboard history,
+        // other apps) or lose its "open" state mid-write (os error 1418).
+        // A fresh attempt almost always succeeds, so retry a few times.
+        const ATTEMPTS: u32 = 3;
+        let mut last_error = String::new();
+        for attempt in 1..=ATTEMPTS {
+            if attempt > 1 {
+                std::thread::sleep(std::time::Duration::from_millis(150 * u64::from(attempt)));
+            }
+            let result = arboard::Clipboard::new().and_then(|mut clipboard| {
+                clipboard.set_image(arboard::ImageData {
+                    width: width as usize,
+                    height: height as usize,
+                    bytes: std::borrow::Cow::Borrowed(rgba.as_slice()),
+                })
+            });
+            match result {
+                Ok(()) => {
+                    tracing::trace!(width, height, attempt, "image applied to system clipboard");
+                    return;
+                }
+                Err(error) => {
+                    tracing::debug!(%error, attempt, "applying remote clipboard image failed");
+                    last_error = error.to_string();
                 }
             }
-            Err(error) => tracing::warn!(%error, "failed to open clipboard to apply remote image"),
         }
+        tracing::warn!(error = %last_error, "failed to apply remote clipboard image");
     }
     fn save_file(&self, name: &str, _mime_type: &str, data: &[u8]) -> Result<String, String> {
         tracing::trace!(

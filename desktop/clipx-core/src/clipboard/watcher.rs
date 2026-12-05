@@ -10,6 +10,21 @@ use tokio::{
     time::{Duration, sleep},
 };
 
+/// Windows bumps this counter on every clipboard change. Comparing it lets the
+/// watcher skip the expensive full read (decode + hash of a whole image) while
+/// nothing has changed, instead of re-reading the clipboard every poll.
+/// `None` means "unknown": the caller must then read as usual.
+#[cfg(windows)]
+fn clipboard_sequence() -> Option<u32> {
+    let n = unsafe { windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber() };
+    if n == 0 { None } else { Some(n) }
+}
+
+#[cfg(not(windows))]
+fn clipboard_sequence() -> Option<u32> {
+    None
+}
+
 pub async fn watch_clipboard(
     mut shutdown_rx: watch::Receiver<bool>,
     tx: mpsc::UnboundedSender<ClipboardPayload>,
@@ -27,6 +42,10 @@ pub async fn watch_clipboard(
     // The first pass only records what is already on the clipboard when the
     // watcher starts. It is not a change, so it must not be sent anywhere.
     let mut first_poll = true;
+    // Sequence number of the last clipboard state we fully read. Reset to
+    // `None` whenever a read failed, so a transient failure is retried
+    // on the next poll instead of being skipped.
+    let mut last_seq: Option<u32> = None;
     loop {
         tokio::select! {
             _ = shutdown_rx.changed() => { if *shutdown_rx.borrow() { break; } }
@@ -35,6 +54,12 @@ pub async fn watch_clipboard(
         if *shutdown_rx.borrow() {
             break;
         }
+
+        let seq = clipboard_sequence();
+        if seq.is_some() && seq == last_seq {
+            continue;
+        }
+        last_seq = seq;
 
         let initial = std::mem::replace(&mut first_poll, false);
         let emit = |payload: ClipboardPayload| {
@@ -92,7 +117,10 @@ pub async fn watch_clipboard(
                 }
             }
             Err(arboard::Error::ContentNotAvailable) => {}
-            Err(error) => tracing::debug!(%error, "clipboard image read failed"),
+            Err(error) => {
+                last_seq = None;
+                tracing::debug!(%error, "clipboard image read failed");
+            }
         }
 
         if let Ok(html) = clipboard.get().html()
@@ -134,7 +162,10 @@ pub async fn watch_clipboard(
             }
             Ok(_) => {}
             Err(arboard::Error::ContentNotAvailable) => {}
-            Err(error) => tracing::debug!(%error, "clipboard text read failed"),
+            Err(error) => {
+                last_seq = None;
+                tracing::debug!(%error, "clipboard text read failed");
+            }
         }
     }
     tracing::info!("clipboard watcher stopped");
