@@ -1,4 +1,20 @@
 use super::*;
+use std::collections::VecDeque;
+
+/// Default number of 1 MiB chunks the sender keeps in flight before it waits
+/// for the receiver. Override at runtime with CLIPX_UPLOAD_WINDOW (1..=64);
+/// 1 behaves like the old stop-and-wait.
+const UPLOAD_WINDOW_CHUNKS: usize = 8;
+
+/// What one acknowledgement meant for an upload stream.
+enum UploadAck {
+    /// Stale or duplicate; nothing changed.
+    Ignored,
+    /// Cumulative progress within what this stream has sent.
+    Progress,
+    /// The receiver is ahead of this stream's send position.
+    Ahead,
+}
 
 impl<E: Engine + Clone + 'static> DeviceManager<E> {
     pub(super) fn stream_file_to_peer(
@@ -90,8 +106,15 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
                     .await
                     .map_err(|e| e.to_string())?;
 
-                let mut offset = start_offset;
-                let mut seq = offset / MAX_FILE_CHUNK_BYTES as u64;
+                let window = Self::upload_window();
+                // next_offset: next byte to read and send. confirmed: highest
+                // offset the receiver has acknowledged. inflight: chunks sent
+                // but not yet acknowledged, as (end offset, queued-at).
+                let mut next_offset = start_offset;
+                let mut seq = next_offset / MAX_FILE_CHUNK_BYTES as u64;
+                let mut confirmed = start_offset;
+                let mut inflight: VecDeque<(u64, Instant)> = VecDeque::new();
+                let mut eof_sent = false;
 
                 let _ = Self::emit_transfer(
                     &events_tx,
@@ -102,7 +125,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
                     &file_id,
                     &file_name,
                     "send",
-                    offset,
+                    confirmed,
                     total_size,
                     "sending",
                     "Sending file".into(),
@@ -118,137 +141,185 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
                         return Err("CANCELLED".into());
                     }
 
-                    let mut data = vec![0u8; MAX_FILE_CHUNK_BYTES];
+                    let mut acks: Vec<u64> = Vec::new();
 
-                    let cycle_start = Instant::now();
+                    if !eof_sent && inflight.len() < window {
+                        // Window open: read, hash and queue one more chunk.
+                        // The wait for the transport's queue confirmation below
+                        // is what keeps chunks in order. Do not remove it.
+                        let mut data = vec![0u8; MAX_FILE_CHUNK_BYTES];
 
-                    let t = Instant::now();
-                    let n = file.read(&mut data).await.map_err(|e| e.to_string())?;
-                    profile.read.record(t.elapsed());
+                        let cycle_start = Instant::now();
 
-                    if n == 0 && offset != total_size {
-                        return Err("Source file ended before the advertised size".into());
-                    }
+                        let t = Instant::now();
+                        let n = file.read(&mut data).await.map_err(|e| e.to_string())?;
+                        profile.read.record(t.elapsed());
 
-                    data.truncate(n);
-
-                    let end = offset.saturating_add(n as u64);
-                    let eof = end == total_size;
-                    let t = Instant::now();
-                    let digest = Sha256::digest(&data).to_vec();
-                    profile.hash.record(t.elapsed());
-
-                    // Re-check right before queueing so a retired stream does
-                    // not slip one more chunk onto the connection.
-                    if cancel.is_cancelled() {
-                        return Err("CANCELLED".into());
-                    }
-                    if interrupt.is_cancelled() {
-                        return Err("INTERRUPTED".into());
-                    }
-
-                    let t = Instant::now();
-                    let (reply_tx, reply_rx) = oneshot::channel();
-
-                    transport_tx
-                        .send(TransportCommand::SendPeerMessageOnConnection {
-                            device_id: device_id.clone(),
-                            connection_id: connection_id_for_task.clone(),
-                            message: proto::PeerMessage {
-                                body: Some(Body::FileChunk(proto::FileChunk {
-                                    file_id: file_id.clone(),
-                                    seq,
-                                    data,
-                                    eof,
-                                    total_size,
-                                    offset,
-                                    sha256: digest,
-                                })),
-                            },
-                            enqueued_at: Instant::now(),
-                            reply_to: reply_tx,
-                        }).map_err(|_| "Transport is unavailable".to_string())?;
-
-                    let queue_result: Result<(), String> = tokio::select! {
-                        _ = cancel.cancelled() => Err("CANCELLED".to_string()),
-                        _ = interrupt.cancelled() => Err("INTERRUPTED".to_string()),
-                        r = tokio::time::timeout(Duration::from_secs(15), reply_rx) => {
-                            if matches!(r, Ok(Ok(true))) {
-                                Ok(())
-                            } else {
-                                Err("Transport rejected or timed out queuing file data".to_string())
-                            }
+                        if n == 0 && next_offset != total_size {
+                            return Err("Source file ended before the advertised size".into());
                         }
-                    };
-                    let queue_elapsed = t.elapsed();
-                    profile.queue.record(queue_elapsed);
-                    queue_result?;
-                    tracing::trace!(
-                        %file_id, seq, offset, chunk_bytes = n,
-                        queue_us = queue_elapsed.as_micros() as u64,
-                        "file upload chunk queued"
-                    );
 
-                    let t = Instant::now();
-                    let ack_result: Result<(), String> = tokio::select! {
-                        _ = cancel.cancelled() => Err("CANCELLED".to_string()),
-                        _ = interrupt.cancelled() => Err("INTERRUPTED".to_string()),
-                        ack = tokio::time::timeout(Duration::from_secs(30), ack_rx.recv()) => {
-                            match ack {
-                                Ok(Some(v)) if v == end => Ok(()),
-                                Ok(Some(v)) => Err(format!("Unexpected transfer acknowledgement offset {v}")),
-                                _ => Err("Timed out waiting for transfer acknowledgement".to_string()),
-                            }
+                        data.truncate(n);
+
+                        let offset = next_offset;
+                        let end = offset.saturating_add(n as u64);
+                        let eof = end == total_size;
+                        let t = Instant::now();
+                        let digest = Sha256::digest(&data).to_vec();
+                        profile.hash.record(t.elapsed());
+
+                        // Re-check right before queueing so a retired stream does
+                        // not slip one more chunk onto the connection.
+                        if cancel.is_cancelled() {
+                            return Err("CANCELLED".into());
                         }
-                    };
-                    let ack_elapsed = t.elapsed();
-                    profile.ack_wait.record(ack_elapsed);
-                    ack_result?;
-                    tracing::trace!(
-                        %file_id, seq, confirmed_offset = end, chunk_bytes = n,
-                        ack_wait_us = ack_elapsed.as_micros() as u64,
-                        "file upload chunk acknowledged"
-                    );
+                        if interrupt.is_cancelled() {
+                            return Err("INTERRUPTED".into());
+                        }
 
-                    offset = end;
-                    confirmed_offset_task.store(offset, Ordering::Release);
-                    profile.cycle.record(cycle_start.elapsed());
-                    profile.bytes += n as u64;
+                        let t = Instant::now();
+                        let (reply_tx, reply_rx) = oneshot::channel();
 
-                    let state = if eof { "complete" } else { "sending" };
+                        transport_tx
+                            .send(TransportCommand::SendPeerMessageOnConnection {
+                                device_id: device_id.clone(),
+                                connection_id: connection_id_for_task.clone(),
+                                message: proto::PeerMessage {
+                                    body: Some(Body::FileChunk(proto::FileChunk {
+                                        file_id: file_id.clone(),
+                                        seq,
+                                        data,
+                                        eof,
+                                        total_size,
+                                        offset,
+                                        sha256: digest,
+                                    })),
+                                },
+                                enqueued_at: Instant::now(),
+                                reply_to: reply_tx,
+                            }).map_err(|_| "Transport is unavailable".to_string())?;
 
-                    let msg = if eof {
-                        format!("Sending finished: {file_name}")
+                        let queue_result: Result<(), String> = tokio::select! {
+                            _ = cancel.cancelled() => Err("CANCELLED".to_string()),
+                            _ = interrupt.cancelled() => Err("INTERRUPTED".to_string()),
+                            r = tokio::time::timeout(Duration::from_secs(15), reply_rx) => {
+                                if matches!(r, Ok(Ok(true))) {
+                                    Ok(())
+                                } else {
+                                    Err("Transport rejected or timed out queuing file data".to_string())
+                                }
+                            }
+                        };
+                        let queue_elapsed = t.elapsed();
+                        profile.queue.record(queue_elapsed);
+                        queue_result?;
+
+                        inflight.push_back((end, Instant::now()));
+                        next_offset = end;
+                        eof_sent = eof;
+                        seq = seq.saturating_add(1);
+                        profile.bytes += n as u64;
+                        profile.window_sum += inflight.len() as u64;
+                        profile.window_samples += 1;
+                        profile.cycle.record(cycle_start.elapsed());
+                        tracing::trace!(
+                            %file_id, seq, offset, chunk_bytes = n,
+                            queue_us = queue_elapsed.as_micros() as u64,
+                            inflight = inflight.len(),
+                            "file upload chunk queued"
+                        );
                     } else {
-                        format!(
-                            "Sending {file_name} · {}%",
-                            Self::percentage(offset, total_size)
-                        )
-                    };
-
-                    let t = Instant::now();
-                    Self::emit_transfer(
-                        &events_tx,
-                        &notification,
-                        &peer_id,
-                        &peer_name,
-                        can_pause,
-                        &file_id,
-                        &file_name,
-                        "send",
-                        offset,
-                        total_size,
-                        state,
-                        msg,
-                    )
-                    .await;
-                    profile.notify.record(t.elapsed());
-
-                    if eof {
-                        break;
+                        // Window full (or everything sent): wait for the receiver
+                        // to catch up. Only this time counts as ack_wait.
+                        let t = Instant::now();
+                        let ack_result: Result<u64, String> = tokio::select! {
+                            _ = cancel.cancelled() => Err("CANCELLED".to_string()),
+                            _ = interrupt.cancelled() => Err("INTERRUPTED".to_string()),
+                            ack = tokio::time::timeout(Duration::from_secs(30), ack_rx.recv()) => {
+                                match ack {
+                                    Ok(Some(v)) => Ok(v),
+                                    _ => Err("Timed out waiting for transfer acknowledgement".to_string()),
+                                }
+                            }
+                        };
+                        let ack_elapsed = t.elapsed();
+                        profile.ack_wait.record(ack_elapsed);
+                        acks.push(ack_result?);
+                        tracing::trace!(
+                            %file_id, inflight = inflight.len(),
+                            ack_wait_us = ack_elapsed.as_micros() as u64,
+                            "file upload window full; waited for acknowledgement"
+                        );
                     }
 
-                    seq = seq.saturating_add(1);
+                    // Pick up any further acknowledgements that already arrived.
+                    while let Ok(v) = ack_rx.try_recv() {
+                        acks.push(v);
+                    }
+
+                    let mut progressed = false;
+                    for v in acks {
+                        match Self::apply_upload_ack(
+                            &mut inflight,
+                            &mut confirmed,
+                            next_offset,
+                            total_size,
+                            v,
+                            &mut profile,
+                        )? {
+                            UploadAck::Ignored => {}
+                            UploadAck::Progress => progressed = true,
+                            UploadAck::Ahead => {
+                                // The receiver is ahead of what this stream has
+                                // sent (acks for chunks of a superseded stream).
+                                // Its offset is the truth: continue from there.
+                                file.seek(SeekFrom::Start(v))
+                                    .await
+                                    .map_err(|e| e.to_string())?;
+                                next_offset = v;
+                                seq = v / MAX_FILE_CHUNK_BYTES as u64;
+                                progressed = true;
+                            }
+                        }
+                    }
+
+                    if progressed {
+                        confirmed_offset_task.store(confirmed, Ordering::Release);
+                        let done = inflight.is_empty() && confirmed == total_size;
+
+                        let state = if done { "complete" } else { "sending" };
+
+                        let msg = if done {
+                            format!("Sending finished: {file_name}")
+                        } else {
+                            format!(
+                                "Sending {file_name} · {}%",
+                                Self::percentage(confirmed, total_size)
+                            )
+                        };
+
+                        let t = Instant::now();
+                        Self::emit_transfer(
+                            &events_tx,
+                            &notification,
+                            &peer_id,
+                            &peer_name,
+                            can_pause,
+                            &file_id,
+                            &file_name,
+                            "send",
+                            confirmed,
+                            total_size,
+                            state,
+                            msg,
+                        )
+                        .await;
+                        profile.notify.record(t.elapsed());
+
+                        if done {
+                            break;
+                        }
+                    }
                 }
 
                 Ok(())
@@ -342,6 +413,49 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
 
             let _ = done_tx.send((key.0, key.1, session_id));
         });
+    }
+
+    fn upload_window() -> usize {
+        std::env::var("CLIPX_UPLOAD_WINDOW")
+            .ok()
+            .and_then(|v| v.trim().parse::<usize>().ok())
+            .unwrap_or(UPLOAD_WINDOW_CHUNKS)
+            .clamp(1, 64)
+    }
+
+    /// Applies one cumulative acknowledgement to the in-flight queue. The
+    /// receiver's offset is authoritative: anything at or below it is done.
+    fn apply_upload_ack(
+        inflight: &mut VecDeque<(u64, Instant)>,
+        confirmed: &mut u64,
+        next_offset: u64,
+        total_size: u64,
+        v: u64,
+        profile: &mut SenderProfile,
+    ) -> Result<UploadAck, String> {
+        // An ack that names a chunk we sent always counts (this also covers a
+        // zero-length file, whose only ack equals the current offset).
+        let matches_inflight = inflight.iter().any(|&(end, _)| end == v);
+        if v <= *confirmed && !matches_inflight {
+            return Ok(UploadAck::Ignored);
+        }
+        if v > total_size {
+            return Err(format!("Unexpected transfer acknowledgement offset {v}"));
+        }
+        if v > next_offset {
+            inflight.clear();
+            *confirmed = v;
+            return Ok(UploadAck::Ahead);
+        }
+        while let Some(&(end, queued_at)) = inflight.front() {
+            if end > v {
+                break;
+            }
+            profile.ack_rtt.record(queued_at.elapsed());
+            inflight.pop_front();
+        }
+        *confirmed = v;
+        Ok(UploadAck::Progress)
     }
 
     pub(super) fn on_file_chunk_ack(&mut self, device_id: String, ack: proto::FileChunkAck) {
