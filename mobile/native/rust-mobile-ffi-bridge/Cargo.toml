@@ -18,6 +18,7 @@ clipx-core = {workspace = true}
 log = "0.4.34"
 tracing = "0.1.44"
 tracing-subscriber = "0.3"
+chrono = "0.4.45"
 
 [target.'cfg(target_os = "android")'.dependencies]
 paranoid-android = "0.2"

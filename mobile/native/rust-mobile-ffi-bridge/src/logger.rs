@@ -55,13 +55,10 @@ impl<S: Subscriber> Layer<S> for DiagnosticBufferLayer {
         let metadata = event.metadata();
         let mut fields = EventFields::default();
         event.record(&mut fields);
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default();
+        let now = chrono::Utc::now();
         let line = format!(
-            "{}.{:03} {:<5} {} {}",
-            now.as_secs(),
-            now.subsec_millis(),
+            "{:?} {:<5} {} {}",
+            now,
             *metadata.level(),
             metadata.target(),
             fields.fields.join(" ")
