@@ -28,14 +28,20 @@ if-addrs = "0.15.0"
 socket2 = { version = "0.5", features = ["all"] }
 interprocess = { version = "2.4.2", features = ["tokio"] }
 percent-encoding = "2"
-rustls = { version = "0.23.48", default-features = false, features = ["ring", "std"] }
-tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring"] }
+rustls = { version = "0.23.48", default-features = false, features = [
+    "ring",
+    "std",
+] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = [
+    "ring",
+] }
 rcgen = { version = "0.14.10", default-features = false, features = ["ring"] }
 x509-parser = { version = "0.18.1", default-features = false }
+async-trait = "0.1.92"
 
 
 [target.'cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))'.dependencies]
-arboard = {version = "3.6.1", features = ["wayland-data-control"]}
+arboard = { version = "3.6.1", features = ["wayland-data-control"] }
 
 
 [target.'cfg(windows)'.dependencies]
@@ -60,7 +66,13 @@ windows = { version = "0.62", features = [
     "Win32_System_Com",
 ] }
 # IPC endpoint hardening: current-user SID -> SDDL for the named pipe DACL.
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Threading", "Win32_System_DataExchange"] }
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_System_Threading",
+    "Win32_System_DataExchange",
+] }
 widestring = "1"
 
 [build-dependencies]

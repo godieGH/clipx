@@ -16,3 +16,13 @@ pub mod tls;
 pub mod transport;
 
 pub mod transport_profile;
+
+/// Cross-platform network link manager.
+///
+/// Coordinates network-link discovery, availability, selection, lifecycle,
+/// and readiness across supported platforms.
+///
+/// Platform-specific implementations provide the capabilities required by
+/// the manager through the common interfaces defined in `netlink::platform`.
+/// This allows the core networking logic to remain platform-independent.
+pub mod netlink;

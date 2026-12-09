@@ -6,7 +6,7 @@ members = ["clipx-app/src-tauri", "clipx-core", "clipx"]
 version = "0.1.11"
 
 [workspace.dependencies]
-clipx = {path = "./clipx"}
+clipx = { path = "./clipx" }
 
 # Dependencies (png, arboard, ...) are very slow unoptimised; keep them fast in
 # dev builds so image encode/decode does not stall the clipboard manager.

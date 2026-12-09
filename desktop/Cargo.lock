@@ -887,6 +887,7 @@ version = "0.1.11"
 dependencies = [
  "anyhow",
  "arboard",
+ "async-trait",
  "directories",
  "ed25519-dalek",
  "futures-util",
