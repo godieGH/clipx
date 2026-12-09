@@ -53,7 +53,8 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
             && !self.connected.contains_key(&device_id)
             && !self.connect_sessions.contains_key(&device_id)
         {
-            let _ = self.handle_connect(&device_id);
+            let result = self.handle_connect(&device_id);
+            tracing::debug!(%result, device_id=%shorter!(device_id), "Auto connecting to peer");
         }
     }
 
