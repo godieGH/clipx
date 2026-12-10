@@ -380,7 +380,7 @@ class ClipxCoreViewModel(
             runCatching {
                 val safe = bridge?.normalizeLink(url) ?: error("Clipx core is not ready")
                 context.startActivity(
-                    android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(safe))
+                    android.content.Intent(android.content.Intent.ACTION_VIEW, safe.toUri())
                         .addCategory(android.content.Intent.CATEGORY_BROWSABLE)
                         .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
                 )

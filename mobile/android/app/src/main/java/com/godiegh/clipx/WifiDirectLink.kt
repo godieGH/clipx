@@ -56,7 +56,7 @@ class WifiDirectLink(
     private var inGroup = false
     private var busy = false
     private var attempts = 0
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var scope: CoroutineScope? = null
     private val wifi = ctx.getSystemService(Context.WIFI_SERVICE) as WifiManager
     private val cm = ctx.getSystemService(ConnectivityManager::class.java)
     private var specifierCallback: ConnectivityManager.NetworkCallback? = null
@@ -91,6 +91,7 @@ class WifiDirectLink(
         if (running) return true
         val m = manager ?: return false
         if (!hasPermission()) { Log.w(TAG, "start: permission missing"); return false }
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         channel = m.initialize(ctx, Looper.getMainLooper(), null) ?: return false
         running = true
         ctx.registerReceiver(
@@ -119,7 +120,7 @@ class WifiDirectLink(
             cm.bindProcessToNetwork(null)
         }
         specifierCallback = null
-        scope.cancel()
+        scope?.cancel()
         val m = manager
         val ch = channel
         if (m != null && ch != null) {
@@ -185,7 +186,7 @@ class WifiDirectLink(
     @Suppress("DEPRECATION")
     private fun scanForWindowsHost() {
         if (inGroup || specifierCallback != null) return
-        scope.launch {
+        scope?.launch {
             if (!hasPeers()) handler.post { onScanResults(); runCatching { wifi.startScan() } }
         }
     }
@@ -201,7 +202,7 @@ class WifiDirectLink(
             ?.firstOrNull { it.startsWith(WINDOWS_PREFIX) }
             ?: return
         Log.d(TAG, "found $ssid")
-        scope.launch { if (!hasPeers()) handler.post { joinWindowsHost(ssid) } }
+        scope?.launch { if (!hasPeers()) handler.post { joinWindowsHost(ssid) } }
     }
 
     private fun joinWindowsHost(ssid: String) {
