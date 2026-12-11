@@ -87,14 +87,16 @@ use std::{
 pub mod generic;
 pub mod platform;
 
+#[cfg(windows)]
+#[path = "netlink/windows.rs"]
+pub mod windows_provider;
+
 use platform::{
-    ActivationOutcome, ActivationRequest, NetworkLinkProvider, PlatformLink, PlatformNetworkError,
-    ProviderCapabilities,
+    ActivationOutcome, ActivationRequest, NetworkLinkProvider, P2pSnapshot, PlatformLink,
+    PlatformNetworkError, ProviderCapabilities,
 };
 use tokio::sync::{broadcast, watch};
 use tokio::task::JoinHandle;
-
-use crate::netio::netlink::platform::P2pSnapshot;
 
 /// How long to wait after a change notification before re-reading links.
 ///
@@ -112,7 +114,15 @@ const CHANGE_DEBOUNCE: Duration = Duration::from_millis(250);
 /// Panics if called outside a Tokio runtime, because the generic provider
 /// starts a background task.
 pub fn default_provider() -> Arc<dyn NetworkLinkProvider> {
-    Arc::new(generic::GenericLinkProvider::new())
+    #[cfg(windows)]
+    {
+        Arc::new(windows_provider::WindowsLinkProvider::new())
+    }
+
+    #[cfg(not(any(windows)))]
+    {
+        Arc::new(generic::GenericLinkProvider::new())
+    }
 }
 
 /// A local network interface known to the operating system and tracked by
@@ -204,6 +214,26 @@ impl NetworkLink {
     }
 }
 
+/// Formats as a one-line, labeled summary for logs, for example:
+/// `name="Wi-Fi" id={EB0B...} kind/role=Wifi/Infrastructure state=Up readiness=Ready addrs=[192.168.0.181/24]`.
+/// Metrics are omitted; use `Debug` for every field.
+impl fmt::Display for NetworkLink {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "name={:?} id={} kind+role={:?}/{:?} state={:?} readiness={:?} addrs=[",
+            self.name, self.id, self.kind, self.role, self.state, self.readiness
+        )?;
+        for (i, a) in self.addresses.iter().enumerate() {
+            if i > 0 {
+                f.write_str(", ")?;
+            }
+            write!(f, "{a}")?;
+        }
+        f.write_str("]")
+    }
+}
+
 /// Identifies a local network interface.
 ///
 /// The identifier stays the same when the interface's addresses or
@@ -211,6 +241,12 @@ impl NetworkLink {
 /// as the same interface.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct LinkId(pub String);
+
+impl fmt::Display for LinkId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
 
 /// The networking technology of a local interface.
 ///
@@ -348,6 +384,12 @@ impl LinkAddress {
     }
 }
 
+impl fmt::Display for LinkAddress {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}/{}", self.address, self.prefix_len)
+    }
+}
+
 /// What the platform can tell about a link's quality.
 ///
 /// Every field is optional; `None` means unknown. The figures are nominal,
@@ -438,6 +480,34 @@ pub enum LinkEvent {
         /// Its new role.
         role: NetworkRole,
     },
+}
+
+impl fmt::Display for LinkEvent {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Added(link) => write!(f, "added: {link}"),
+            Self::Removed(id) => write!(f, "removed: {id}"),
+            Self::StateChanged { link_id, state } => {
+                write!(f, "state changed: {link_id} -> {state:?}")
+            }
+            Self::ReadinessChanged { link_id, readiness } => {
+                write!(f, "readiness changed: {link_id} -> {readiness:?}")
+            }
+            Self::AddressesChanged { link_id, addresses } => {
+                write!(f, "addresses changed: {link_id} -> [")?;
+                for (i, a) in addresses.iter().enumerate() {
+                    if i > 0 {
+                        f.write_str(", ")?;
+                    }
+                    write!(f, "{a}")?;
+                }
+                f.write_str("]")
+            }
+            Self::RoleChanged { link_id, role } => {
+                write!(f, "role changed: {link_id} -> {role:?}")
+            }
+        }
+    }
 }
 
 /// An error from a [`NetworkLinkManager`] operation.
@@ -716,12 +786,16 @@ impl NetworkLinkManager {
     /// 3. Replace the snapshot and compute the events from the old one.
     /// 4. Update the aggregate [`NetworkStatus`].
     /// 5. Publish the events, after the snapshot is already updated.
+    ///
+    /// Refreshes that find no change are logged at `trace`, so the periodic
+    /// polling does not fill the debug log.
     pub async fn refresh(&self) {
         tracing::trace!("refreshing network links");
         let platform_links = match self.inner.provider.get_links().await {
             Ok(links) => links,
             Err(error) => {
                 tracing::warn!(%error, "could not read network links; keeping the last snapshot");
+                // Never stay in `Starting` forever because the first read failed.
                 let _ = self.inner.status.send_if_modified(|status| {
                     let starting = *status == NetworkStatus::Starting;
                     if starting {
@@ -739,14 +813,21 @@ impl NetworkLinkManager {
             .map(NetworkLink::from_platform)
             .collect();
 
-        let events = {
+        // Count under the same lock that replaces the snapshot, so the events,
+        // the counts and the status all describe the same snapshot.
+        let (events, total, ready) = {
             let mut links = self.inner.links.write().unwrap_or_else(|p| p.into_inner());
             let events = diff(links.as_slice(), &new_links);
+            let total = new_links.len();
+            let ready = new_links
+                .iter()
+                .filter(|l| l.readiness == LinkReadiness::Ready)
+                .count();
             *links = new_links;
-            events
+            (events, total, ready)
         };
 
-        let status = if self.ready_links().is_empty() {
+        let status = if ready == 0 {
             NetworkStatus::NoReadyLink
         } else {
             NetworkStatus::HasReadyLink
@@ -754,25 +835,29 @@ impl NetworkLinkManager {
         let _ = self.inner.status.send_if_modified(|current| {
             let changed = *current != status;
             if changed {
-                tracing::debug!(from = ?*current, to = ?status, "network status changed");
+                tracing::info!(from = ?*current, to = ?status, "network status changed");
             }
             *current = status;
             changed
         });
 
-        {
+        if events.is_empty() {
+            tracing::trace!(
+                links = total,
+                ready,
+                "network snapshot refreshed, no changes"
+            );
+        } else {
             tracing::debug!(
-                links = self.links().len(),
-                ready = self.ready_links().len(),
+                links = total,
+                ready,
                 events = events.len(),
                 "network snapshot refreshed"
             );
-            if events.is_empty() {
-                tracing::trace!("no link changes");
-            }
         }
+
         for event in events {
-            tracing::trace!(?event, "network link event");
+            tracing::debug!(%event, "network link event");
             let _ = self.inner.events.send(event);
         }
     }

@@ -91,7 +91,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
             }
         }
     }
-    
+
     // ---------------- Connect: initiator side ----------------
 
     pub(super) fn handle_connect(&mut self, device_id: &str) -> String {

@@ -57,17 +57,42 @@ tauri-winrt-notification = "0.8.1"
 # Feature list and version pinned to match tauri-winrt-notification 0.8.1's
 # own `windows` dependency.
 windows = { version = "0.62", features = [
-    "Data_Xml_Dom",
+    # Foundation
+    "Foundation",
+    "Foundation_Collections",
+
+    # Devices
+    "Devices_Enumeration",
+    "Devices_Radios",
     "Devices_WiFi",
     "Devices_WiFiDirect",
+
+    # Networking
+    "Networking_Connectivity",
+    "Networking_NetworkOperators",
+
+    # Security
     "Security_Credentials",
-    "Foundation_Collections",
-    "UI_Notifications",
+
+    # COM
     "Win32_System_Com",
+
+    # Existing project features
+    "Data_Xml_Dom",
+    "UI_Notifications",
 ] }
-# IPC endpoint hardening: current-user SID -> SDDL for the named pipe DACL.
+
 windows-sys = { version = "0.61.2", features = [
+    # Windows foundation
     "Win32_Foundation",
+
+    # Network link provider
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_NetworkManagement_WiFi",
+    "Win32_Networking_WinSock",
+
+    # IPC endpoint hardening
     "Win32_Security",
     "Win32_Security_Authorization",
     "Win32_System_Threading",
