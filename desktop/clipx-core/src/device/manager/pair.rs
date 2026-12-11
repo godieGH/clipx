@@ -24,7 +24,9 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
         let Some(seen) = self.seen.get(device_id).cloned() else {
             return "device not found".to_string();
         };
-        let addr = SocketAddr::new(seen.addr, seen.ws_port as u16);
+        let Some(addr) = seen.dial_addr() else {
+            return "device not found".to_string();
+        };
 
         self.pair_sessions.insert(
             device_id.to_string(),
@@ -102,7 +104,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
 
         let seen = self.seen.get(&device_id);
         let addr = seen
-            .map(|d| SocketAddr::new(d.addr, d.ws_port as u16))
+            .and_then(|d| d.dial_addr())
             .unwrap_or_else(|| SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0));
         let device_type = seen
             .map(|d| d.device_type)

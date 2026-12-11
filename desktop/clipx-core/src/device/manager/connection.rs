@@ -1,42 +1,27 @@
+use crate::netio::netlink::LinkReadiness;
+
 use super::*;
 
 impl<E: Engine + Clone + 'static> DeviceManager<E> {
-    pub(super) fn handle_announce(&mut self, announce: proto::Announce, addr: IpAddr) {
-        let Ok(device_type) = proto::DeviceType::try_from(announce.device_type) else {
-            tracing::warn!("Unknown device_type {} from {addr}", announce.device_type);
-            return;
-        };
-        let Ok(pub_key_fingerprint): Result<[u8; 32], _> =
-            announce.fingerprint.as_slice().try_into()
-        else {
-            tracing::warn!("malformed public key fingerprint from {addr}, ignoring announce");
-            return;
-        };
-        let device_id = hex::encode(pub_key_fingerprint);
+    /// Handles one validated announcement. Discovery already checked the
+    /// announcement and resolved the local link, so this only records the path.
+    pub(super) fn handle_discovered(&mut self, peer: DiscoveredPeer) {
+        let device_id = peer.peer_id.clone();
+        let device_name = peer.name.clone();
+        let device_type = peer.device_type;
+        let addr = peer.peer_path.remote_addr;
+        let link_id = peer.peer_path.link_id.clone();
 
-        let just_appeared = !self.seen.already_seen(&device_id);
+        let just_appeared = self.seen.observe(peer);
         if just_appeared {
             tracing::info!(
                 "New {} device discovered: {}({addr})",
                 String::from(device_type),
-                announce.device_name
+                device_name
             );
         } else {
-            tracing::trace!(device_id = %shorter!(&device_id), %addr, ws_port = announce.ws_port, "peer discovery announcement refreshed");
+            tracing::trace!(device_id = %shorter!(&device_id), %addr, ?link_id, "peer discovery announcement refreshed");
         }
-
-        self.seen.upsert(SeenDevice {
-            id: device_id.clone(),
-            name: announce.device_name.clone(),
-            device_type,
-            addr,
-            ws_port: announce.ws_port,
-            last_seen: Instant::now(),
-            supports_tls: announce.hello.as_ref().is_some_and(|h| {
-                h.capabilities
-                    .contains(&(proto::PeerCapabilities::CapabilityTls as i32))
-            }),
-        });
 
         if just_appeared {
             self.notify_devices_changed();
@@ -58,6 +43,25 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
         }
     }
 
+    /// Paths through a link that went away (or stopped being ready) are dead:
+    /// drop them now instead of waiting for them to go stale.
+    pub(super) fn handle_link_event(&mut self, event: LinkEvent) {
+        let gone = match event {
+            LinkEvent::Removed(link_id) => Some(link_id),
+            LinkEvent::ReadinessChanged {
+                link_id,
+                readiness: LinkReadiness::NotReady,
+            } => Some(link_id),
+            _ => None,
+        };
+        if let Some(link_id) = gone
+            && self.seen.drop_link(&link_id)
+        {
+            tracing::debug!(?link_id, "dropped peer paths on a link that went away");
+            self.notify_devices_changed();
+        }
+    }
+
     // ---------------- Connect: initiator side ----------------
 
     pub(super) fn handle_connect(&mut self, device_id: &str) -> String {
@@ -70,10 +74,9 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
         if self.connect_sessions.contains_key(device_id) {
             return "connect already in progress".to_string();
         }
-        let Some(seen) = self.seen.get(device_id).cloned() else {
+        let Some(addr) = self.seen.get(device_id).and_then(|seen| seen.dial_addr()) else {
             return "device not currently reachable".to_string();
         };
-        let addr = SocketAddr::new(seen.addr, seen.ws_port as u16);
         tracing::debug!(device_id = %shorter!(device_id), %addr, "Handle connect: triggered/auto-connect");
 
         self.connect_sessions
@@ -103,7 +106,11 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
         // A device that has used TLS with us is always dialed over TLS, no
         // matter what its (unauthenticated) announcement says.
         let tls_required = self.trusted.get(device_id).is_some_and(|d| d.tls_required);
-        let use_tls = tls_required || self.seen.get(device_id).is_some_and(|s| s.supports_tls);
+        let use_tls = tls_required
+            || self
+                .seen
+                .get(device_id)
+                .is_some_and(|s| s.supports_tls_at(addr));
         let (reply_tx, _reply_rx) = oneshot::channel();
         let _ = tx.send(TransportCommand::Connect {
             device_id: device_id.to_string(),
@@ -625,7 +632,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
         let addr = self
             .seen
             .get(&device_id)
-            .map(|d| SocketAddr::new(d.addr, d.ws_port as u16))
+            .and_then(|d| d.dial_addr())
             .unwrap_or_else(|| SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0));
 
         let mut sess = ConnectSession::new_responder(addr);

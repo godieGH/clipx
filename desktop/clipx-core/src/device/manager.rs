@@ -13,6 +13,8 @@ use crate::device::pairing::{ConnectSession, ConnectStage, PairSession, PairStag
 use crate::device::{config, pairing};
 use crate::message::proto::Hello;
 use crate::message::proto::{self, clipboard_message, peer_message::Body};
+use crate::netio::discovery::DiscoveredPeer;
+use crate::netio::netlink::LinkEvent;
 use crate::netio::transport::{TransportCommand, TransportEvent};
 use crate::notification::{PairDecision, Prompt, platform::NotificationEngine as Engine};
 use crate::platform::CoreEvent;
@@ -424,11 +426,12 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
     pub async fn run(
         mut self,
         mut shutdown_rx: watch::Receiver<bool>,
-        mut discovered_rx: mpsc::UnboundedReceiver<(proto::Announce, SocketAddr)>,
+        mut discovered_rx: mpsc::UnboundedReceiver<DiscoveredPeer>,
         mut device_rx: mpsc::UnboundedReceiver<DeviceCommands>,
         mut peer_event_rx: mpsc::UnboundedReceiver<TransportEvent>,
         mut clipboard_out_rx: mpsc::UnboundedReceiver<ClipboardOutbound>,
         clipboard_tx: mpsc::UnboundedSender<ClipboardCommand>,
+        mut link_events: broadcast::Receiver<LinkEvent>,
     ) {
         tracing::info!("device manager started");
         let mut prune_interval = tokio::time::interval(Duration::from_secs(10));
@@ -453,7 +456,10 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
                         break;
                     }
                 }
-                Some((announce, addr)) = discovered_rx.recv() => { self.handle_announce(announce, addr.ip()); }
+                Some(peer) = discovered_rx.recv() => { self.handle_discovered(peer); }
+                // A lagged or closed receiver is not an error here: stale paths
+                // are also pruned by age, so missing an event only delays cleanup.
+                Ok(event) = link_events.recv() => { self.handle_link_event(event); }
                _ = prune_interval.tick() => {
                     if self.seen.prune_stale(Duration::from_secs(10)) {
                         self.notify_devices_changed();

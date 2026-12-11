@@ -379,18 +379,21 @@ impl IpcService {
                     response: Some(clipx::ipc_response::Response::Seen(clipx::SeenResponse {
                         devices: devices
                             .into_iter()
-                            .map(|device| clipx::DeviceInfo {
-                                id: device.id,
-                                name: device.name,
-                                device_type: device.device_type as i32,
-                                address: device.addr.to_string(),
-                                last_seen_ms: device.last_seen.elapsed().as_millis() as u64,
-                                ws_port: device.ws_port,
-                                connection: clipx::ConnectionState::Disconnected as i32,
-                                auto_connect: false,
-                                trusted: false,
-                                auto_send: false,
-                                send_kinds: 0,
+                            .map(|device| {
+                                let (address, last_seen_ms, ws_port) = device.best_path_summary();
+                                clipx::DeviceInfo {
+                                    id: device.id,
+                                    name: device.name,
+                                    device_type: device.device_type as i32,
+                                    address,
+                                    last_seen_ms,
+                                    ws_port,
+                                    connection: clipx::ConnectionState::Disconnected as i32,
+                                    auto_connect: false,
+                                    trusted: false,
+                                    auto_send: false,
+                                    send_kinds: 0,
+                                }
                             })
                             .collect(),
                     })),
@@ -408,18 +411,22 @@ impl IpcService {
                         clipx::TrustedResponse {
                             devices: devices
                                 .into_iter()
-                                .map(|device| clipx::DeviceInfo {
-                                    id: device.id,
-                                    name: device.name,
-                                    device_type: device.device_type as i32,
-                                    address: device.addr.to_string(),
-                                    last_seen_ms: device.last_seen.elapsed().as_millis() as u64,
-                                    ws_port: device.ws_port,
-                                    connection: clipx::ConnectionState::Disconnected as i32,
-                                    auto_connect: false,
-                                    trusted: false,
-                                    auto_send: false,
-                                    send_kinds: 0,
+                                .map(|device| {
+                                    let (address, last_seen_ms, ws_port) =
+                                        device.best_path_summary();
+                                    clipx::DeviceInfo {
+                                        id: device.id,
+                                        name: device.name,
+                                        device_type: device.device_type as i32,
+                                        address,
+                                        last_seen_ms,
+                                        ws_port,
+                                        connection: clipx::ConnectionState::Disconnected as i32,
+                                        auto_connect: false,
+                                        trusted: false,
+                                        auto_send: false,
+                                        send_kinds: 0,
+                                    }
                                 })
                                 .collect(),
                         },
@@ -534,18 +541,22 @@ impl IpcService {
                         clipx::ConnectedResponse {
                             devices: devices
                                 .into_iter()
-                                .map(|device| clipx::DeviceInfo {
-                                    id: device.id,
-                                    name: device.name,
-                                    device_type: device.device_type as i32,
-                                    address: device.addr.to_string(),
-                                    last_seen_ms: device.last_seen.elapsed().as_millis() as u64,
-                                    ws_port: device.ws_port,
-                                    connection: clipx::ConnectionState::Disconnected as i32,
-                                    auto_connect: false,
-                                    trusted: false,
-                                    auto_send: false,
-                                    send_kinds: 0,
+                                .map(|device| {
+                                    let (address, last_seen_ms, ws_port) =
+                                        device.best_path_summary();
+                                    clipx::DeviceInfo {
+                                        id: device.id,
+                                        name: device.name,
+                                        device_type: device.device_type as i32,
+                                        address,
+                                        last_seen_ms,
+                                        ws_port,
+                                        connection: clipx::ConnectionState::Disconnected as i32,
+                                        auto_connect: false,
+                                        trusted: false,
+                                        auto_send: false,
+                                        send_kinds: 0,
+                                    }
                                 })
                                 .collect(),
                         },

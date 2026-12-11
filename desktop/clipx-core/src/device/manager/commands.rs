@@ -19,6 +19,8 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
             .list()
             .map(|trusted_device| {
                 let seen = self.seen.get(&trusted_device.id);
+                let (address, last_seen_ms, ws_port) =
+                    seen.map(|s| s.best_path_summary()).unwrap_or_default();
                 let connection = if self.connected.contains_key(&trusted_device.id) {
                     proto::ConnectionState::Connected
                 } else if self.connect_sessions.contains_key(&trusted_device.id) {
@@ -32,11 +34,9 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
                     id: trusted_device.id.clone(),
                     name: trusted_device.name.clone(),
                     device_type: trusted_device.device_type as i32,
-                    address: seen.map(|s| s.addr.to_string()).unwrap_or_default(),
-                    last_seen_ms: seen
-                        .map(|s| s.last_seen.elapsed().as_millis() as u64)
-                        .unwrap_or_default(),
-                    ws_port: seen.map(|s| s.ws_port).unwrap_or_default(),
+                    address,
+                    last_seen_ms,
+                    ws_port,
                     connection: connection as i32,
                     auto_connect: trusted_device.auto_connect,
                     trusted: true,
@@ -67,7 +67,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
                     })
                     .cloned()
                     .collect::<Vec<SeenDevice>>();
-                devices.sort_by_key(|b| std::cmp::Reverse(b.last_seen));
+                devices.sort_by_key(|b| std::cmp::Reverse(b.last_seen()));
                 let _ = reply_to.send(devices);
             }
             DeviceCommands::Pair {
@@ -97,10 +97,12 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
                             id: td.id.clone(),
                             name: td.name.clone(),
                             device_type: td.device_type,
-                            addr: IpAddr::V4(Ipv4Addr::UNSPECIFIED),
-                            ws_port: 0,
-                            last_seen: Instant::now(),
-                            supports_tls: false,
+                            paths: vec![crate::netio::discovery::PeerPath {
+                                link_id: None,
+                                remote_addr: SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0),
+                                supports_tls: false,
+                                last_seen: Instant::now(),
+                            }],
                         })
                     })
                     .collect::<Vec<SeenDevice>>();

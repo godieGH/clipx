@@ -1,9 +1,10 @@
 use serde::{Deserialize, Serialize};
-use std::net::IpAddr;
+use std::net::SocketAddr;
 use std::time::{Instant, SystemTime};
 
 // just reuse from the protobuf def.
 pub use crate::message::proto::DeviceType;
+use crate::netio::discovery::PeerPath;
 
 /// A device that has been paired and is persisted to disk.
 /// Identity only — no connection state, no address (that's session-specific).
@@ -54,16 +55,54 @@ fn default_send_kinds() -> u32 {
 
 /// A device currently visible via discovery. Purely in-memory, ephemeral —
 /// rebuilt from scratch every time core starts, gone once it stops broadcasting.
+/// A device currently visible via discovery. Purely in-memory, ephemeral —
+/// rebuilt from scratch every time core starts, gone once it has no paths left.
+///
+/// A device can be visible through several paths at once (different local
+/// links). Which one to use is decided here, in `best_path`, so the choice can
+/// later consider link quality without touching the callers.
 #[derive(Debug, Clone)]
 pub struct SeenDevice {
     pub id: String,
     pub name: String,
     pub device_type: DeviceType,
-    pub addr: IpAddr,
-    pub ws_port: u32,
-    pub last_seen: Instant,
-    /// Peer's announcement advertised CAPABILITY_TLS.
-    pub supports_tls: bool,
+    pub paths: Vec<PeerPath>,
+}
+
+impl SeenDevice {
+    /// The path to use now: the freshest one.
+    pub fn best_path(&self) -> Option<&PeerPath> {
+        self.paths.iter().max_by_key(|p| p.last_seen)
+    }
+
+    /// Address to dial over the best path.
+    pub fn dial_addr(&self) -> Option<SocketAddr> {
+        self.best_path().map(|p| p.remote_addr)
+    }
+
+    pub fn last_seen(&self) -> Option<Instant> {
+        self.best_path().map(|p| p.last_seen)
+    }
+
+    /// Whether the peer advertised TLS on the path that reaches `addr`.
+    pub fn supports_tls_at(&self, addr: SocketAddr) -> bool {
+        self.paths
+            .iter()
+            .any(|p| p.remote_addr.ip() == addr.ip() && p.supports_tls)
+    }
+
+    /// `(address, last_seen_ms, ws_port)` of the best path, as the IPC
+    /// `DeviceInfo` reports them. Empty and zero when there is no path.
+    pub fn best_path_summary(&self) -> (String, u64, u32) {
+        match self.best_path() {
+            Some(path) => (
+                path.remote_addr.ip().to_string(),
+                path.last_seen.elapsed().as_millis() as u64,
+                u32::from(path.remote_addr.port()),
+            ),
+            None => (String::new(), 0, 0),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]

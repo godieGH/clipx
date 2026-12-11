@@ -1,6 +1,6 @@
 # ClipX Network Link Policy and Requirements
 
-1. Purpose
+## 1. Purpose
 
 ClipX is a cross-platform application that allows devices to discover one another and exchange clipboard content and files over local networks.
 
@@ -12,9 +12,9 @@ Netlink must not assume that a device has only one active network connection or 
 
 This document defines the networking requirements, policies, and implementation rules that platform providers and other Netlink components should follow.
 
-2. Core Networking Principles
+## 2. Core Networking Principles
 
-2.1 Multiple links are supported
+### 2.1 Multiple links are supported
 
 A device may have several network links available simultaneously.
 
@@ -31,7 +31,7 @@ Netlink must be capable of tracking multiple links at the same time.
 
 It must not enforce a single globally selected or preferred network interface.
 
-2.2 Interface existence is different from connectivity
+### 2.2 Interface existence is different from connectivity
 
 A network interface may exist without being connected to a network.
 
@@ -44,7 +44,7 @@ Therefore:
 - Interface state, network configuration, and ClipX readiness must be represented separately.
 - Interfaces that are currently unavailable may still be tracked so their future state changes can be detected.
 
-2.3 Local link availability is different from peer reachability
+### 2.3 Local link availability is different from peer reachability
 
 Netlink manages local networking resources.
 
@@ -56,7 +56,7 @@ Likewise, a peer may be reachable through several different links.
 
 Peer discovery and peer-path tracking belong to the discovery or peer-management subsystem.
 
-2.4 Platform independence
+### 2.4 Platform independence
 
 The common Netlink model must not depend on operating-system-specific networking types or APIs.
 
@@ -64,9 +64,9 @@ Platform providers are responsible for translating native networking information
 
 The common manager should not need to know whether information came from Windows, Linux, Android, or macOS.
 
-3. Link Identification and Classification
+## 3. Link Identification and Classification
 
-3.1 Link identity
+### 3.1 Link identity
 
 Every tracked interface must have a platform-provided identifier.
 
@@ -74,7 +74,7 @@ The identifier should represent the interface itself, not its IP address.
 
 IP addresses can change during the lifetime of an interface. Such changes must not automatically be treated as the removal of one interface and creation of another.
 
-3.2 Link kinds
+### 3.2 Link kinds
 
 ClipX primarily uses:
 
@@ -88,7 +88,7 @@ Examples include cellular and tunnel interfaces.
 
 A mobile hotspot is generally classified as Wi-Fi, with its role represented separately.
 
-3.3 Network roles
+### 3.3 Network roles
 
 The role describes how the local device participates in the network.
 
@@ -101,9 +101,9 @@ Examples include:
 
 The role must not be confused with the underlying link technology.
 
-4. Interface State and Readiness
+## 4. Interface State and Readiness
 
-4.1 Interface state
+### 4.1 Interface state
 
 Interface state describes the operational condition reported by the operating system.
 
@@ -115,7 +115,7 @@ It does not guarantee:
 - Reachability to another device.
 - Successful ClipX communication.
 
-4.2 Link readiness
+### 4.2 Link readiness
 
 Readiness describes whether ClipX can use the link for its networking operations.
 
@@ -125,17 +125,19 @@ Readiness must not be determined solely by whether DHCP succeeded. Static and au
 
 Peer discovery must not be a prerequisite for declaring a local link ready.
 
-4.3 Unknown information
+Readiness is derived by the manager, not reported by providers. The exact rule is in section 11.
+
+### 4.3 Unknown information
 
 Platform implementations should report "Unknown" when information cannot be reliably determined.
 
-They must not invent state or readiness information to fill missing platform capabilities.
+They must not invent state, kind, role, or metrics to fill missing platform capabilities.
 
-5. Address Information
+## 5. Address Information
 
 A link may have zero or more assigned IP addresses.
 
-Both IPv4 and IPv6 addresses should be supported.
+Both IPv4 and IPv6 addresses should be reported.
 
 Where available, address information should include the subnet prefix length.
 
@@ -145,15 +147,17 @@ An empty address collection is valid and does not mean the interface does not ex
 
 Address changes should update the existing link rather than automatically create a new link.
 
-6. Discovery and Communication Requirements
+IPv6 addresses are reported and tracked, but they do not yet make a link ready (see section 11).
 
-6.1 Multiple-link discovery
+## 6. Discovery and Communication Requirements
+
+### 6.1 Multiple-link discovery
 
 ClipX should be able to perform discovery over multiple usable links simultaneously.
 
 Discovery must not assume that the default network interface is the only interface capable of reaching another ClipX device.
 
-6.2 Multiple peer paths
+### 6.2 Multiple peer paths
 
 The same peer may be discovered through multiple local links.
 
@@ -163,7 +167,7 @@ These paths must not overwrite one another merely because they belong to the sam
 
 Each path should retain its associated local link and remote socket address.
 
-6.3 Link-aware communication
+### 6.3 Link-aware communication
 
 When necessary, ClipX must be able to associate network operations with the intended local link.
 
@@ -171,13 +175,15 @@ Listening on a wildcard address does not, by itself, guarantee that an outbound 
 
 Platform-specific binding and routing behavior must be considered when implementing link-aware communication.
 
-6.4 No assumption of Internet access
+A provider that cannot bind a socket to a link must return an error. It must never silently ignore the request.
+
+### 6.4 No assumption of Internet access
 
 Local ClipX communication must not require Internet connectivity.
 
 A network may be usable for local device communication even when it has no Internet access.
 
-7. Platform Provider Requirements
+## 7. Platform Provider Requirements
 
 Every platform provider should:
 
@@ -189,24 +195,36 @@ Every platform provider should:
 6. Report platform errors through the common platform error type.
 7. Support monitoring of network changes where the platform provides suitable mechanisms.
 8. Expose platform-specific operations through the common provider boundary when required by Netlink.
+9. Never report readiness. Report links as `PlatformLink`, which has no readiness field.
+10. Treat `watch` as a bare "something changed" signal. The manager re-reads the links after every notification, so providers should not try to encode state in it.
+11. Declare optional abilities as capabilities, and declare one only if it works on the current platform and OS version.
+12. Report `changed_system = false` when an activation changed nothing because the platform was already in the requested state.
+13. Report Wi-Fi Direct discovery through watch_p2p and p2p_snapshot, not through NetworkChange,
+14. Declare can_wifi_direct_p2p only where the OS supports non-legacy P2P.
 
 Platform implementations should use native APIs where appropriate rather than relying on one generic interface-enumeration mechanism for every networking capability.
 
-8. Manager Responsibilities
+**Known limitation of the generic fallback provider.** The generic provider is built on `if-addrs`, which lists interfaces by address. An interface with no assigned address is therefore not reported, which conflicts with requirement 4 and section 2.2. Platform-specific providers must report such interfaces.
 
-NetworkLinkManager is responsible for:
+## 8. Manager Responsibilities
+
+`NetworkLinkManager` is responsible for:
 
 - Obtaining the initial interface snapshot.
 - Maintaining the current collection of tracked links.
+- Sanitizing provider data: dropping links with empty or duplicate ids, removing invalid prefix lengths, and ordering links and addresses deterministically.
+- Deriving readiness for every link.
 - Detecting additions, removals, and changes.
 - Updating link state, readiness, and address information.
+- Maintaining the aggregate network status.
 - Coordinating platform-specific networking operations.
+- Tracking the activations it created and undoing them on shutdown.
 - Publishing common link events when changes need to be communicated.
 - Providing consumers with the current link snapshot.
 
 The manager must not own remote peer identities or peer discovery state.
 
-9. Event Policy
+## 9. Event Policy
 
 Platform-specific changes should be translated into common ClipX link events by the manager.
 
@@ -216,11 +234,15 @@ Events describe changes to local links, such as:
 - An interface changing operational state.
 - A link becoming ready or no longer ready.
 
+Link events are `Added`, `Removed`, `StateChanged`, `ReadinessChanged`, `AddressesChanged`, and `RoleChanged`.
+
+Changes to a link's name, kind, or metrics update the snapshot silently and produce no event.
+
 The manager is responsible for updating its current snapshot before publishing the corresponding event.
 
-Consumers should not assume that events are a permanent or complete history of network state. They should be able to retrieve the latest snapshot when necessary.
+Consumers should not assume that events are a permanent or complete history of network state. They should be able to retrieve the latest snapshot when necessary. A subscriber that falls behind should re-read the snapshot.
 
-10. Implementation Rules
+## 10. Implementation Rules
 
 - Do not assume there is only one active network interface.
 - Do not use an interface's IP address as its identity.
@@ -234,8 +256,69 @@ Consumers should not assume that events are a permanent or complete history of n
 - Do not assume every platform supports the same networking capabilities.
 - Do not let platform-specific implementation details leak into the common network model.
 - Do not allow one peer's newly discovered path to silently replace its other valid paths.
+- Do not select one global link; choose per peer path.
+- Do not let a provider decide readiness.
+- Do not treat a discovered P2P device as a link.
 
-11. Design Objective
+## 11. Readiness Rule
+
+A link is ready when it is not known to be down and has at least one usable IPv4 address.
+
+11.1 A state of `Down` is never ready. `Up` and `Unknown` are both allowed.
+
+11.2 A usable address is not unspecified, loopback, multicast, or broadcast.
+
+11.3 Static, DHCP, and link-local addresses all count.
+
+11.4 IPv6 addresses are reported but do not yet make a link ready, because discovery and transport are IPv4-only today.
+
+11.5 Readiness is derived by the manager and never reported by providers.
+
+11.6 Readiness says nothing about peers. A ready link may have no discovered peers.
+
+## 12. Path Selection
+
+12.1 There is no global preferred link. Selection happens per peer path, when a peer is contacted.
+
+12.2 A path consists of a peer, a local link, and a remote address. A peer may have several paths, and a new path must not replace the others.
+
+12.3 Only ready links are candidates for new paths. When a path's link is removed or stops being ready, the peer's other paths stay valid.
+
+12.4 Where a received packet must be tied to a link, the manager matches the sender's address against link subnets. Two links on the same subnet cannot be told apart this way, so this must not be relied on for those cases.
+
+12.5 To send through a chosen link, the caller uses the link's local address or asks the provider to bind the socket. A provider that cannot bind must return an error, never silently ignore the request.
+
+12.6 Link metrics may be used to compare paths, for example to move a large transfer to a faster link. They are nominal figures and may be missing.
+
+12.7 Peer-path storage and selection logic belong to discovery and transport, not to the link manager. The manager only provides the building blocks: link lookup by address, local address lookup, socket binding, and link metrics.
+
+## 13. Activation
+
+13.1 Activation means enabling Wi-Fi, starting a hotspot, creating a Wi-Fi Direct group, or joining a network. It is always initiated by the user, never automatically.
+
+13.2 The manager checks the provider's declared capabilities first. If the capability is missing, it fails with an "unsupported" error and does not call the platform.
+
+13.3 Each activation returns an opaque handle that only the provider interprets.
+
+13.4 Activations that report `changed_system = false` are not undone, so state the user set up themselves is left alone.
+
+13.5 On shutdown the manager undoes the activations it made, newest first. A failure to undo one is logged and does not stop the rest.
+
+13.6 Real Wi-Fi Direct (P2P) is activated in steps: discovery, connect or accept, then the group forms. It needs no credentials. Every step is user-initiated, and accepting an incoming request needs explicit user confirmation. Discovered devices are not links. A link exists only once the group forms, and it is then reported like any other link with kind WifiDirect and a negotiated role.
+
+13.7 Legacy Wi-Fi Direct (StartWifiDirectGroup) remains the cross-platform mode, because it is the only one a device without P2P support can join.
+
+## 14. Startup State
+
+14.1 The status is `Starting` until the first snapshot is read, then `NoReadyLink` or `HasReadyLink`.
+
+14.2 Discovery and transport must not start until the status is `HasReadyLink`.
+
+14.3 Waiting for a ready link must never block activation requests. Otherwise a device with no network could never create one.
+
+14.4 A failed first read must not leave the status at `Starting`. It becomes `NoReadyLink` so that startup can continue.
+
+## 15. Design Objective
 
 Netlink should provide ClipX with an accurate, continuously maintainable view of the local networking resources available to the application.
 

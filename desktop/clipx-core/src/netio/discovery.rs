@@ -1,15 +1,91 @@
 use crate::device::identity::DeviceIdentity;
 use crate::message::proto;
+use crate::netio::netlink::{LinkId, NetworkLinkManager};
 use prost::Message;
 use socket2::{Domain, Socket, Type};
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
+use std::time::Instant;
 use tokio::{
     net::UdpSocket,
     sync::{mpsc, watch},
     task::JoinHandle,
     time::Duration,
 };
+
+/// A known route to a peer through one of the local network links.
+///
+/// A peer may have several paths through different local links, and one
+/// local link may provide paths to several peers.
+///
+/// This type relates a local link to a remote peer. It lives here only as
+/// an initial shared model; peer-path tracking will ultimately belong to
+/// discovery or the peer registry, not to [`NetworkLinkManager`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PeerPath {
+    /// Local link this path goes through, or `None` when no known link's
+    /// subnet contains the sender (for example before Netlink has its first
+    /// snapshot). The next announcement refreshes it.
+    pub link_id: Option<LinkId>,
+    /// Sender's IP with the WebSocket port it announced: what gets dialed.
+    pub remote_addr: SocketAddr,
+    /// The peer advertised TLS on this path's announcement.
+    pub supports_tls: bool,
+    /// When was the last announcement seen from this peer through this path
+    pub last_seen: Instant,
+}
+
+/// A validated announcement: who the peer is and one path to it.
+#[derive(Debug, Clone)]
+pub struct DiscoveredPeer {
+    pub peer_id: String,
+    pub name: String,
+    pub device_type: proto::DeviceType,
+    pub peer_path: PeerPath,
+}
+
+/// Validates an announcement and ties it to a local link. Returns `None` for
+/// malformed announcements (they are logged and dropped).
+fn discovered_peer(
+    announce: proto::Announce,
+    src_addr: SocketAddr,
+    links: &NetworkLinkManager,
+) -> Option<DiscoveredPeer> {
+    let Ok(device_type) = proto::DeviceType::try_from(announce.device_type) else {
+        tracing::warn!(
+            "Unknown device_type {} from {src_addr}",
+            announce.device_type
+        );
+        return None;
+    };
+    let Ok(fingerprint): Result<[u8; 32], _> = announce.fingerprint.as_slice().try_into() else {
+        tracing::warn!("malformed public key fingerprint from {src_addr}, ignoring announce");
+        return None;
+    };
+    let Ok(ws_port) = u16::try_from(announce.ws_port) else {
+        tracing::warn!(
+            "invalid ws_port {} from {src_addr}, ignoring announce",
+            announce.ws_port
+        );
+        return None;
+    };
+    let supports_tls = announce.hello.as_ref().is_some_and(|h| {
+        h.capabilities
+            .contains(&(proto::PeerCapabilities::CapabilityTls as i32))
+    });
+    let ip = src_addr.ip();
+    Some(DiscoveredPeer {
+        peer_id: hex::encode(fingerprint),
+        name: announce.device_name,
+        device_type,
+        peer_path: PeerPath {
+            link_id: links.link_for_addr(ip),
+            remote_addr: SocketAddr::new(ip, ws_port),
+            supports_tls,
+            last_seen: Instant::now(),
+        },
+    })
+}
 
 /// Sets up discovery's socket and spawns both the broadcaster and listener
 /// tasks. Also returns the shared socket and pending-requests map, since
@@ -18,7 +94,8 @@ use tokio::{
 pub fn spawn(
     shutdown_rx: watch::Receiver<bool>,
     identity: Arc<DeviceIdentity>,
-    discovered_tx: mpsc::UnboundedSender<(proto::Announce, SocketAddr)>,
+    links: NetworkLinkManager,
+    discovered_tx: mpsc::UnboundedSender<DiscoveredPeer>,
 ) -> std::io::Result<Vec<JoinHandle<()>>> {
     let socket = Arc::new(make_shared_socket()?);
 
@@ -32,7 +109,7 @@ pub fn spawn(
     let listen_task = {
         let socket = socket.clone();
         tokio::spawn(async move {
-            listen_for_devices(shutdown_rx, identity, discovered_tx, socket).await
+            listen_for_devices(shutdown_rx, identity, links, discovered_tx, socket).await
         })
     };
 
@@ -118,7 +195,8 @@ async fn broadcast_presence(
 async fn listen_for_devices(
     mut shutdown_rx: watch::Receiver<bool>,
     identity: Arc<DeviceIdentity>,
-    discovered_tx: mpsc::UnboundedSender<(proto::Announce, SocketAddr)>,
+    links: NetworkLinkManager,
+    discovered_tx: mpsc::UnboundedSender<DiscoveredPeer>,
     socket: Arc<UdpSocket>,
 ) {
     let mut buf = [0u8; 1024];
@@ -151,7 +229,9 @@ async fn listen_for_devices(
                     continue;
                 }
                 tracing::trace!(%src_addr, device_type = announce.device_type, "peer announcement decoded");
-                let _ = discovered_tx.send((announce, src_addr));
+                if let Some(peer) = discovered_peer(announce, src_addr, &links) {
+                    let _ = discovered_tx.send(peer);
+                }
             }
         }
     }

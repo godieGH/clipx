@@ -217,11 +217,23 @@ where
             .await;
     }));
 
+    // Local network links. `default_provider` is the only place an OS-specific
+    // provider replaces the generic one. Subscribe before the monitor starts so
+    // no event is missed.
+    let links = netio::netlink::NetworkLinkManager::new(netio::netlink::default_provider());
+    let link_events = links.subscribe();
+    tasks.push(links.spawn(shutdown_rx.clone()));
+
     let shutdown_for_discovery = shutdown_rx.clone();
     // Discovery is best-effort: a busy UDP port (for example another core on
     // a shared network namespace) must not take the whole core down. Without
     // discovery the core still starts; IPC and the transport stay up.
-    match netio::discovery::spawn(shutdown_for_discovery, identity.clone(), discovered_tx) {
+    match netio::discovery::spawn(
+        shutdown_for_discovery,
+        identity.clone(),
+        links.clone(),
+        discovered_tx,
+    ) {
         Ok(discovery_tasks) => {
             tracing::debug!(tasks = discovery_tasks.len(), "UDP discovery tasks started");
             tasks.extend(discovery_tasks)
@@ -259,6 +271,7 @@ where
                 peer_event_rx,
                 clipboard_out_rx,
                 clipboard_cmd_tx_for_device_manager.clone(),
+                link_events,
             )
             .await;
     }));
