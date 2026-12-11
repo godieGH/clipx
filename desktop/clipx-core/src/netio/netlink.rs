@@ -677,13 +677,16 @@ impl NetworkLinkManager {
         tokio::spawn(async move {
             tracing::info!("network link manager started");
             let mut changes = this.inner.provider.watch();
+            tracing::trace!("subscribed to network provider changes");
             this.refresh().await;
             loop {
                 tokio::select! {
                     _ = shutdown_rx.changed() => {
+                        tracing::debug!("network link manager shutdown requested");
                         if *shutdown_rx.borrow() { break; }
                     }
                     result = changes.changed() => {
+                        tracing::trace!("network provider reported a change; debouncing");
                         if result.is_err() {
                             tracing::warn!("network provider stopped reporting changes; link monitoring is frozen");
                             while !*shutdown_rx.borrow() {
@@ -714,6 +717,7 @@ impl NetworkLinkManager {
     /// 4. Update the aggregate [`NetworkStatus`].
     /// 5. Publish the events, after the snapshot is already updated.
     pub async fn refresh(&self) {
+        tracing::trace!("refreshing network links");
         let platform_links = match self.inner.provider.get_links().await {
             Ok(links) => links,
             Err(error) => {
@@ -728,6 +732,7 @@ impl NetworkLinkManager {
                 return;
             }
         };
+        tracing::trace!(count = platform_links.len(), "provider returned links");
 
         let new_links: Vec<NetworkLink> = sanitize(platform_links)
             .into_iter()
@@ -748,10 +753,24 @@ impl NetworkLinkManager {
         };
         let _ = self.inner.status.send_if_modified(|current| {
             let changed = *current != status;
+            if changed {
+                tracing::debug!(from = ?*current, to = ?status, "network status changed");
+            }
             *current = status;
             changed
         });
 
+        {
+            tracing::debug!(
+                links = self.links().len(),
+                ready = self.ready_links().len(),
+                events = events.len(),
+                "network snapshot refreshed"
+            );
+            if events.is_empty() {
+                tracing::trace!("no link changes");
+            }
+        }
         for event in events {
             tracing::trace!(?event, "network link event");
             let _ = self.inner.events.send(event);
@@ -872,9 +891,11 @@ impl NetworkLinkManager {
         request: ActivationRequest,
     ) -> Result<ActivationOutcome, NetlinkError> {
         if !self.capabilities().supports(&request) {
+            tracing::debug!(?request, "network activation unsupported by provider");
             return Err(NetlinkError::Unsupported(request));
         }
         let outcome = self.inner.provider.activate(request).await?;
+        tracing::debug!(handle = %outcome.handle, changed_system = outcome.changed_system, "network activated");
         self.records().push(ActivationRecord {
             handle: outcome.handle.clone(),
             changed_system: outcome.changed_system,
@@ -893,11 +914,14 @@ impl NetworkLinkManager {
     /// recorded, or [`NetlinkError::Platform`] if the platform fails to undo
     /// the change.
     pub async fn deactivate(&self, handle: &str) -> Result<(), NetlinkError> {
+        tracing::debug!(handle, "deactivating network");
         let Some(record) = self.take_record(handle) else {
             return Err(NetlinkError::UnknownActivation(handle.to_string()));
         };
         if record.changed_system {
             self.inner.provider.deactivate(&record.handle).await?;
+        } else {
+            tracing::trace!(handle, "activation changed nothing; skipping platform undo");
         }
         Ok(())
     }
@@ -908,6 +932,10 @@ impl NetworkLinkManager {
     /// do not stop the remaining cleanup.
     pub async fn deactivate_all(&self) {
         let records: Vec<ActivationRecord> = self.records().drain(..).collect();
+        let count = records.len();
+        if count > 0 {
+            tracing::debug!(count, "undoing network activations");
+        }
         for record in records.into_iter().rev() {
             if !record.changed_system {
                 continue;

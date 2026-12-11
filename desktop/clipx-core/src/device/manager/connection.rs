@@ -54,14 +54,44 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
             } => Some(link_id),
             _ => None,
         };
-        if let Some(link_id) = gone
-            && self.seen.drop_link(&link_id)
-        {
+        let Some(link_id) = gone else { return };
+
+        // Must run BEFORE drop_link, which deletes the paths we inspect.
+        // A connected device is orphaned if every path we know for it
+        // went through the lost link.
+        let orphaned: Vec<(String, String)> = self
+            .connected
+            .iter()
+            .filter(|(device_id, _)| {
+                self.seen.get(device_id).is_some_and(|seen| {
+                    !seen.paths.is_empty()
+                        && seen
+                            .paths
+                            .iter()
+                            .all(|p| p.link_id.as_ref() == Some(&link_id))
+                })
+            })
+            .map(|(device_id, connection_id)| (device_id.clone(), connection_id.clone()))
+            .collect();
+
+        if self.seen.drop_link(&link_id) {
             tracing::debug!(?link_id, "dropped peer paths on a link that went away");
             self.notify_devices_changed();
         }
-    }
 
+        for (device_id, connection_id) in orphaned {
+            tracing::info!(device_id = %shorter!(&device_id), ?link_id, "closing connection: its link went away");
+            if let Some(tx) = self.transport_tx.as_ref() {
+                let (reply_tx, _reply_rx) = oneshot::channel();
+                let _ = tx.send(TransportCommand::DisconnectOnConnection {
+                    device_id,
+                    connection_id,
+                    reply_to: reply_tx,
+                });
+            }
+        }
+    }
+    
     // ---------------- Connect: initiator side ----------------
 
     pub(super) fn handle_connect(&mut self, device_id: &str) -> String {
