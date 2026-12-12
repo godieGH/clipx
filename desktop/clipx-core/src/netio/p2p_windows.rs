@@ -45,7 +45,14 @@ pub fn spawn(
     device_tx: mpsc::UnboundedSender<DeviceCommands>,
 ) -> JoinHandle<()> {
     let rt = tokio::runtime::Handle::current();
-    tokio::task::spawn_blocking(move || run(shutdown_rx, own_fingerprint_hex, device_tx, rt))
+    tokio::task::spawn_blocking(move || {
+        let enabled = std::env::var("CLIPX_WIFI_DIRECT_LEGACY").is_ok_and(|v| v == "enable");
+        tracing::debug!(enabled, "Wi-Fi direct legacy");
+        if !enabled {
+            return;
+        }
+        run(shutdown_rx, own_fingerprint_hex, device_tx, rt)
+    })
 }
 
 fn start_or_log(ssid: &str, pass: &str) -> Option<WiFiDirectAdvertisementPublisher> {
