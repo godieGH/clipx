@@ -49,7 +49,7 @@ pub struct DiscoveredPeer {
 fn discovered_peer(
     announce: proto::Announce,
     src_addr: SocketAddr,
-    links: &NetworkLinkManager,
+    network_link_manager: &NetworkLinkManager,
 ) -> Option<DiscoveredPeer> {
     let Ok(device_type) = proto::DeviceType::try_from(announce.device_type) else {
         tracing::warn!(
@@ -79,7 +79,7 @@ fn discovered_peer(
         name: announce.device_name,
         device_type,
         peer_path: PeerPath {
-            link_id: links.link_for_addr(ip),
+            link_id: network_link_manager.link_for_addr(ip),
             remote_addr: SocketAddr::new(ip, ws_port),
             supports_tls,
             last_seen: Instant::now(),
@@ -94,7 +94,7 @@ fn discovered_peer(
 pub fn spawn(
     shutdown_rx: watch::Receiver<bool>,
     identity: Arc<DeviceIdentity>,
-    links: NetworkLinkManager,
+    network_link_manager: NetworkLinkManager,
     discovered_tx: mpsc::UnboundedSender<DiscoveredPeer>,
 ) -> std::io::Result<Vec<JoinHandle<()>>> {
     let socket = Arc::new(make_shared_socket()?);
@@ -109,7 +109,14 @@ pub fn spawn(
     let listen_task = {
         let socket = socket.clone();
         tokio::spawn(async move {
-            listen_for_devices(shutdown_rx, identity, links, discovered_tx, socket).await
+            listen_for_devices(
+                shutdown_rx,
+                identity,
+                network_link_manager,
+                discovered_tx,
+                socket,
+            )
+            .await
         })
     };
 
@@ -195,7 +202,7 @@ async fn broadcast_presence(
 async fn listen_for_devices(
     mut shutdown_rx: watch::Receiver<bool>,
     identity: Arc<DeviceIdentity>,
-    links: NetworkLinkManager,
+    network_link_manager: NetworkLinkManager,
     discovered_tx: mpsc::UnboundedSender<DiscoveredPeer>,
     socket: Arc<UdpSocket>,
 ) {
@@ -229,7 +236,7 @@ async fn listen_for_devices(
                     continue;
                 }
                 tracing::trace!(%src_addr, device_type = announce.device_type, "peer announcement decoded");
-                if let Some(peer) = discovered_peer(announce, src_addr, &links) {
+                if let Some(peer) = discovered_peer(announce, src_addr, &network_link_manager) {
                     let _ = discovered_tx.send(peer);
                 }
             }

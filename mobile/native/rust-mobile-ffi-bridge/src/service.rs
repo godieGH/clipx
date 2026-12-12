@@ -195,13 +195,19 @@ impl BridgeService {
         let core_event_listener: Arc<dyn clipx_core::platform::CoreEventListener> =
             Arc::new(crate::platform::ClipxEventAdapter(event));
 
-        let (tasks, shutdown_tx, clipboard_cmd_tx, device_tx, _core_events_tx) =
-            clipx_core::service::spawn_core_tasks(
-                clipboard_adapter,
-                notification_engine,
-                Some(core_event_listener),
-            )
-            .expect("failed to start the core");
+        let (
+            tasks,
+            shutdown_tx,
+            clipboard_cmd_tx,
+            device_tx,
+            _core_events_tx,
+            _network_link_manager,
+        ) = clipx_core::service::spawn_core_tasks(
+            clipboard_adapter,
+            notification_engine,
+            Some(core_event_listener),
+        )
+        .expect("failed to start the core");
 
         inner.tasks = tasks;
         inner.shutdown_tx = Some(shutdown_tx);

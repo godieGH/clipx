@@ -1,6 +1,7 @@
 use crate::{
     clipboard::manager::{ClipboardManager, ClipboardOutbound},
-    device, netio,
+    device,
+    netio::{self, netlink::NetworkLinkManager},
     platform::{ClipboardSink, CoreEvent, CoreEventListener},
 };
 
@@ -91,8 +92,14 @@ impl CoreService {
             crate::notification::NotificationEngine::new(),
         );
         let prompt_hub = notification_engine.hub();
-        let (tasks, shutdown_tx, clipboard_cmd_tx, device_tx, core_events_tx) =
-            spawn_core_tasks(clipboard_sink, notification_engine.clone(), None)?;
+        let (
+            tasks,
+            shutdown_tx,
+            clipboard_cmd_tx,
+            device_tx,
+            core_events_tx,
+            _network_link_manager,
+        ) = spawn_core_tasks(clipboard_sink, notification_engine.clone(), None)?;
         self.tasks = tasks;
         tracing::debug!(tasks = self.tasks.len(), "core task graph spawned");
         self.shutdown_tx = Some(shutdown_tx.clone());
@@ -164,6 +171,7 @@ pub fn spawn_core_tasks<S, N>(
         mpsc::UnboundedSender<crate::clipboard::manager::ClipboardCommand>,
         mpsc::UnboundedSender<crate::device::manager::DeviceCommands>,
         broadcast::Sender<CoreEvent>,
+        NetworkLinkManager,
     ),
     Box<dyn std::error::Error + Send + Sync>,
 >
@@ -185,6 +193,14 @@ where
     let (transport_tx, transport_rx) = mpsc::unbounded_channel();
     let (peer_event_tx, peer_event_rx) = mpsc::unbounded_channel();
     let (core_events_tx, _) = broadcast::channel::<CoreEvent>(32);
+
+    // Local network links. `default_provider` is the only place an OS-specific
+    // provider replaces the generic one. Subscribe before the monitor starts so
+    // no event is missed.
+    let network_link_manager =
+        netio::netlink::NetworkLinkManager::new(netio::netlink::default_provider());
+    let link_events_for_device_manager = network_link_manager.subscribe();
+    tasks.push(network_link_manager.spawn(shutdown_rx.clone()));
 
     // Bind synchronously, before discovery or the device manager exist, so
     // the effective WS port is recorded before anything can read it.
@@ -217,32 +233,49 @@ where
             .await;
     }));
 
-    // Local network links. `default_provider` is the only place an OS-specific
-    // provider replaces the generic one. Subscribe before the monitor starts so
-    // no event is missed.
-    let links = netio::netlink::NetworkLinkManager::new(netio::netlink::default_provider());
-    let link_events = links.subscribe();
-    tasks.push(links.spawn(shutdown_rx.clone()));
-
-    let shutdown_for_discovery = shutdown_rx.clone();
     // Discovery is best-effort: a busy UDP port (for example another core on
     // a shared network namespace) must not take the whole core down. Without
     // discovery the core still starts; IPC and the transport stay up.
-    match netio::discovery::spawn(
-        shutdown_for_discovery,
-        identity.clone(),
-        links.clone(),
-        discovered_tx,
-    ) {
-        Ok(discovery_tasks) => {
-            tracing::debug!(tasks = discovery_tasks.len(), "UDP discovery tasks started");
-            tasks.extend(discovery_tasks)
+    let mut status_rx = network_link_manager.watch_status();
+    let mut shutdown_for_discovery = shutdown_rx.clone();
+    let discovery_network_link_manager = network_link_manager.clone();
+    let identity_for_discovery = identity.clone();
+    tasks.push(tokio::spawn(async move {
+        // Wait until at least one usable network link exists.
+        tracing::debug!("Discovery waiting for a ready network link");
+        let ready = tokio::select! {
+            result = status_rx.wait_for(|status| {
+                *status == netio::netlink::NetworkStatus::HasReadyLink
+            }) => result.is_ok(),
+            _ = shutdown_for_discovery.wait_for(|shutdown| *shutdown) => false,
+        };
+
+        if !ready || *shutdown_for_discovery.borrow() {
+            return;
         }
-        Err(error) => tracing::warn!(
-            %error,
-            "UDP discovery unavailable (port 9999 in use?); running without auto-discovery"
-        ),
-    }
+
+        tracing::info!("Network link ready; starting UDP discovery");
+        match netio::discovery::spawn(
+            shutdown_for_discovery.clone(),
+            identity_for_discovery,
+            discovery_network_link_manager,
+            discovered_tx,
+        ) {
+            Ok(discovery_tasks) => {
+                tracing::debug!(tasks = discovery_tasks.len(), "UDP discovery tasks started");
+
+                for task in discovery_tasks {
+                    if let Err(error) = task.await {
+                        tracing::warn!(%error, "UDP discovery task failed");
+                    }
+                }
+            }
+            Err(error) => tracing::warn!(
+                %error,
+                "UDP discovery unavailable (port 9999 in use?); running without auto-discovery"
+            ),
+        }
+    }));
 
     #[cfg(windows)]
     tasks.push(netio::p2p_windows::spawn(
@@ -271,7 +304,7 @@ where
                 peer_event_rx,
                 clipboard_out_rx,
                 clipboard_cmd_tx_for_device_manager.clone(),
-                link_events,
+                link_events_for_device_manager,
             )
             .await;
     }));
@@ -320,6 +353,7 @@ where
         clipboard_cmd_tx,
         device_tx,
         core_events_tx,
+        network_link_manager,
     ))
 }
 
