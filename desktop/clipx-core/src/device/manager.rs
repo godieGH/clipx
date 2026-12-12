@@ -109,6 +109,10 @@ const DOWNLOAD_MAX_STALL_RETRIES: u8 = 3;
 const RESUME_STATE_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 const STALE_INCOMING_CLEANUP_INTERVAL: Duration = Duration::from_secs(15 * 60);
 
+/// How long a peer gets to answer a ping on an existing connection before a new
+/// connect request from that same peer is allowed to replace it.
+const STALE_PROBE_TIMEOUT: Duration = Duration::from_secs(3);
+
 /// Coordinates peer discovery, pairing, connection state, and file transfer flow.
 ///
 /// The device manager is the heart of the runtime. It decides whether a peer is
@@ -152,6 +156,7 @@ pub struct DeviceManager<E: Engine> {
     next_upload_id: u64,
     resume_candidates: HashMap<String, ResumeState>,
     transport_connections: HashMap<String, String>,
+    stale_probes: HashMap<String, StaleProbe>,
     // Track each peer capabilities and effective versions tied to there device_id
     // We record and clean an entry when peer connect and disconnect to avoid bloats and stale versions
     // Why in Device manager and per connection cycle, typically we do not want to
@@ -159,6 +164,14 @@ pub struct DeviceManager<E: Engine> {
     // device trusted store and identity do not change unless one clear/erase them explicitly and
     // not just by app updates
     effective_versions: HashMap<String, (u32, Vec<i32>)>,
+}
+
+/// A connect request that arrived while an older connection to the same device
+/// is still registered; it waits here while the older one is probed.
+struct StaleProbe {
+    stale_connection_id: String,
+    /// (newer connection id, tls, its challenge)
+    waiting: (String, bool, proto::PeerConnectChallenge),
 }
 
 #[derive(Debug, Clone)]
@@ -381,6 +394,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
             connect_sessions: HashMap::new(),
             connected: HashMap::new(),
             transport_connections: HashMap::new(),
+            stale_probes: HashMap::new(),
             incoming_files: HashMap::new(),
             incoming_files_dir,
             transport_tx,

@@ -38,6 +38,12 @@ pub enum TransportEvent {
         connection_id: String,
     },
     ConnectFailed(String),
+    /// Result of `TransportCommand::ProbeConnection`.
+    ProbeFinished {
+        device_id: String,
+        connection_id: String,
+        alive: bool,
+    },
     /// A decoded PeerMessage from an identified device. Pre-transport
     /// variants are consumed by DeviceManager; Body::Clipboard is defined
     /// but not routed anywhere yet.
@@ -92,6 +98,13 @@ pub enum TransportCommand {
     ListConnections {
         reply_to: oneshot::Sender<Vec<ConnectedDevice>>,
     },
+    /// Pings one connection and reports whether anything arrived from the
+    /// peer within `timeout`. Answered with `TransportEvent::ProbeFinished`.
+    ProbeConnection {
+        device_id: String,
+        connection_id: String,
+        timeout: Duration,
+    },
 }
 
 enum Registration {
@@ -102,6 +115,7 @@ enum Registration {
         outbound_tx: mpsc::Sender<OutboundFrame>,
         reply_to: Option<oneshot::Sender<bool>>,
         allow_duplicate: bool,
+        last_rx: watch::Receiver<Instant>,
     },
     Failed {
         device_id: String,
@@ -125,6 +139,7 @@ struct Conn {
     connection_id: String,
     addr: SocketAddr,
     outbound_tx: mpsc::Sender<OutboundFrame>,
+    last_rx: watch::Receiver<Instant>,
 }
 
 pub struct Transport {
@@ -473,6 +488,50 @@ impl Transport {
                     .collect();
                 let _ = reply_to.send(devices);
             }
+            TransportCommand::ProbeConnection {
+                device_id,
+                connection_id,
+                timeout,
+            } => {
+                let Some(conn) = self
+                    .connections
+                    .get(&device_id)
+                    .filter(|c| c.connection_id == connection_id)
+                else {
+                    let _ = self.event_tx.send(TransportEvent::ProbeFinished {
+                        device_id,
+                        connection_id,
+                        alive: false,
+                    });
+                    return;
+                };
+                let outbound_tx = conn.outbound_tx.clone();
+                let mut last_rx = conn.last_rx.clone();
+                let event_tx = self.event_tx.clone();
+                tokio::spawn(async move {
+                    let sent = Instant::now();
+                    let ping = OutboundFrame {
+                        message: WsMessage::Ping(Vec::new().into()),
+                        enqueued_at: sent,
+                        trace: None,
+                    };
+                    // A full queue means the socket is busy; still wait for inbound.
+                    let closed = matches!(
+                        outbound_tx.try_send(ping),
+                        Err(mpsc::error::TrySendError::Closed(_))
+                    );
+                    let alive = !closed
+                        && matches!(
+                            tokio::time::timeout(timeout, last_rx.wait_for(|t| *t > sent)).await,
+                            Ok(Ok(_))
+                        );
+                    let _ = event_tx.send(TransportEvent::ProbeFinished {
+                        device_id,
+                        connection_id,
+                        alive,
+                    });
+                });
+            }
         }
     }
 
@@ -485,6 +544,7 @@ impl Transport {
                 outbound_tx,
                 reply_to,
                 allow_duplicate,
+                last_rx,
             } => {
                 if self.connections.contains_key(&device_id) {
                     if allow_duplicate {
@@ -496,6 +556,7 @@ impl Transport {
                                     connection_id: connection_id.clone(),
                                     addr,
                                     outbound_tx,
+                                    last_rx,
                                 },
                             ),
                         );
@@ -518,6 +579,7 @@ impl Transport {
                         connection_id: connection_id.clone(),
                         addr,
                         outbound_tx,
+                        last_rx,
                     },
                 );
                 if let Some(r) = reply_to {
@@ -657,6 +719,7 @@ impl Transport {
             tracing::debug!(%device_id, %addr, websocket_handshake_us = ws_started.elapsed().as_micros() as u64, "outbound WebSocket handshake completed");
             let connection_id = Uuid::new_v4().to_string();
             let (outbound_tx, outbound_rx) = mpsc::channel(8);
+            let (last_rx_tx, last_rx) = watch::channel(Instant::now());
             let _ = register_tx.send(Registration::Ok {
                 device_id: device_id.clone(),
                 connection_id: connection_id.clone(),
@@ -664,6 +727,7 @@ impl Transport {
                 outbound_tx,
                 reply_to: Some(reply_to),
                 allow_duplicate: false,
+                last_rx,
             });
             run_connection(
                 ws,
@@ -673,6 +737,7 @@ impl Transport {
                 event_tx,
                 register_tx.clone(),
                 use_tls,
+                last_rx_tx,
             )
             .await;
         });
@@ -786,6 +851,7 @@ impl Transport {
 
             let connection_id = Uuid::new_v4().to_string();
             let (outbound_tx, outbound_rx) = mpsc::channel(8);
+            let (last_rx_tx, last_rx) = watch::channel(Instant::now());
             let (accepted_tx, accepted_rx) = oneshot::channel();
             if register_tx
                 .send(Registration::Ok {
@@ -795,6 +861,7 @@ impl Transport {
                     outbound_tx,
                     reply_to: Some(accepted_tx),
                     allow_duplicate,
+                    last_rx,
                 })
                 .is_err()
             {
@@ -824,6 +891,7 @@ impl Transport {
                 event_tx,
                 register_tx.clone(),
                 tls_peer_key.is_some(),
+                last_rx_tx,
             )
             .await;
         });
@@ -845,10 +913,12 @@ async fn run_connection(
     event_tx: mpsc::UnboundedSender<TransportEvent>,
     register_tx: mpsc::UnboundedSender<Registration>,
     tls: bool,
+    last_rx_tx: watch::Sender<Instant>,
 ) {
     tracing::debug!(%device_id, %connection_id, "transport connection task started");
     let mut ping_interval = tokio::time::interval(PING_INTERVAL);
     let mut last_rx = Instant::now();
+    last_rx_tx.send_replace(last_rx);
     // ACK-path profiling: when the last FileChunk finished `ws.send`, and when
     // the last FileChunk frame arrived from the peer.
     let mut last_big_send_done: Option<Instant> = None;
@@ -934,6 +1004,11 @@ async fn run_connection(
             }
             incoming = ws.next() => {
                 last_rx = Instant::now();
+                if let Some(Ok(m)) = &incoming
+                    && !m.is_close()
+                {
+                    last_rx_tx.send_replace(last_rx);
+                }
                 match incoming {
                     Some(Ok(WsMessage::Binary(bytes))) => {
                         // Frame fully read from the socket: this is its arrival time.

@@ -187,7 +187,20 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
             TransportEvent::Disconnected {
                 device_id,
                 connection_id,
-            } => self.on_transport_disconnected(device_id, connection_id),
+            } => {
+                self.on_transport_disconnected(device_id.clone(), connection_id.clone());
+                // The connection under probe died on its own (e.g. TCP reset):
+                // answer the waiting request now instead of at the timeout.
+                if self
+                    .stale_probes
+                    .get(&device_id)
+                    .is_some_and(|p| p.stale_connection_id == connection_id)
+                    && let Some(p) = self.stale_probes.remove(&device_id)
+                {
+                    let (newer, tls, c) = p.waiting;
+                    self.on_connect_challenge(device_id, newer, tls, c);
+                }
+            }
             TransportEvent::ConnectFailed(device_id) => self.on_connect_failed(device_id),
             TransportEvent::PeerMessage {
                 device_id,
@@ -196,11 +209,15 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
                 profile,
                 tls,
             } => {
-                if self
-                    .connected
-                    .get(&device_id)
-                    .is_some_and(|current| current != &connection_id)
+                if let Some(current) = self.connected.get(&device_id).cloned()
+                    && current != connection_id
                 {
+                    // A new connect request while we still think we're
+                    // connected: the old connection may be dead (the peer lost
+                    // its radio). Verify it instead of silently dropping this.
+                    if let Some(Body::ConnectChallenge(c)) = message.body {
+                        self.probe_stale_connection(device_id, current, connection_id, tls, c);
+                    }
                     return;
                 }
 
@@ -234,6 +251,31 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
                         manager_dispatch_us,
                         "device manager inbound profile"
                     );
+                }
+            }
+            TransportEvent::ProbeFinished {
+                device_id,
+                connection_id,
+                alive,
+            } => {
+                let Some(probe) = self.stale_probes.remove(&device_id) else {
+                    return;
+                };
+                if probe.stale_connection_id != connection_id {
+                    return;
+                }
+                let (newer, tls, c) = probe.waiting;
+                if alive {
+                    // The old connection is healthy: the newcomer stands down.
+                    self.send_control_on_connection(
+                        &device_id,
+                        &newer,
+                        pairing::control::CONNECT_IN_PROGRESS,
+                        "connection already established",
+                    );
+                    self.request_transport_disconnect_on_connection(&device_id, &newer);
+                } else {
+                    self.replace_stale_connection(device_id, connection_id, newer, tls, c);
                 }
             }
         }
@@ -370,6 +412,54 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
         self.effective_versions.remove(&device_id);
         // A paused upload has nothing left to resume once the receiver is gone.
         self.held_uploads.retain(|(d, _), _| d != &device_id);
+    }
+
+    /// A connect request arrived while an older connection to the same device is
+    /// registered. Ping the older one; the result decides who wins.
+    fn probe_stale_connection(
+        &mut self,
+        device_id: String,
+        stale: String,
+        newer: String,
+        tls: bool,
+        c: proto::PeerConnectChallenge,
+    ) {
+        let probe = StaleProbe {
+            stale_connection_id: stale.clone(),
+            waiting: (newer, tls, c),
+        };
+        if let Some(old) = self.stale_probes.insert(device_id.clone(), probe) {
+            // A probe is already running: the newest request replaces the
+            // waiting one, and the superseded one is closed.
+            self.request_transport_disconnect_on_connection(&device_id, &old.waiting.0);
+            return;
+        }
+        if let Some(tx) = self.transport_tx.as_ref() {
+            let _ = tx.send(TransportCommand::ProbeConnection {
+                device_id,
+                connection_id: stale,
+                timeout: STALE_PROBE_TIMEOUT,
+            });
+        }
+    }
+
+    /// The old connection did not answer: tear it down through the normal
+    /// disconnect cleanup, then handle the waiting request as if it arrived fresh.
+    fn replace_stale_connection(
+        &mut self,
+        device_id: String,
+        stale: String,
+        newer: String,
+        tls: bool,
+        c: proto::PeerConnectChallenge,
+    ) {
+        tracing::info!(device_id = %shorter!(&device_id), "existing connection unresponsive; replacing it");
+        self.request_transport_disconnect_on_connection(&device_id, &stale);
+        self.on_transport_disconnected(device_id.clone(), stale);
+        if self.connected.remove(&device_id).is_some() {
+            self.notify_devices_changed();
+        }
+        self.on_connect_challenge(device_id, newer, tls, c);
     }
 
     /// A dial never became a live connection at all (TCP connect failed/timed
