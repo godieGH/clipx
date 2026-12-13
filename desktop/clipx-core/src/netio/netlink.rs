@@ -85,6 +85,7 @@ use std::{
 };
 
 pub mod generic;
+pub mod mobile;
 pub mod platform;
 
 #[cfg(windows)]
@@ -92,8 +93,8 @@ pub mod platform;
 pub mod windows_provider;
 
 use platform::{
-    ActivationOutcome, ActivationRequest, NetworkLinkProvider, P2pSnapshot, PlatformLink,
-    PlatformNetworkError, ProviderCapabilities,
+    ActivationOutcome, ActivationRequest, ActivationSupport, NetworkLinkProvider, P2pSnapshot,
+    PlatformLink, PlatformNetworkError, ProviderCapabilities, SupportStatus,
 };
 use tokio::sync::{broadcast, watch};
 use tokio::task::JoinHandle;
@@ -107,7 +108,11 @@ const CHANGE_DEBOUNCE: Duration = Duration::from_millis(250);
 /// Returns the provider used on this platform.
 ///
 /// This is the single place where an OS-specific provider replaces the
-/// generic one.
+/// generic one. Windows builds its provider directly. Android and iOS cannot,
+/// because their provider is implemented in native code outside the core;
+/// the host registers it with [`mobile::register_provider`] before the core
+/// starts, and it is returned here. If nothing was registered, the generic
+/// provider is used. Other platforms never read the registry.
 ///
 /// # Panics
 ///
@@ -119,7 +124,19 @@ pub fn default_provider() -> Arc<dyn NetworkLinkProvider> {
         Arc::new(windows_provider::WindowsLinkProvider::new())
     }
 
-    #[cfg(not(any(windows)))]
+    // Mobile: the host registered its provider before the core started.
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    {
+        let provider: Arc<dyn NetworkLinkProvider> = match mobile::registered_provider() {
+            Some(provider) => provider,
+            None => Arc::new(generic::GenericLinkProvider::new()),
+        };
+        provider
+    }
+
+    // Everything else. Linux and macOS providers get their own arm above
+    // and are excluded here when they exist.
+    #[cfg(not(any(windows, target_os = "android", target_os = "ios")))]
     {
         Arc::new(generic::GenericLinkProvider::new())
     }
@@ -513,9 +530,19 @@ impl fmt::Display for LinkEvent {
 /// An error from a [`NetworkLinkManager`] operation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NetlinkError {
-    /// The provider did not declare the capability this request needs, so
-    /// the platform was not called.
+    /// The provider did not declare the capability this request needs, or
+    /// reports it cannot perform it, so the platform was not called.
     Unsupported(ActivationRequest),
+
+    /// The platform supports this request, but a system or hardware
+    /// condition blocks it right now, so the platform was not called. The
+    /// reason is suitable for showing to the user. Retrying later may work.
+    Unavailable {
+        /// The request that was refused.
+        request: ActivationRequest,
+        /// Why it is blocked.
+        reason: String,
+    },
 
     /// No activation with the given handle is currently recorded.
     ///
@@ -531,6 +558,9 @@ impl fmt::Display for NetlinkError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Unsupported(request) => write!(f, "{request:?} is not supported here"),
+            Self::Unavailable { request, reason } => {
+                write!(f, "{} is unavailable right now: {reason}", request.kind_name())
+            }
             Self::UnknownActivation(handle) => write!(f, "no active link with handle {handle}"),
             Self::Platform(error) => write!(f, "{error}"),
         }
@@ -911,6 +941,15 @@ impl NetworkLinkManager {
         self.inner.provider.capabilities()
     }
 
+    /// Describes what `request` needs right now: supported or not, and
+    /// whether it needs a permission or the user's involvement first.
+    ///
+    /// This is how callers learn that a request is supported but
+    /// user-mediated, without knowing how the platform does it.
+    pub fn activation_support(&self, request: &ActivationRequest) -> ActivationSupport {
+        self.inner.provider.activation_support(request)
+    }
+
     /// Subscribes to Wi-Fi Direct discovery changes, if the provider supports them.
     pub fn watch_p2p(&self) -> Option<watch::Receiver<()>> {
         self.inner.provider.watch_p2p()
@@ -966,18 +1005,59 @@ impl NetworkLinkManager {
     ///
     /// Requests must be user-initiated.
     ///
+    /// A request that needs a permission or the user's involvement is still
+    /// passed to the provider: the provider starts the prompt and the
+    /// outcome reports what the user actually did. A user who declines
+    /// produces [`NetlinkError::Platform`] with a message saying so.
+    ///
     /// # Errors
     ///
     /// Returns [`NetlinkError::Unsupported`], without calling the platform,
-    /// if the provider did not declare the needed capability. Returns
-    /// [`NetlinkError::Platform`] if the platform fails.
+    /// if the provider did not declare the needed capability or reports the
+    /// request unsupported. Returns [`NetlinkError::Unavailable`], also
+    /// without calling the platform, if the provider reports it blocked for
+    /// now. Returns [`NetlinkError::Platform`] if the platform fails or the
+    /// user declines.
     pub async fn activate(
         &self,
         request: ActivationRequest,
     ) -> Result<ActivationOutcome, NetlinkError> {
         if !self.capabilities().supports(&request) {
-            tracing::debug!(?request, "network activation unsupported by provider");
+            tracing::debug!(
+                request = request.kind_name(),
+                "network activation unsupported by provider"
+            );
             return Err(NetlinkError::Unsupported(request));
+        }
+        let support = self.activation_support(&request);
+        match support.status {
+            SupportStatus::Supported => {}
+            SupportStatus::Unsupported => {
+                tracing::debug!(
+                    request = request.kind_name(),
+                    "network activation unsupported by provider"
+                );
+                return Err(NetlinkError::Unsupported(request));
+            }
+            SupportStatus::TemporarilyUnavailable => {
+                let reason = support
+                    .detail
+                    .unwrap_or_else(|| "the platform cannot do this right now".to_string());
+                tracing::debug!(
+                    request = request.kind_name(),
+                    %reason,
+                    "network activation temporarily unavailable"
+                );
+                return Err(NetlinkError::Unavailable { request, reason });
+            }
+        }
+        if support.requires_permission || support.requires_user_interaction {
+            tracing::debug!(
+                request = request.kind_name(),
+                requires_permission = support.requires_permission,
+                requires_user_interaction = support.requires_user_interaction,
+                "network activation needs the user; the provider will ask"
+            );
         }
         let outcome = self.inner.provider.activate(request).await?;
         tracing::debug!(handle = %outcome.handle, changed_system = outcome.changed_system, "network activated");
@@ -1173,6 +1253,130 @@ mod tests {
         );
         assert_eq!(manager.link_for_addr("172.16.0.1".parse().unwrap()), None);
 
+        let error = manager
+            .activate(ActivationRequest::StartHotspot)
+            .await
+            .unwrap_err();
+        assert!(matches!(error, NetlinkError::Unsupported(_)));
+    }
+
+    /// A provider that supports enabling Wi-Fi only with the user's help,
+    /// and can be switched into a blocked state.
+    struct UserMediatedProvider {
+        blocked: std::sync::atomic::AtomicBool,
+        activations: std::sync::atomic::AtomicUsize,
+        changed: watch::Sender<NetworkChange>,
+    }
+
+    impl UserMediatedProvider {
+        fn new() -> Arc<Self> {
+            let (changed, _) = watch::channel(NetworkChange::Initial);
+            Arc::new(Self {
+                blocked: std::sync::atomic::AtomicBool::new(false),
+                activations: std::sync::atomic::AtomicUsize::new(0),
+                changed,
+            })
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl NetworkLinkProvider for UserMediatedProvider {
+        async fn get_links(&self) -> Result<Vec<PlatformLink>, PlatformNetworkError> {
+            Ok(Vec::new())
+        }
+
+        fn watch(&self) -> watch::Receiver<NetworkChange> {
+            self.changed.subscribe()
+        }
+
+        async fn bind_socket(
+            &self,
+            _socket: &socket2::Socket,
+            _link_id: &LinkId,
+        ) -> Result<(), PlatformNetworkError> {
+            Err(PlatformNetworkError::unsupported("socket binding"))
+        }
+
+        fn capabilities(&self) -> ProviderCapabilities {
+            ProviderCapabilities {
+                can_enable_wifi: true,
+                ..ProviderCapabilities::default()
+            }
+        }
+
+        fn activation_support(&self, request: &ActivationRequest) -> ActivationSupport {
+            match request {
+                ActivationRequest::EnableWifi => {
+                    if self.blocked.load(std::sync::atomic::Ordering::SeqCst) {
+                        ActivationSupport::temporarily_unavailable("Airplane mode is on")
+                    } else {
+                        ActivationSupport {
+                            requires_user_interaction: true,
+                            limited: true,
+                            detail: Some("The system Wi-Fi panel asks the user".to_string()),
+                            ..ActivationSupport::immediate()
+                        }
+                    }
+                }
+                _ => ActivationSupport::unsupported("not supported"),
+            }
+        }
+
+        async fn activate(
+            &self,
+            _request: ActivationRequest,
+        ) -> Result<ActivationOutcome, PlatformNetworkError> {
+            self.activations
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(ActivationOutcome {
+                handle: "wifi".to_string(),
+                credentials: None,
+                changed_system: true,
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn user_mediated_request_is_supported_but_not_immediate() {
+        let provider = UserMediatedProvider::new();
+        let manager = NetworkLinkManager::new(provider.clone());
+
+        let support = manager.activation_support(&ActivationRequest::EnableWifi);
+        assert!(support.is_supported());
+        assert!(support.requires_user_interaction);
+        assert!(!support.is_immediately_executable());
+
+        let outcome = manager.activate(ActivationRequest::EnableWifi).await.unwrap();
+        assert_eq!(outcome.handle, "wifi");
+        assert_eq!(
+            provider
+                .activations
+                .load(std::sync::atomic::Ordering::SeqCst),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn blocked_request_never_reaches_the_platform() {
+        let provider = UserMediatedProvider::new();
+        provider
+            .blocked
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let manager = NetworkLinkManager::new(provider.clone());
+
+        let error = manager
+            .activate(ActivationRequest::EnableWifi)
+            .await
+            .unwrap_err();
+        assert!(matches!(error, NetlinkError::Unavailable { .. }));
+        assert_eq!(
+            provider
+                .activations
+                .load(std::sync::atomic::Ordering::SeqCst),
+            0
+        );
+
+        // A request the provider does not declare is unsupported, not blocked.
         let error = manager
             .activate(ActivationRequest::StartHotspot)
             .await

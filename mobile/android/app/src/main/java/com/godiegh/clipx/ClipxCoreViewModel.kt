@@ -1021,7 +1021,7 @@ data class FileTransferUi(
 ) {
     fun isActive(): Boolean = state == "requesting" || state == "receiving" || state == "sending" || state == "saving"
 
-    /** Nothing more will happen to this row on its own and it needs no action. */
+    /** Nothing more will happen to this row on its own, and it needs no action. */
     fun isFinished(): Boolean = state == "complete" || state == "failed" || state == "expired" || state == "cancelled"
 }
 

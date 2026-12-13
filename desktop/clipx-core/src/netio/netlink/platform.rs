@@ -158,14 +158,48 @@ pub trait NetworkLinkProvider: Send + Sync {
 
     /// Returns the optional operations this provider supports.
     ///
-    /// Capabilities differ between platforms and OS versions. For example,
-    /// newer Android versions do not allow an app to turn Wi-Fi on or off
-    /// directly. Callers should check this before calling
-    /// [`activate`](Self::activate).
+    /// Capabilities differ between platforms and OS versions. They say
+    /// whether an operation is supported, not whether it can run without
+    /// the user: newer Android versions do not let an app turn Wi-Fi on
+    /// directly, but can ask the user to, and that still counts as
+    /// supported. Use [`activation_support`](Self::activation_support) to
+    /// learn what a request needs right now. Callers should check this
+    /// before calling [`activate`](Self::activate).
     ///
     /// The default implementation reports no capabilities.
     fn capabilities(&self) -> ProviderCapabilities {
         ProviderCapabilities::default()
+    }
+
+    /// Describes what `request` needs right now before it can run.
+    ///
+    /// [`capabilities`](Self::capabilities) answers whether the platform
+    /// supports an operation at all. This answers a different question:
+    /// whether the operation can run immediately, or only after the user
+    /// grants a permission or completes a system prompt, or whether it is
+    /// blocked for now. A user-mediated operation is still a supported one,
+    /// so a provider that can only ask the user to turn Wi-Fi on declares
+    /// `can_enable_wifi` and reports `requires_user_interaction` here.
+    ///
+    /// The answer reflects the current state, so it can change between
+    /// calls (a permission gets granted, Wi-Fi gets switched on).
+    ///
+    /// The manager only calls [`activate`](Self::activate) for requests
+    /// whose status is [`SupportStatus::Supported`]. Providers must keep
+    /// this consistent with [`capabilities`](Self::capabilities): a request
+    /// the capabilities do not declare is never reported as supported.
+    ///
+    /// The default implementation reports every declared capability as
+    /// immediately executable and everything else as unsupported.
+    fn activation_support(&self, request: &ActivationRequest) -> ActivationSupport {
+        if self.capabilities().supports(request) {
+            ActivationSupport::immediate()
+        } else {
+            ActivationSupport::unsupported(format!(
+                "{} is not supported on this platform",
+                request.kind_name()
+            ))
+        }
     }
 
     /// Performs a platform operation that creates, enables, or joins a
@@ -309,6 +343,94 @@ impl ProviderCapabilities {
     }
 }
 
+/// Whether the platform can carry out a request at all, as reported by
+/// [`NetworkLinkProvider::activation_support`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SupportStatus {
+    /// The request can be made. It may still need a permission or a user
+    /// action first; see [`ActivationSupport`].
+    Supported,
+    /// The platform supports the request, but a system or hardware
+    /// condition blocks it right now (for example Wi-Fi is off, or a
+    /// required system service is disabled). It may become available later.
+    TemporarilyUnavailable,
+    /// The platform cannot perform the request.
+    Unsupported,
+}
+
+/// What a request needs before it can run, as reported by
+/// [`NetworkLinkProvider::activation_support`].
+///
+/// Support is not the same as permission to run immediately. The
+/// requirement flags describe what has to happen first, and they combine:
+/// an operation can need a runtime permission and a system prompt, and also
+/// carry limitations.
+///
+/// The core uses this to decide what to offer and how to explain it. The
+/// details of how the platform satisfies a requirement stay inside the
+/// provider.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActivationSupport {
+    /// Whether the request is supported, blocked for now, or impossible.
+    pub status: SupportStatus,
+    /// A runtime permission has to be granted first. The provider asks for
+    /// it itself when the request runs.
+    pub requires_permission: bool,
+    /// The user has to complete a system prompt or settings screen. The
+    /// provider starts it when the request runs, and the result reports
+    /// what the user actually did.
+    pub requires_user_interaction: bool,
+    /// The operation works but with platform-specific limitations that the
+    /// caller should know about. Explained in `detail`.
+    pub limited: bool,
+    /// A short explanation, suitable for showing to users, of the
+    /// requirement, limitation or reason.
+    pub detail: Option<String>,
+}
+
+impl ActivationSupport {
+    /// Supported, with nothing to do first.
+    pub fn immediate() -> Self {
+        Self {
+            status: SupportStatus::Supported,
+            requires_permission: false,
+            requires_user_interaction: false,
+            limited: false,
+            detail: None,
+        }
+    }
+
+    /// The platform cannot perform the request.
+    pub fn unsupported(detail: impl Into<String>) -> Self {
+        Self {
+            status: SupportStatus::Unsupported,
+            detail: Some(detail.into()),
+            ..Self::immediate()
+        }
+    }
+
+    /// The platform supports the request, but not right now.
+    pub fn temporarily_unavailable(detail: impl Into<String>) -> Self {
+        Self {
+            status: SupportStatus::TemporarilyUnavailable,
+            detail: Some(detail.into()),
+            ..Self::immediate()
+        }
+    }
+
+    /// Returns `true` if the request can be made now, possibly after a
+    /// permission prompt or user action.
+    pub fn is_supported(&self) -> bool {
+        self.status == SupportStatus::Supported
+    }
+
+    /// Returns `true` if the request can run without any permission or
+    /// user action.
+    pub fn is_immediately_executable(&self) -> bool {
+        self.is_supported() && !self.requires_permission && !self.requires_user_interaction
+    }
+}
+
 /// The network name and password needed to join a Wi-Fi network.
 ///
 /// These are the values encoded in the "scan to join" QR code.
@@ -378,6 +500,22 @@ pub enum ActivationRequest {
     ConnectWifiDirectPeer(P2pPeerId),
     /// Accept an incoming request, after the user has confirmed it.
     AcceptWifiDirectRequest(P2pRequestId),
+}
+
+impl ActivationRequest {
+    /// A short, stable name for the kind of request, for logs and error
+    /// messages. Unlike the `Debug` output, it never includes credentials.
+    pub fn kind_name(&self) -> &'static str {
+        match self {
+            ActivationRequest::EnableWifi => "enable Wi-Fi",
+            ActivationRequest::StartHotspot => "start hotspot",
+            ActivationRequest::StartWifiDirectGroup => "start Wi-Fi Direct group",
+            ActivationRequest::JoinNetwork(_) => "join network",
+            ActivationRequest::StartWifiDirectDiscovery => "start Wi-Fi Direct discovery",
+            ActivationRequest::ConnectWifiDirectPeer(_) => "connect Wi-Fi Direct peer",
+            ActivationRequest::AcceptWifiDirectRequest(_) => "accept Wi-Fi Direct request",
+        }
+    }
 }
 
 /// The result of a successful [`NetworkLinkProvider::activate`] call.

@@ -6,9 +6,11 @@ use clipx_core::message::proto::{ConnectionState, DeviceType};
 use clipx_core::notification::platform::{PlatformNotificationEngine, PromptResult};
 use tokio::task::JoinHandle;
 
+use clipx_core::netio::netlink::mobile::{self as mobile_netlink, MobileLinkProvider};
+
 use crate::platform::{
-    ClipboardPlatform, ClipboardSinkAdapter, ClipxEventListener, NotificationAdapter,
-    NotificationPlatform, NotifierDecision,
+    ClipboardPlatform, ClipboardSinkAdapter, ClipxEventListener, NetworkPlatform,
+    NetworkPlatformAdapter, NotificationAdapter, NotificationPlatform, NotifierDecision,
 };
 
 fn incoming_clipboard_decision_from_ffi(
@@ -157,6 +159,10 @@ struct Inner {
         tokio::sync::mpsc::UnboundedSender<clipx_core::clipboard::manager::ClipboardCommand>,
     >,
     device_tx: Option<tokio::sync::mpsc::UnboundedSender<DeviceCommands>>,
+    /// The network provider registered for this run, so `stop` can detach
+    /// the host and unregister exactly this one.
+    network_provider: Option<Arc<MobileLinkProvider>>,
+    network_link_manager: Option<clipx_core::netio::netlink::NetworkLinkManager>,
 }
 
 #[uniffi::export(async_runtime = "tokio")]
@@ -179,6 +185,7 @@ impl BridgeService {
         device_name: String,
         clipboard: Arc<dyn ClipboardPlatform>,
         notifier: Arc<dyn NotificationPlatform>,
+        network: Arc<dyn NetworkPlatform>,
         event: Arc<dyn ClipxEventListener>,
     ) {
         let mut inner = self.inner.lock().await;
@@ -195,13 +202,22 @@ impl BridgeService {
         let core_event_listener: Arc<dyn clipx_core::platform::CoreEventListener> =
             Arc::new(crate::platform::ClipxEventAdapter(event));
 
+        // The host's network provider must be registered before the core
+        // starts: the core asks `default_provider` for it while starting.
+        // Creating the provider attaches the host, which starts its platform
+        // callbacks.
+        let network_provider = Arc::new(MobileLinkProvider::new(Arc::new(NetworkPlatformAdapter(
+            network,
+        ))));
+        mobile_netlink::register_provider(network_provider.clone());
+
         let (
             tasks,
             shutdown_tx,
             clipboard_cmd_tx,
             device_tx,
             _core_events_tx,
-            _network_link_manager,
+            network_link_manager,
         ) = clipx_core::service::spawn_core_tasks(
             clipboard_adapter,
             notification_engine,
@@ -213,6 +229,8 @@ impl BridgeService {
         inner.shutdown_tx = Some(shutdown_tx);
         inner.clipboard_cmd_tx = Some(clipboard_cmd_tx);
         inner.device_tx = Some(device_tx);
+        inner.network_provider = Some(network_provider);
+        inner.network_link_manager = Some(network_link_manager);
     }
 
     pub fn resolve_prompt(&self, prompt_id: String, result: NotifierDecision) {
@@ -884,12 +902,17 @@ impl BridgeService {
     }
 
     pub async fn stop(&self) {
-        let (shutdown_tx, tasks) = {
+        let (shutdown_tx, tasks, network_provider) = {
             let mut inner = self.inner.lock().await;
             let shutdown_tx = inner.shutdown_tx.take();
             inner.clipboard_cmd_tx = None;
             inner.device_tx = None;
-            (shutdown_tx, std::mem::take(&mut inner.tasks))
+            inner.network_link_manager = None;
+            (
+                shutdown_tx,
+                std::mem::take(&mut inner.tasks),
+                inner.network_provider.take(),
+            )
         };
 
         if let Some(tx) = shutdown_tx {
@@ -897,6 +920,14 @@ impl BridgeService {
         }
         for task in tasks {
             let _ = task.await;
+        }
+
+        // Only after the tasks have finished: stopping the network manager
+        // undoes its activations through the host, which therefore has to
+        // stay attached until then.
+        if let Some(provider) = network_provider {
+            mobile_netlink::unregister_provider(&provider);
+            provider.detach();
         }
     }
 }

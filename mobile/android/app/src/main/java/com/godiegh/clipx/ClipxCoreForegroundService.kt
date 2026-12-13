@@ -20,6 +20,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
+import androidx.core.net.toUri
 
 class ClipxCoreForegroundService : Service() {
     companion object {
@@ -57,9 +58,9 @@ class ClipxCoreForegroundService : Service() {
         ): Intent =
             Intent(context, ClipxCoreForegroundService::class.java).apply {
                 this.action = action
-                data = android.net.Uri.parse(
-                    "clipx-transfer://${android.net.Uri.encode(deviceId)}/${android.net.Uri.encode(fileId)}/$action"
-                )
+                data = "clipx-transfer://${android.net.Uri.encode(deviceId)}/${
+                    android.net.Uri.encode(fileId)
+                }/$action".toUri()
                 putExtra(EXTRA_FILE_ID, fileId)
                 putExtra(EXTRA_DEVICE_ID, deviceId)
                 putExtra(EXTRA_DIRECTION, direction)
@@ -80,7 +81,7 @@ class ClipxCoreForegroundService : Service() {
         ): Boolean =
             context.getSharedPreferences(
                 CORE_PREFS,
-                android.content.Context.MODE_PRIVATE,
+                MODE_PRIVATE,
             ).getBoolean(
                 KEY_BACKGROUND_SYNC_ENABLED,
                 true,
@@ -92,7 +93,7 @@ class ClipxCoreForegroundService : Service() {
         ) {
             context.getSharedPreferences(
                 CORE_PREFS,
-                android.content.Context.MODE_PRIVATE,
+                MODE_PRIVATE,
             )
                 .edit {
                     putBoolean(
@@ -235,6 +236,7 @@ class ClipxCoreForegroundService : Service() {
     private lateinit var bridgeService: BridgeService
     private lateinit var clipboardPlatform: AndroidClipboardPlatform
     private lateinit var notificationPlatform: AndroidNotificationPlatform
+    private lateinit var networkPlatform: AndroidNetworkPlatform
     private lateinit var eventListener: AndroidCoreEventListener
     private var listening = false
     private var coreStarted = false
@@ -271,6 +273,7 @@ class ClipxCoreForegroundService : Service() {
         bridgeService = BridgeService()
         clipboardPlatform = AndroidClipboardPlatform(this, bridgeService)
         notificationPlatform = AndroidNotificationPlatform(this, bridgeService)
+        networkPlatform = AndroidNetworkPlatform(this)
         eventListener = AndroidCoreEventListener(application as ClipxApplication)
         (application as ClipxApplication).onActiveClipboardCheck = { clipboardPlatform.checkClipboardNow() }
         (application as ClipxApplication).floatingButtonSync = {
@@ -292,11 +295,11 @@ class ClipxCoreForegroundService : Service() {
             // transfer to act on, so that case just falls through to startup.
             // Act on this one transfer (device + file); an offer may be going to
             // several devices at once.
-            val transferDeviceId = intent?.getStringExtra(EXTRA_DEVICE_ID)?.takeIf { it.isNotBlank() }
-            val sending = intent?.getStringExtra(EXTRA_DIRECTION) == "send"
+            val transferDeviceId = intent.getStringExtra(EXTRA_DEVICE_ID)?.takeIf { it.isNotBlank() }
+            val sending = intent.getStringExtra(EXTRA_DIRECTION) == "send"
             scope.launch {
                 runCatching {
-                    when (intent?.action) {
+                    when (intent.action) {
                         ACTION_TRANSFER_PAUSE -> bridgeService.pauseTransfer(transferFileId, transferDeviceId)
                         ACTION_TRANSFER_CANCEL -> bridgeService.cancelTransfer(transferFileId, transferDeviceId)
                         // A paused upload asks the receiver to continue. A
@@ -330,6 +333,7 @@ class ClipxCoreForegroundService : Service() {
                 deviceName = resolveDeviceName(),
                 clipboard = clipboardPlatform,
                 notifier = notificationPlatform,
+                network = networkPlatform,
                 event = eventListener,
             )
             // Only now are the Rust command channels actually wired. If the
@@ -357,12 +361,12 @@ class ClipxCoreForegroundService : Service() {
         return START_STICKY
     }
 
-    override fun onTaskRemoved(rootIntent: Intent?) {
-        // intentionally not stopping — core keeps running after the task
-        // is swiped; user stops it
-        // stopCoreAndSelf()
-        super.onTaskRemoved(rootIntent)
-    }
+//    override fun onTaskRemoved(rootIntent: Intent?) {
+//        // intentionally not stopping — core keeps running after the task
+//        // is swiped; user stops it
+//        // stopCoreAndSelf()
+//        super.onTaskRemoved(rootIntent)
+//    }
 
     override fun onDestroy() {
         floatingButton?.hide()

@@ -201,6 +201,8 @@ Every platform provider should:
 12. Report `changed_system = false` when an activation changed nothing because the platform was already in the requested state.
 13. Report Wi-Fi Direct discovery through watch_p2p and p2p_snapshot, not through NetworkChange,
 14. Declare can_wifi_direct_p2p only where the OS supports non-legacy P2P.
+15. Declare a capability when the platform can do the operation, even if it needs a permission or the user's involvement. Report those requirements through `activation_support`, not by leaving the capability out (see section 13.8).
+16. Report a limitation honestly. An operation that cannot be done, or cannot be undone, must say so instead of appearing to succeed.
 
 Platform implementations should use native APIs where appropriate rather than relying on one generic interface-enumeration mechanism for every networking capability.
 
@@ -307,6 +309,14 @@ A link is ready when it is not known to be down and has at least one usable IPv4
 13.6 Real Wi-Fi Direct (P2P) is activated in steps: discovery, connect or accept, then the group forms. It needs no credentials. Every step is user-initiated, and accepting an incoming request needs explicit user confirmation. Discovered devices are not links. A link exists only once the group forms, and it is then reported like any other link with kind WifiDirect and a negotiated role.
 
 13.7 Legacy Wi-Fi Direct (StartWifiDirectGroup) remains the cross-platform mode, because it is the only one a device without P2P support can join.
+
+13.8 Support is not authorization. `capabilities` says whether the platform supports an operation. `activation_support` says what a request needs right now: it is `Supported`, `TemporarilyUnavailable` or `Unsupported`, and a supported request may additionally require a runtime permission, require the user to complete a system prompt, or carry platform limitations. These requirements combine. A user-mediated operation is therefore supported, not unsupported. Example: on current Android an app cannot switch Wi-Fi on, but it can ask the user to, so `can_enable_wifi` is declared and `activation_support` reports `requires_user_interaction`.
+
+13.9 The manager gates every activation. It fails with `Unsupported` unless the capability is declared and the request is `Supported`, and with `Unavailable` when the request is `TemporarilyUnavailable`. In both cases the platform is not called. A request that needs a permission or the user is passed to the provider, which asks for it. The core does not know how.
+
+13.10 A provider that needs the user starts the system prompt itself and reports what actually happened. If the user declines, a permission is refused, or the prompt cannot be shown, `activate` fails with a message that says so. It never reports success for something that did not happen. A prompt may only be shown when the user can see it (for example the app is in the foreground), and a provider that cannot show one reports that.
+
+13.11 An activation that the platform cannot undo, such as turning Wi-Fi on where the app may not turn it off, still reports `changed_system = true` because the system did change. Its `deactivate` leaves the setting alone and succeeds. This matches the Controller policy that turning the radio on is a persistent setting and is not reverted at shutdown.
 
 ## 14. Startup State
 
