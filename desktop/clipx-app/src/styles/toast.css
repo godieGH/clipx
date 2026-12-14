@@ -24,7 +24,7 @@
   line-height: 1.4;
   background: #ffffff;
   border: 1px solid rgba(0, 0, 0, 0.08);
-  border-left: 3px solid #396cd8;
+  border-left: 3px solid var(--accent);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.15), 0 2px 6px rgba(0, 0, 0, 0.08);
   animation: toast-in 0.2s ease;
 }
@@ -76,12 +76,12 @@
 
 /* Ok = filled accent, Cancel = ghost */
 .toast-container .toast-ok {
-  background: #396cd8;
+  background: var(--accent);
   color: white;
   border: none;
 }
 .toast-container .toast-ok:hover {
-  background: #2f5bc0;
+  background: color-mix(in srgb, var(--accent) 85%, black);
   border-color: transparent;
 }
 
@@ -129,7 +129,7 @@
 }
 
 .toast-container.info {
-  border-left-color: #396cd8;
+  border-left-color: var(--accent);
 }
 
 .toast-container.warning {

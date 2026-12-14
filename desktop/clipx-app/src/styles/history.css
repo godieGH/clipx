@@ -40,7 +40,7 @@
   font-size: 0.7rem;
   font-weight: 600;
   background: rgba(57, 108, 216, 0.15);
-  color: #396cd8;
+  color: var(--accent);
   padding: 1px 7px;
   border-radius: 10px;
 }

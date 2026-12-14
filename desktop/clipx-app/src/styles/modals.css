@@ -201,7 +201,7 @@
   padding: 4px 10px;
   border-radius: 999px;
   background: rgba(0, 0, 0, 0.05);
-  border: 1px solid #396cd8;
+  border: 1px solid var(--accent);
   box-shadow: none;
   color: inherit;
   opacity: 0.7;
@@ -209,12 +209,12 @@
 }
 
 .filter-chip:hover {
-  border-color: #396cd8;
+  border-color: var(--accent);
   opacity: 1;
 }
 
 .filter-chip.on {
-  background: #396cd8;
+  background: var(--accent);
   color: #fff;
   opacity: 1;
 }
@@ -232,7 +232,7 @@
     background: rgba(255, 255, 255, 0.08);
   }
   .filter-chip.on {
-    background: #396cd8;
+    background: var(--accent);
   }
 }
 
@@ -251,7 +251,7 @@
 }
 
 .toggle.on {
-  background: #396cd8;
+  background: var(--accent);
 }
 
 .toggle:hover {

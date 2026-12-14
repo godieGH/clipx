@@ -181,6 +181,26 @@ fn configure_windows_context_menu(window: &tauri::WebviewWindow) -> tauri::Resul
     })
 }
 
+/// The tray's "Start with system" item, kept in step with the settings window.
+struct TrayAutostart(CheckMenuItem<tauri::Wry>);
+
+#[tauri::command]
+fn get_autostart(app: tauri::AppHandle) -> Result<bool, String> {
+    app.autolaunch().is_enabled().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_autostart(app: tauri::AppHandle, enabled: bool) -> Result<bool, String> {
+    let al = app.autolaunch();
+    let res = if enabled { al.enable() } else { al.disable() };
+    res.map_err(|e| e.to_string())?;
+    let now = al.is_enabled().map_err(|e| e.to_string())?;
+    if let Some(item) = app.try_state::<TrayAutostart>() {
+        let _ = item.0.set_checked(now);
+    }
+    Ok(now)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let supervisor = Arc::new(core_supervisor::CoreSupervisor::new());
@@ -326,6 +346,7 @@ pub fn run() {
             sup.attach_label(status_item.clone());
             sup.spawn_watchdog(app.handle().clone());
 
+            app.manage(TrayAutostart(autostart_item.clone()));
             let autostart_item_for_event = autostart_item.clone();
 
             tray::TrayIconBuilder::with_id(notification_center::TRAY_ID)
@@ -445,6 +466,9 @@ pub fn run() {
             get_diagnostic_snapshot,
             open_logs_folder,
             start_hidden,
+            get_autostart,
+            set_autostart,
+            notification_center::nc_set_keep_on_top,
             notification_center::open_notification_center,
             notification_center::nc_list,
             notification_center::nc_resolve,

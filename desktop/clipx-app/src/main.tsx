@@ -2,6 +2,7 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import App from "./App";
+import { initAppearance } from "./settings/prefs";
 import NotificationCenter from "./notification-center/NotificationCenter";
 
 // One bundle serves both windows. The notification center is a second window
@@ -16,6 +17,7 @@ function inNotificationCenterWindow(): boolean {
   }
 }
 const isNotificationCenter = inNotificationCenterWindow();
+initAppearance(!isNotificationCenter);
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>

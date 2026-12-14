@@ -1,0 +1,201 @@
+/* ---- settings: a window inside the main window ---- */
+
+/* Start below the title bar so the app can still be dragged. */
+.popover-overlay:has(> .settings-window) {
+  inset: var(--titlebar-h, 36px) 0 0;
+  background: transparent;
+  backdrop-filter: none;
+}
+
+/* Hide what's underneath, so the panel can stay transparent (Mica shows). */
+:root.settings-open main {
+  visibility: hidden;
+}
+
+.popover-panel.settings-window {
+  width: 90%;
+  height: 90%;
+  background: transparent;
+  border: 1px solid rgba(0, 0, 0, 0.14);
+  border-radius: 14px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.16);
+  container-type: inline-size;
+}
+
+.settings-frame {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  text-align: left;
+}
+
+.settings-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 8px 8px 16px;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.08);
+}
+
+.settings-header h2 {
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+.settings-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.settings-nav {
+  display: none;
+}
+
+.settings-content {
+  flex: 1;
+  overflow-y: auto;
+  padding: 4px 16px 16px;
+}
+
+.settings-content::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.setting-section h3 {
+  margin: 16px 0 4px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+  padding: 6px 0;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.07);
+}
+
+.setting-title {
+  font-size: 0.82rem;
+  font-weight: 500;
+}
+
+.setting-hint {
+  font-size: 0.68rem;
+  line-height: 1.35;
+  opacity: 0.6;
+}
+
+.setting-row.is-soon .setting-text {
+  opacity: 0.55;
+}
+
+.settings-frame button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.setting-soon {
+  display: inline-block;
+  white-space: nowrap;
+  margin-left: 6px;
+  padding: 0 6px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  font-size: 0.6rem;
+  line-height: 1.2;
+  transform: translateY(-1px);
+}
+
+.setting-trigger {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 6px 5px 10px;
+  font-size: 0.78rem;
+  white-space: nowrap;
+  background: transparent;
+  color: inherit;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  box-shadow: none;
+}
+
+.setting-trigger:hover:not(:disabled) {
+  background: rgba(0, 0, 0, 0.06);
+}
+
+.setting-value {
+  max-width: 130px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 0.7;
+}
+
+.swatches {
+  display: flex;
+  gap: 8px;
+  padding: 8px;
+}
+
+.swatch {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+}
+
+.swatch[aria-pressed="true"] {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+@container (min-width: 560px) {
+  .settings-nav {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    width: 160px;
+    padding: 10px 8px;
+    border-right: 1px solid rgba(0, 0, 0, 0.08);
+  }
+
+  .settings-nav button {
+    text-align: left;
+    padding: 7px 10px;
+    font-size: 0.8rem;
+    background: transparent;
+    color: inherit;
+    border: none;
+    border-radius: 6px;
+    box-shadow: none;
+  }
+
+  .settings-nav button[aria-current="true"] {
+    background: color-mix(in srgb, var(--accent) 18%, transparent);
+  }
+
+  .setting-section:not(.active) {
+    display: none;
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  .popover-panel.settings-window,
+  .settings-header,
+  .setting-row,
+  .settings-nav {
+    border-color: rgba(255, 255, 255, 0.11);
+  }
+
+  .setting-trigger:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.08);
+  }
+}

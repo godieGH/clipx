@@ -214,7 +214,7 @@
   font-weight: 600;
   border: 0;
   background: rgba(57, 108, 216, 0.15);
-  color: #396cd8;
+  color: var(--accent);
 }
 
 .sync-kind.empty {
@@ -229,7 +229,7 @@
   font-size: 0.7rem;
   font-weight: 600;
   background: rgba(57, 108, 216, 0.15);
-  color: #396cd8;
+  color: var(--accent);
 }
 
 /* Clipboard preview follows the same row treatment used by History/Devices. */
@@ -565,12 +565,12 @@
   width: 100%;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 0.45em 0.8em;
+  justify-content: center;
+  gap: 10px;
+  padding: 0.5em 0.8em;
   border: 0;
-  border-radius: 4px;
-  background: #396cd8;
+  border-radius: 20px;
+  background: var(--accent);
   color: white;
   box-shadow: none;
   font-size: 0.75rem;
@@ -580,7 +580,7 @@
 
 .sync-send-button:hover {
   border-color: transparent;
-  background: #2f5bc0;
+  background: color-mix(in srgb, var(--accent) 85%, black);
 }
 
 .sync-send-button:disabled {
@@ -613,6 +613,14 @@
   .sync-summary-panel {
     position: static;
   }
+
+  .sync-send-action {
+    display: flex;
+    justify-content: flex-end;
+  }
+  .sync-send-action > .sync-send-button {
+    width: 40%;
+  }
 }
 
 @media (prefers-color-scheme: dark) {
@@ -638,7 +646,7 @@
   .sync-kind,
   .sync-count-chip {
     background: rgba(57, 108, 216, 0.18);
-    color: #7fa8f5;
+    color: color-mix(in srgb, var(--accent) 65%, white);
   }
 
   .sync-clipboard-preview,
@@ -683,7 +691,7 @@
   }
 
   .sync-editor-save {
-    background: #396cd8;
+    background: var(--accent);
     color: white;
     box-shadow: none;
   }
@@ -738,7 +746,7 @@
 }
 
 .sync-icon-action:focus-visible {
-  outline: 2px solid #396cd8;
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
@@ -801,7 +809,7 @@
 
 .sync-editor-save {
   border: 0;
-  background: #396cd8;
+  background: var(--accent);
   color: white;
 }
 
@@ -813,5 +821,5 @@
 .sync-icon-action.active {
   opacity: 1;
   background: rgba(57, 108, 216, 0.16);
-  color: #396cd8;
+  color: var(--accent);
 }

@@ -180,7 +180,7 @@ main {
 
 /* A file is being dragged over this device; releasing sends it there. */
 .device-row.drop-active {
-  outline: 2px dashed #396cd8;
+  outline: 2px dashed var(--accent);
   outline-offset: -2px;
   background: rgba(57, 108, 216, 0.12);
 }
@@ -273,14 +273,14 @@ button.device-hit:active {
   font-size: 0.75rem;
   padding: 0.35em 0.8em;
   flex-shrink: 0;
-  background: #396cd8;
+  background: var(--accent);
   color: white;
   border: none;
   box-shadow: none;
 }
 
 .device-action:hover {
-  background: #2f5bc0;
+  background: color-mix(in srgb, var(--accent) 85%, black);
   border-color: transparent;
 }
 

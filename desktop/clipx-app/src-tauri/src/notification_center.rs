@@ -49,6 +49,8 @@ pub struct NotificationCenter {
     /// close itself once nothing is waiting for an answer. Any opening by the
     /// user (bell, tray) clears it, so a window they chose to open stays put.
     auto_opened: AtomicBool,
+    /// User setting: pin the window while a prompt is waiting.
+    keep_on_top: AtomicBool,
     /// The tray's "Notifications" item, whose text carries the unread count.
     tray_item: Mutex<Option<MenuItem<Wry>>>,
 }
@@ -67,6 +69,7 @@ impl NotificationCenter {
             store: Mutex::new(Store::new()),
             emit_scheduled: AtomicBool::new(false),
             auto_opened: AtomicBool::new(false),
+            keep_on_top: AtomicBool::new(true),
             tray_item: Mutex::new(None),
         })
     }
@@ -270,7 +273,8 @@ impl NotificationCenter {
         let Some(w) = self.app.get_webview_window(WINDOW_LABEL) else {
             return;
         };
-        let pin = self.store().waiting_prompt_count() > 0;
+        let pin =
+            self.keep_on_top.load(Ordering::Acquire) && self.store().waiting_prompt_count() > 0;
         // Ask the window itself instead of keeping a second copy of the state.
         if w.is_always_on_top().unwrap_or(false) != pin {
             let _ = w.set_always_on_top(pin);
@@ -332,7 +336,7 @@ pub fn show_center(app: &AppHandle) -> tauri::Result<()> {
     }
     let window = WebviewWindowBuilder::new(app, WINDOW_LABEL, WebviewUrl::App("index.html".into()))
         .title("Clipx notifications")
-        .inner_size(400.0, 700.0)
+        .inner_size(420.0, 520.0)
         .min_inner_size(400.0, 400.0)
         .decorations(false)
         .transparent(true)
@@ -343,7 +347,7 @@ pub fn show_center(app: &AppHandle) -> tauri::Result<()> {
     if let Err(error) = crate::configure_windows_context_menu(&window) {
         eprintln!("ClipX: could not set up the notification window's context menu: {error}");
     }
-    place_like_main(app, &window);
+    place_bottom_right(&window);
     window.show()?;
     keep_inside_work_area(&window);
     let _ = window.set_focus();
@@ -358,6 +362,8 @@ pub fn show_center(app: &AppHandle) -> tauri::Result<()> {
 /// still visible. Otherwise puts it in the bottom-right corner of the work area,
 /// where the main window opens. Best effort: if the system refuses (some Wayland
 /// setups) the default placement stays.
+#[allow(dead_code)]
+#[cold]
 fn place_like_main(app: &AppHandle, window: &tauri::WebviewWindow) {
     if let Some(main) = app.get_webview_window("main") {
         let showing = main.is_visible().unwrap_or(false) && !main.is_minimized().unwrap_or(false);
@@ -405,6 +411,24 @@ fn place_like_main(app: &AppHandle, window: &tauri::WebviewWindow) {
     let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
 }
 
+/// Puts `window` in the bottom-right corner of the work area.
+fn place_bottom_right(window: &tauri::WebviewWindow) {
+    let monitor = window
+        .current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| window.primary_monitor().ok().flatten());
+    let (Some(monitor), Ok(size)) = (monitor, window.outer_size()) else {
+        return;
+    };
+    let scale = monitor.scale_factor();
+    let margin = (EDGE_MARGIN as f64 * scale) as i32;
+    let area = monitor.work_area();
+    let x = area.position.x + area.size.width as i32 - size.width as i32 - margin;
+    let y = area.position.y + area.size.height as i32 - size.height as i32 - margin;
+    let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
+}
+
 /// Pulls `window` back inside the work area, keeping `EDGE_MARGIN` to every
 /// edge. It reads the window's real position and size, so it also corrects
 /// anything the system changed after the placement above.
@@ -428,6 +452,12 @@ fn keep_inside_work_area(window: &tauri::WebviewWindow) {
     if (x, y) != (pos.x, pos.y) {
         let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
     }
+}
+
+#[tauri::command]
+pub fn nc_set_keep_on_top(center: State<'_, Arc<NotificationCenter>>, enabled: bool) {
+    center.keep_on_top.store(enabled, Ordering::Release);
+    center.sync_window();
 }
 
 #[tauri::command]
@@ -472,6 +502,16 @@ pub async fn nc_resolve(
         .await;
     match result {
         Ok(()) => {
+            // A file download still needs the window afterwards
+            // (progress, then open file location).
+            let is_file = nc
+                .store()
+                .get(&id)
+                .and_then(|n| n.prompt.as_ref())
+                .is_some_and(|p| p.content_kind == "file");
+            if decision == "copy" && is_file {
+                nc.auto_opened.store(false, Ordering::Release);
+            }
             nc.store().on_prompt_answered(&id, outcome, now_ms());
             nc.changed();
             Ok(())

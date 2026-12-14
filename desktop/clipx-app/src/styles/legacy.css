@@ -7,7 +7,7 @@
 }
 .sync-card-title { font-size: 12px; opacity: .7; margin-bottom: 8px; }
 .sync-preview { min-height: 54px; white-space: pre-wrap; word-break: break-word; padding: 10px; border-radius: 10px; background: rgba(0,0,0,.12); margin-bottom: 10px; }
-.primary-button { border: 0; border-radius: 10px; padding: 9px 13px; cursor: pointer; background: var(--accent, #4f8cff); color: #fff; }
+.primary-button { border: 0; border-radius: 10px; padding: 9px 13px; cursor: pointer; background: var(--accent); color: #fff; }
 .primary-button:disabled { opacity: .45; cursor: not-allowed; }
 .file-picker { display:flex; align-items:center; justify-content:center; min-height:70px; border:1px dashed rgba(255,255,255,.18); border-radius:12px; cursor:pointer; }
 .file-picker input { display:none; }

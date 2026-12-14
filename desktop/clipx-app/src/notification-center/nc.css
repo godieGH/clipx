@@ -132,7 +132,7 @@
   display: flex;
   justify-content: space-between;
   font-weight: 200;
-  color: #6f93e1;
+  color: color-mix(in srgb, var(--accent) 75%, white);
 }
 
 .nc-countdown {
@@ -275,7 +275,7 @@
 }
 .nc-ring-arc {
   fill: none;
-  stroke: #396cd8;
+  stroke: var(--accent);
   stroke-width: 4;
   stroke-linecap: round;
   transition: stroke-dashoffset 0.2s linear;
@@ -303,7 +303,7 @@
   left: 50%;
   top: 50%;
   margin: -13px 0 0 -13px;
-  color: #396cd8;
+  color: var(--accent);
   pointer-events: none;
 }
 .nc-flow-tray {

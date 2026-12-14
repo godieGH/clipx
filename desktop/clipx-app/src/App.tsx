@@ -33,6 +33,8 @@ import {
   Upload,
   X,
 } from "lucide-react";
+import { SettingsWindow } from "./settings/SettingsWindow";
+import { loadPrefs } from "./settings/prefs";
 import { showToast, subscribeToast, ToastState } from "./components/toast";
 import { Toast } from "./components/Toast.tsx";
 import { ScrollFade, ScrollFadeTextarea } from "./components/ScrollFade";
@@ -119,6 +121,15 @@ function App() {
 
   const [toasts, setToasts] = useState<ToastState[]>([]);
   const [ownIdentity, setOwnIdentity] = useState<OwnIdentity>(OWN_IDENTITY);
+  const [settingsAnchor, setSettingsAnchor] = useState<Anchor | null>(null);
+  const [showSettings, setShowSettings] = useState(false);
+  // Moving to another screen (title bar or tray) leaves settings.
+  useEffect(() => setShowSettings(false), [screen]);
+  useEffect(() => {
+    invoke("nc_set_keep_on_top", {
+      enabled: loadPrefs().keepNotificationsOnTop,
+    }).catch(() => {});
+  }, []);
   const [identityAnchor, setIdentityAnchor] = useState<Anchor | null>(null);
   const [detailAnchor, setDetailAnchor] = useState<Anchor | null>(null);
 
@@ -194,8 +205,14 @@ function App() {
         const deviceAt = (): string | null => {
           if (screen !== "devices" || !("position" in p)) return null;
           const dpr = window.devicePixelRatio || 1;
-          const el = document.elementFromPoint(p.position.x / dpr, p.position.y / dpr);
-          return el?.closest<HTMLElement>("[data-device-fp]")?.dataset.deviceFp ?? null;
+          const el = document.elementFromPoint(
+            p.position.x / dpr,
+            p.position.y / dpr,
+          );
+          return (
+            el?.closest<HTMLElement>("[data-device-fp]")?.dataset.deviceFp ??
+            null
+          );
         };
         if (p.type === "enter" || p.type === "over") {
           if (screen === "devices") setDropTargetFp(deviceAt());
@@ -640,7 +657,8 @@ function App() {
     connectedDevices.some((d) => d.fingerprint === fp),
   );
   // Devices were picked, but none of them is connected any more.
-  const targetsUnavailable = sendTargets.length > 0 && activeTargets.length === 0;
+  const targetsUnavailable =
+    sendTargets.length > 0 && activeTargets.length === 0;
   const targetNames = connectedDevices
     .filter((d) => activeTargets.includes(d.fingerprint))
     .map((d) => d.name)
@@ -662,7 +680,9 @@ function App() {
     try {
       const files = await invoke<PickedFile[]>("get_dropped_files", { paths });
       if (!files.length) {
-        showToast("Only files can be dropped on a device", { variant: "error" });
+        showToast("Only files can be dropped on a device", {
+          variant: "error",
+        });
         return;
       }
       for (const file of files) {
@@ -1070,12 +1090,12 @@ function App() {
       : sendAsLink
         ? "Link"
         : sendContent.source === "written"
-        ? "Written text"
-        : sendContent.clipboard.kind === "image"
-          ? "Image"
-          : sendContent.clipboard.kind === "rich_text"
-            ? "Rich text"
-            : "Text";
+          ? "Written text"
+          : sendContent.clipboard.kind === "image"
+            ? "Image"
+            : sendContent.clipboard.kind === "rich_text"
+              ? "Rich text"
+              : "Text";
 
     return (
       <section
@@ -1419,19 +1439,21 @@ function App() {
                     </div>
                   </div>
 
-                  <button
-                    className="sync-send-button"
-                    onClick={sendReadyItems}
-                    disabled={
-                      sendingReadyItems ||
-                      connectedCount === 0 ||
-                      targetsUnavailable ||
-                      readyCount === 0
-                    }
-                  >
-                    <span>{sendingReadyItems ? "Preparing…" : "Send now"}</span>
-                    <Send size={15} className="sync-send-arrow" />
-                  </button>
+                  <div className="sync-send-action">
+                    <button
+                      className="sync-send-button"
+                      onClick={sendReadyItems}
+                      disabled={
+                        sendingReadyItems ||
+                        connectedCount === 0 ||
+                        targetsUnavailable ||
+                        readyCount === 0
+                      }
+                    >
+                      <Send size={15} className="sync-send-arrow" />
+                      <span>{sendingReadyItems ? "Preparing…" : "Send"}</span>
+                    </button>
+                  </div>
 
                   <div className="sync-summary-note">
                     Files are offered as downloadable content and remain
@@ -1610,8 +1632,18 @@ function App() {
             <button
               className="icon-button titlebar-icon"
               title="settings"
-              onClick={() => {
-                showToast("This feature is not implemented yet.");
+              onClick={(e) => {
+                const bar = e.currentTarget.closest<HTMLElement>(".title-bar");
+                const top = bar?.offsetHeight ?? 36;
+                document.documentElement.style.setProperty(
+                  "--titlebar-h",
+                  `${top}px`,
+                );
+                // The overlay starts below the title bar, so shift the origin.
+                const anchor = anchorOf(e.currentTarget);
+                setSettingsAnchor(anchor && { ...anchor, y: anchor.y - top });
+                void getThisDeviceIdentity();
+                setShowSettings(true);
               }}
             >
               <Settings size={15} />
@@ -1705,6 +1737,16 @@ function App() {
               ? renderHistoryScreen()
               : renderDiagnosticsScreen()}
       </main>
+
+      {showSettings && (
+        <SettingsWindow
+          anchor={settingsAnchor}
+          port={ownIdentity.wsPort}
+          historyCount={history.length}
+          onClearHistory={handleClearAll}
+          onClose={() => setShowSettings(false)}
+        />
+      )}
 
       {showIdentity && (
         <DeviceIdentity
