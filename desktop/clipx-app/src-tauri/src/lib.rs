@@ -260,6 +260,17 @@ pub fn run() {
     builder
         .manage(state)
         .setup(|app| {
+            let main_config = app
+                .config()
+                .app
+                .windows
+                .iter()
+                .find(|w| w.label == "main")
+                .expect("main window configuration missing");
+
+            tauri::WebviewWindowBuilder::from_config(app.handle(), main_config)?
+                .enable_clipboard_access()
+                .build()?;
             // Forward every push from the core onto the webview as a plain
             // Tauri event. The frontend swaps its setInterval polling for
             // `listen("devices-changed" | "clipboard-changed", ...)` and

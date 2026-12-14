@@ -229,11 +229,11 @@ export function SettingsWindow({
               <section className={section("Notifications")}>
                 <h3>Notifications</h3>
                 <Row
-                  title="Use ClipX notification center"
-                  hint="System notifications can do less."
+                  title="Use app notification center"
+                  hint="System notifications offer fewer features and may be unreliable on some operating systems, such as Linux."
                   soon
                 >
-                  <Off label="Use ClipX notification center" on />
+                  <Off label="Use app notification center" on />
                 </Row>
                 <Row title="Keep on top while something needs attention">
                   <Toggle
