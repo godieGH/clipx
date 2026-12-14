@@ -29,7 +29,7 @@ import com.godiegh.clipx.AndroidClipboardPlatform
 import com.godiegh.clipx.ui.theme.ClipxLiveBackground
 
 private enum class AppRoute {
-    DEVICES, HISTORY, PAIR_NEW, THIS_DEVICE, DEVICE_DETAILS, SYNC, CANT_SEE_DEVICE, DIAGNOSTICS, TRANSFERS,
+    DEVICES, HISTORY, PAIR_NEW, THIS_DEVICE, DEVICE_DETAILS, SYNC, CANT_SEE_DEVICE, DIAGNOSTICS, TRANSFERS, SETTINGS,
 }
 
 enum class RootTab { DEVICES, HISTORY }
@@ -117,11 +117,7 @@ fun ClipxApp(viewModel: ClipxCoreViewModel) {
                                 onOpenDiagnostics = { route = AppRoute.DIAGNOSTICS },
                                 activeTransfers = viewModel.activeTransferCount,
                                 onOpenTransfers = { route = AppRoute.TRANSFERS },
-                                onOpenSettings = {
-                                    Toast.makeText(
-                                        context, "This feature is not implemented yet.", Toast.LENGTH_SHORT
-                                    ).show()
-                                },
+                                onOpenSettings = { route = AppRoute.SETTINGS },
                                 onOpenSync = {
                                     viewModel.clearSyncClipboardItem()
                                     route = AppRoute.SYNC
@@ -273,6 +269,8 @@ fun ClipxApp(viewModel: ClipxCoreViewModel) {
                                     }
                                 },
                                 )
+
+                            AppRoute.SETTINGS -> SettingsScreen(onBack = ::openDevices)
                         }
                     }
                 }
