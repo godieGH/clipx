@@ -21,12 +21,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.time.Duration.Companion.milliseconds
 import androidx.core.net.toUri
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+
 
 /**
  * View model that exposes Clipx core state to the Android Compose UI.
@@ -186,7 +185,10 @@ class ClipxCoreViewModel(
                         wsPort = value.wsPort.toInt(),
                     )
                 }
-                .onFailure { lastError = it.message }
+                .onFailure {
+                    lastError = it.message
+                    emitMessage(it.message ?: "failed to fetch device identity")
+                }
         }
     }
 
@@ -208,7 +210,10 @@ class ClipxCoreViewModel(
                         )
                     }
                 }
-                .onFailure { lastError = it.message }
+                .onFailure {
+                    lastError = it.message
+                    emitMessage(it.message ?: "failed to refresh paired devices")
+                }
         }
     }
 
@@ -227,7 +232,10 @@ class ClipxCoreViewModel(
                             )
                         }
                 }
-                .onFailure { lastError = it.message }
+                .onFailure {
+                    lastError = it.message
+                    emitMessage(it.message ?: "failed to fetch discovered devices")
+                }
         }
     }
 
@@ -261,7 +269,10 @@ class ClipxCoreViewModel(
                         )
                     }
                 }
-                .onFailure { lastError = it.message }
+                .onFailure {
+                    lastError = it.message
+                    emitMessage(it.message ?: "failed to fetch history items")
+                }
         }
     }
 

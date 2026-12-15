@@ -113,6 +113,7 @@ fn device_type_name(value: DeviceType) -> String {
 }
 
 #[derive(uniffi::Error, Debug, thiserror::Error)]
+#[uniffi(flat_error)]
 pub enum BridgeError {
     #[error("{reason}")]
     Message { reason: String },
