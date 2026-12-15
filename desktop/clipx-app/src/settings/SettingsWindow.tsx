@@ -329,6 +329,32 @@ export function SettingsWindow({
                 <Row title="Another network" soon>
                   <Action text="Join" />
                 </Row>
+
+                {/**
+                 * This feature enables devices of supported hardware, 
+                 * to start and manages a real no credential WI-FI direct p2p network.
+                 * On desktop this feature has to be enabled, since it is unreliable across
+                 * Oses. On android it is enabled by default, starts discovery when user clicks 
+                 * the scan button on the main screen(opens the nearby device screen) 
+                 * and turns off when the leave the nearby device screen and no device has been
+                 * discovered.
+                 * 
+                 * On desktop when enabled, it starts only when app main window is visible
+                 * And off when not and no device has been discovered.
+                 * Note the feature doesn't care if there is already a network it just a channel
+                 * for clipx to find and try to connect other clipx device as simple and as fast
+                 * as possible.
+                 * On MacOs and Linux this feature might be unreliable, compared to android and windows.
+                 * Which have been tested to work even across windows <—> android, but doesn't say
+                 * It might work on all windows and android devices.
+                 */}
+                <Row
+                  title="Enable p2p (only on supported devices)"
+                  soon
+                  hint="Starts a WI-FI direct p2p device discovery. No joining credentials."
+                >
+                  <Off label="enable p2p discovery" />
+                </Row>
               </section>
 
               <section className={section("Privacy & Security")}>
