@@ -112,3 +112,33 @@ export const OWN_IDENTITY: OwnIdentity = {
 };
 
 export const COLLAPSE_THRESHOLD = 4;
+
+// ---- Network guidance (from the core's network controller) -----------------
+
+export type GuidanceLinkKind =
+  | "ethernet"
+  | "wifi"
+  | "wifi_direct"
+  | "other";
+
+export type NetworkGuidance = {
+  state: "none" | "noNetwork" | "quietNetwork" | "hosting";
+  canEnableWifi: boolean;
+  canHostGroup: boolean;
+  canJoinNetwork: boolean;
+  links: { name: string; kind: GuidanceLinkKind }[];
+  /** The action in progress, or "". */
+  busy: "" | "enable_wifi" | "start_group" | "stop_group" | "join";
+  lastError: string;
+  /** Wi-Fi was turned on, but no network appeared in time. */
+  wifiOnNoNetwork: boolean;
+  /** Join details of the network ClipX hosts. Empty unless hosting. */
+  hostedSsid: string;
+  hostedPassphrase: string;
+};
+
+export type NetworkActionName =
+  | "enable_wifi"
+  | "start_group"
+  | "stop_group"
+  | "join";

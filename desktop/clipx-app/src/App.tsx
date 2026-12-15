@@ -46,12 +46,15 @@ import {
   PairedRow,
 } from "./components/DeviceParts";
 import { ClipRow, CollapsibleList } from "./components/ClipParts";
+import { NetworkGuidanceCard } from "./components/NetworkGuidanceCard";
 import { OWN_IDENTITY, PAIRING_STATE } from "./types";
 import type {
   AvailableDevice,
   ClipItem,
   DeviceType,
   DiagnosticSnapshot,
+  NetworkActionName,
+  NetworkGuidance,
   OwnIdentity,
   PairedDevice,
   PairingEventPayload,
@@ -67,6 +70,7 @@ function App() {
   const [screen, setScreen] = useState<Screen>("devices");
   const [paired, setPaired] = useState<PairedDevice[]>([]);
   const [available, setAvailable] = useState<AvailableDevice[]>([]);
+  const [guidance, setGuidance] = useState<NetworkGuidance | null>(null);
   const [history, setHistory] = useState<ClipItem[]>([]);
   const [showIdentity, setShowIdentity] = useState(false);
   const [showIdentityDisabled, setShowIdentityDisabled] = useState(true);
@@ -260,6 +264,37 @@ function App() {
     }
   }, []);
 
+  // The core's network controller says when the user needs guidance (no
+  // network, or a network with nobody on it). It only pushes "it changed";
+  // the details, which can include a hosted network's password, are fetched.
+  const refreshGuidance = useCallback(async () => {
+    try {
+      setGuidance(await invoke<NetworkGuidance>("get_network_guidance"));
+    } catch (e) {
+      console.error("failed to read network guidance", e);
+    }
+  }, []);
+
+  const handleNetworkAction = useCallback(
+    async (
+      action: NetworkActionName,
+      credentials?: { ssid: string; passphrase: string },
+    ) => {
+      try {
+        await invoke("network_action", {
+          action,
+          ssid: credentials?.ssid,
+          passphrase: credentials?.passphrase,
+        });
+      } catch (e) {
+        // Refused (not supported, another action running, ...).
+        showToast(`${e}`, { variant: "error" });
+      }
+      void refreshGuidance();
+    },
+    [refreshGuidance],
+  );
+
   const refreshAvailable = useCallback(async () => {
     try {
       const result: {
@@ -313,6 +348,23 @@ function App() {
     }
   }, []);
 
+  // Tell the core whether the user can see the window, so its network
+  // controller stays quiet while nobody is looking (minimised, hidden to the
+  // tray, or another virtual desktop).
+  useEffect(() => {
+    const report = () => {
+      void invoke("set_ui_visible", {
+        visible: document.visibilityState === "visible",
+      }).catch(() => {});
+    };
+    report();
+    document.addEventListener("visibilitychange", report);
+    return () => {
+      document.removeEventListener("visibilitychange", report);
+      void invoke("set_ui_visible", { visible: false }).catch(() => {});
+    };
+  }, []);
+
   useEffect(() => {
     // The main window stays hidden until these first requests settle, so it
     // opens already populated instead of flashing empty lists.
@@ -321,6 +373,7 @@ function App() {
       refreshPaired(),
       refreshAvailable(),
       refreshHistory(),
+      refreshGuidance(),
     ];
 
     async function positionAppWindow() {
@@ -388,6 +441,9 @@ function App() {
       }),
       listen("clipboard-changed", () => {
         if (!cancelled) refreshHistory();
+      }),
+      listen("network-guidance-changed", () => {
+        if (!cancelled) void refreshGuidance();
       }),
       listen<{
         entry_id: string;
@@ -1058,7 +1114,15 @@ function App() {
             <div className="section-header">
               <h2 className="section-title">Nearby Devices</h2>
             </div>
-            {available.length === 0 ? (
+            {guidance &&
+            guidance.state !== "none" &&
+            // A quiet network is only worth mentioning while nothing is listed.
+            (guidance.state !== "quietNetwork" || available.length === 0) ? (
+              <NetworkGuidanceCard
+                guidance={guidance}
+                onAction={handleNetworkAction}
+              />
+            ) : available.length === 0 ? (
               <EmptyState
                 title="No nearby devices yet"
                 hint={"Discovered devices will appear here automatically."}

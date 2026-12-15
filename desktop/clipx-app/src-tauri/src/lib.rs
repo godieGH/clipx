@@ -302,6 +302,11 @@ pub fn run() {
                             Some(clipx::ipc_event::Event::FileTransfer(payload)) => {
                                 let _ = app_handle.emit("file-transfer", payload);
                             }
+                            // Payload-free, like devices-changed: the UI fetches the
+                            // guidance itself, so credentials never ride on an event.
+                            Some(clipx::ipc_event::Event::NetworkGuidanceChanged(_)) => {
+                                let _ = app_handle.emit("network-guidance-changed", ());
+                            }
                             // Includes event kinds this UI does not handle (yet), such as
                             // the notification-center prompts it has not attached for.
                             _ => continue,
@@ -451,6 +456,9 @@ pub fn run() {
             get_this_device_identity,
             get_paired_devices,
             get_available_devices,
+            get_network_guidance,
+            network_action,
+            set_ui_visible,
             connect_device,
             disconnect_device,
             pair_device,
@@ -585,6 +593,37 @@ async fn get_available_devices(
     state: State<'_, AppState>,
 ) -> Result<Vec<types::AvailableDevice>, String> {
     state.ipc.lock().await.get_available_devices().await
+}
+
+#[tauri::command]
+async fn get_network_guidance(
+    state: State<'_, AppState>,
+) -> Result<types::NetworkGuidance, String> {
+    state.ipc.lock().await.get_network_guidance().await
+}
+
+/// `action` is `enable_wifi`, `start_group`, `stop_group` or `join`. Returns
+/// once the core accepted or refused it; the outcome arrives as guidance.
+#[tauri::command]
+async fn network_action(
+    state: State<'_, AppState>,
+    action: String,
+    ssid: Option<String>,
+    passphrase: Option<String>,
+) -> Result<(), String> {
+    state
+        .ipc
+        .lock()
+        .await
+        .network_action(action, ssid, passphrase)
+        .await
+}
+
+/// Tells the core whether the user can see the window, so it stays quiet when
+/// nobody is looking.
+#[tauri::command]
+async fn set_ui_visible(state: State<'_, AppState>, visible: bool) -> Result<(), String> {
+    state.ipc.lock().await.set_ui_visible(visible).await
 }
 
 #[tauri::command]

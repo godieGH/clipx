@@ -35,6 +35,22 @@ pub struct PeerPath {
     pub last_seen: Instant,
 }
 
+/// What discovery tells the Controller about itself.
+///
+/// Discovery only reports facts. It does not decide what they mean: whether
+/// a quiet network is worth telling the user about is the Controller's call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DiscoveryObservation {
+    /// The listener and broadcaster are up.
+    Started,
+    /// Discovery could not start, so it will never see an announcement.
+    /// Silence is then no evidence about the network.
+    Unavailable,
+    /// A valid announcement arrived. `link` is the local link it came in on,
+    /// or `None` when no known link's subnet contains the sender.
+    Heard { link: Option<LinkId> },
+}
+
 /// A validated announcement: who the peer is and one path to it.
 #[derive(Debug, Clone)]
 pub struct DiscoveredPeer {
@@ -96,6 +112,7 @@ pub fn spawn(
     identity: Arc<DeviceIdentity>,
     network_link_manager: NetworkLinkManager,
     discovered_tx: mpsc::UnboundedSender<DiscoveredPeer>,
+    observations_tx: mpsc::UnboundedSender<DiscoveryObservation>,
 ) -> std::io::Result<Vec<JoinHandle<()>>> {
     let socket = Arc::new(make_shared_socket()?);
 
@@ -114,6 +131,7 @@ pub fn spawn(
                 identity,
                 network_link_manager,
                 discovered_tx,
+                observations_tx,
                 socket,
             )
             .await
@@ -204,6 +222,7 @@ async fn listen_for_devices(
     identity: Arc<DeviceIdentity>,
     network_link_manager: NetworkLinkManager,
     discovered_tx: mpsc::UnboundedSender<DiscoveredPeer>,
+    observations_tx: mpsc::UnboundedSender<DiscoveryObservation>,
     socket: Arc<UdpSocket>,
 ) {
     let mut buf = [0u8; 1024];
@@ -237,6 +256,9 @@ async fn listen_for_devices(
                 }
                 tracing::trace!(%src_addr, device_type = announce.device_type, "peer announcement decoded");
                 if let Some(peer) = discovered_peer(announce, src_addr, &network_link_manager) {
+                    let _ = observations_tx.send(DiscoveryObservation::Heard {
+                        link: peer.peer_path.link_id.clone(),
+                    });
                     let _ = discovered_tx.send(peer);
                 }
             }

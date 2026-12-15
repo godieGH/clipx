@@ -559,7 +559,11 @@ impl fmt::Display for NetlinkError {
         match self {
             Self::Unsupported(request) => write!(f, "{request:?} is not supported here"),
             Self::Unavailable { request, reason } => {
-                write!(f, "{} is unavailable right now: {reason}", request.kind_name())
+                write!(
+                    f,
+                    "{} is unavailable right now: {reason}",
+                    request.kind_name()
+                )
             }
             Self::UnknownActivation(handle) => write!(f, "no active link with handle {handle}"),
             Self::Platform(error) => write!(f, "{error}"),
@@ -1346,7 +1350,10 @@ mod tests {
         assert!(support.requires_user_interaction);
         assert!(!support.is_immediately_executable());
 
-        let outcome = manager.activate(ActivationRequest::EnableWifi).await.unwrap();
+        let outcome = manager
+            .activate(ActivationRequest::EnableWifi)
+            .await
+            .unwrap();
         assert_eq!(outcome.handle, "wifi");
         assert_eq!(
             provider

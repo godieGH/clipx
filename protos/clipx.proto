@@ -149,6 +149,9 @@ message IpcRequest {
     SaveClipboardImageRequest save_clipboard_image = 28;
     OpenClipboardLinkRequest open_clipboard_link = 29;
     SetSendPrefsRequest set_send_prefs = 30;
+    NetworkGuidanceRequest network_guidance = 31;
+    NetworkActionRequest network_action = 32;
+    UiVisibilityRequest ui_visibility = 33;
   }
 }
 message IpcResponse {
@@ -180,6 +183,9 @@ message IpcResponse {
     SaveClipboardImageResponse save_clipboard_image = 25;
     OpenClipboardLinkResponse open_clipboard_link = 26;
     SetSendPrefsResponse set_send_prefs = 27;
+    NetworkGuidanceResponse network_guidance = 28;
+    NetworkActionResponse network_action = 29;
+    UiVisibilityResponse ui_visibility = 30;
   }
 }
 message SeenRequest { enum Mode { ALL = 0; TRUSTED = 1; UNTRUSTED = 2; } Mode mode = 1; }
@@ -263,7 +269,7 @@ message DevicesChangedEvent {}
 message ClipboardChangedEvent {}
 message PairingEvent { string device_id = 1; enum State { STARTED = 0; FAILED = 1; SUCCEEDED = 2; } State state = 2; string message = 3; }
 message FileTransferEvent { string entry_id = 1; uint64 done = 2; uint64 total = 3; string state = 4; string message = 5; string file_id = 6; string file_name = 7; string direction = 8; string device_id = 9; string device_name = 10; bool can_pause = 11; }
-message IpcEvent { oneof event { DevicesChangedEvent devices_changed = 1; ClipboardChangedEvent clipboard_changed = 2; PairingEvent pairing_event = 3; FileTransferEvent file_transfer = 4; NotificationPromptEvent notification_prompt = 5; NotificationClosedEvent notification_closed = 6; NotificationInfoEvent notification_info = 7; } }
+message IpcEvent { oneof event { DevicesChangedEvent devices_changed = 1; ClipboardChangedEvent clipboard_changed = 2; PairingEvent pairing_event = 3; FileTransferEvent file_transfer = 4; NotificationPromptEvent notification_prompt = 5; NotificationClosedEvent notification_closed = 6; NotificationInfoEvent notification_info = 7; NetworkGuidanceChangedEvent network_guidance_changed = 8; } }
 
 // ---- Notification center -------------------------------------------------
 // A UI that wants to show prompts (pairing, code confirmation, incoming files)
@@ -341,3 +347,49 @@ message IpcServerMessage { oneof payload { IpcResponse response = 1; IpcEvent ev
 
 message ShutdownRequest {}
 message ShutdownResponse {}
+// ---- Network guidance (the Core Controller) --------------------------------
+// The Controller watches the local network and discovery and tells the UI when
+// the user has something to act on: there is no usable network, or there is one
+// but nobody has been heard on it. The event only says "the guidance changed,
+// fetch it": the snapshot (which can carry hosted-network credentials) is only
+// returned to a client that asks, never pushed.
+enum GuidanceState {
+  GUIDANCE_NONE = 0;          // nothing to tell the user
+  GUIDANCE_NO_NETWORK = 1;    // no local network link is usable
+  GUIDANCE_QUIET_NETWORK = 2; // a link is usable but no announcement was heard
+  GUIDANCE_HOSTING = 3;       // ClipX hosts a network and waits for a device
+}
+message GuidanceLink { string name = 1; string kind = 2; }
+message NetworkGuidanceRequest {}
+message NetworkGuidanceResponse {
+  GuidanceState state = 1;
+  // What this platform can do, so the UI only offers real options.
+  bool can_enable_wifi = 2;
+  bool can_host_group = 3;
+  bool can_join_network = 4;
+  // The usable local links (empty when there are none).
+  repeated GuidanceLink links = 5;
+  // The action in progress, or empty: "enable_wifi", "start_group", "stop_group", "join".
+  string busy = 6;
+  // Why the last action did not work, or empty.
+  string last_error = 7;
+  // Set after Wi-Fi was turned on while still no network appeared.
+  bool wifi_on_no_network = 8;
+  // Credentials of the network ClipX hosts. Empty unless state is HOSTING.
+  string hosted_ssid = 9;
+  string hosted_passphrase = 10;
+}
+message NetworkActionRequest {
+  enum Action { ENABLE_WIFI = 0; START_GROUP = 1; STOP_GROUP = 2; JOIN = 3; }
+  Action action = 1;
+  string ssid = 2;        // JOIN only
+  string passphrase = 3;  // JOIN only
+}
+// `accepted` is false when the action was refused (unsupported, busy). The
+// outcome of an accepted action arrives as guidance changes.
+message NetworkActionResponse { bool accepted = 1; string message = 2; }
+// The UI says whether the user can currently see it, so the Controller stays
+// quiet when nobody is looking.
+message UiVisibilityRequest { bool visible = 1; }
+message UiVisibilityResponse {}
+message NetworkGuidanceChangedEvent {}

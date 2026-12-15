@@ -218,6 +218,8 @@ impl BridgeService {
             device_tx,
             _core_events_tx,
             network_link_manager,
+            // The mobile UI has no network guidance card yet.
+            _controller,
         ) = clipx_core::service::spawn_core_tasks(
             clipboard_adapter,
             notification_engine,

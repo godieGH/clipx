@@ -1,7 +1,9 @@
 use crate::{
     clipboard::manager::ClipboardCommand,
+    controller::{ControllerHandle, GuidanceState, NetworkAction, NetworkGuidance},
     device::manager::{DeviceCommands, SeenMode},
     message::proto::clipx,
+    netio::netlink::LinkKind,
     platform::{CoreEvent, PairingEventState},
 };
 use futures_util::{SinkExt, StreamExt};
@@ -37,6 +39,7 @@ pub struct IpcService {
     tracker: TaskTracker,
     stop_tx: UnboundedSender<()>,
     prompt_hub: PromptHub,
+    controller: ControllerHandle,
 }
 
 /// A connection that asked to show prompts itself (see `AttachNotificationCenter`).
@@ -54,6 +57,7 @@ impl IpcService {
         events_tx: broadcast::Sender<CoreEvent>,
         stop_tx: UnboundedSender<()>,
         prompt_hub: PromptHub,
+        controller: ControllerHandle,
     ) -> Self {
         Self {
             name: name.into(),
@@ -65,6 +69,7 @@ impl IpcService {
             tracker: TaskTracker::new(),
             stop_tx,
             prompt_hub,
+            controller,
         }
     }
 
@@ -101,10 +106,11 @@ impl IpcService {
                         let client_shutdown_rx = self.core_service_shutdown_rx.clone();
                         let stop_tx = self.stop_tx.clone();
                         let prompt_hub = self.prompt_hub.clone();
+                        let controller = self.controller.clone();
                         let token = token.clone();
                         self.tracker.spawn(async move {
                             if let Err(err) =
-                                IpcService::handle_client(stream, device_tx, clipboard_tx, events_tx, stop_tx, prompt_hub, token, client_shutdown_rx).await
+                                IpcService::handle_client(stream, device_tx, clipboard_tx, events_tx, stop_tx, prompt_hub, controller, token, client_shutdown_rx).await
                             {
                                 tracing::warn!(error = %err, "IPC client handler ended with an error");
                             }
@@ -158,6 +164,7 @@ impl IpcService {
         events_tx: broadcast::Sender<CoreEvent>,
         stop_tx: UnboundedSender<()>,
         prompt_hub: PromptHub,
+        controller: ControllerHandle,
         token: Arc<str>,
         mut shutdown_rx: watch::Receiver<bool>,
     ) -> anyhow::Result<()> {
@@ -199,6 +206,7 @@ impl IpcService {
                                 CoreEvent::ClipboardChanged => "clipboard_changed",
                                 CoreEvent::PairingChanged { .. } => "pairing_changed",
                                 CoreEvent::FileTransferChanged { .. } => "file_transfer_changed",
+                                CoreEvent::NetworkGuidanceChanged => "network_guidance_changed",
                             };
                             let event = match event {
                                 CoreEvent::DevicesChanged => clipx::IpcEvent {
@@ -223,6 +231,9 @@ impl IpcService {
                                 }
                                 CoreEvent::FileTransferChanged { entry_id, file_id, file_name, direction, done, total, state, message, device_id, device_name, can_pause } => clipx::IpcEvent {
                                     event: Some(clipx::ipc_event::Event::FileTransfer(clipx::FileTransferEvent { entry_id, done, total, state, message, file_id, file_name, direction, device_id, device_name, can_pause })),
+                                },
+                                CoreEvent::NetworkGuidanceChanged => clipx::IpcEvent {
+                                    event: Some(clipx::ipc_event::Event::NetworkGuidanceChanged(clipx::NetworkGuidanceChangedEvent {})),
                                 },
                             };
                             let envelope = clipx::IpcServerMessage {
@@ -299,7 +310,7 @@ impl IpcService {
                                 }
                                 continue;
                             }
-                            IpcService::handle_ipc_request(&device_tx, &clipboard_tx, &stop_tx, &prompt_hub, ipcreq, &mut ws).await?;
+                            IpcService::handle_ipc_request(&device_tx, &clipboard_tx, &stop_tx, &prompt_hub, &controller, ipcreq, &mut ws).await?;
                         }
                         _ => break,
                     }
@@ -316,6 +327,7 @@ impl IpcService {
         clipboard_tx: &UnboundedSender<ClipboardCommand>,
         stop_tx: &UnboundedSender<()>,
         prompt_hub: &PromptHub,
+        controller: &ControllerHandle,
         ipcreq: clipx::IpcRequest,
         ws: &mut WebSocketStream<LocalStream>,
     ) -> anyhow::Result<()> {
@@ -357,6 +369,9 @@ impl IpcService {
             clipx::ipc_request::Request::ResolvePrompt(_) => "resolve_prompt",
             clipx::ipc_request::Request::ControlTransfer(_) => "control_transfer",
             clipx::ipc_request::Request::ListTransfers(_) => "list_transfers",
+            clipx::ipc_request::Request::NetworkGuidance(_) => "network_guidance",
+            clipx::ipc_request::Request::NetworkAction(_) => "network_action",
+            clipx::ipc_request::Request::UiVisibility(_) => "ui_visibility",
         };
         tracing::trace!(request = request_kind, "IPC request dispatch started");
 
@@ -970,6 +985,54 @@ impl IpcService {
                     notification_center::list_transfers_response(device_tx).await,
                 )),
             },
+            clipx::ipc_request::Request::NetworkGuidance(_) => clipx::IpcResponse {
+                response: Some(clipx::ipc_response::Response::NetworkGuidance(
+                    guidance_to_ipc(controller.guidance()),
+                )),
+            },
+            clipx::ipc_request::Request::NetworkAction(req) => {
+                use clipx::network_action_request::Action;
+                // The answer says whether the action was accepted. A long
+                // action (waiting for the user) finishes in the background
+                // and shows up as a guidance change.
+                let outcome = match Action::try_from(req.action) {
+                    Ok(Action::EnableWifi) => {
+                        controller.request_action(NetworkAction::EnableWifi).await
+                    }
+                    Ok(Action::StartGroup) => {
+                        controller.request_action(NetworkAction::StartGroup).await
+                    }
+                    Ok(Action::StopGroup) => {
+                        controller.request_action(NetworkAction::StopGroup).await
+                    }
+                    Ok(Action::Join) => {
+                        controller
+                            .request_action(NetworkAction::Join {
+                                ssid: req.ssid,
+                                passphrase: req.passphrase,
+                            })
+                            .await
+                    }
+                    Err(_) => Err("Unknown network action.".to_string()),
+                };
+                let (accepted, message) = match outcome {
+                    Ok(()) => (true, String::new()),
+                    Err(message) => (false, message),
+                };
+                clipx::IpcResponse {
+                    response: Some(clipx::ipc_response::Response::NetworkAction(
+                        clipx::NetworkActionResponse { accepted, message },
+                    )),
+                }
+            }
+            clipx::ipc_request::Request::UiVisibility(req) => {
+                controller.set_ui_visible(req.visible);
+                clipx::IpcResponse {
+                    response: Some(clipx::ipc_response::Response::UiVisibility(
+                        clipx::UiVisibilityResponse {},
+                    )),
+                }
+            }
             clipx::ipc_request::Request::Shutdown(_) => {
                 let _ = stop_tx.send(());
                 clipx::IpcResponse {
@@ -1057,6 +1120,57 @@ fn send_blocked(connected_ids: &[String], targets: &[String]) -> Option<String> 
     }
 }
 
+/// The wire name of a link kind. `other` means the platform could not
+/// classify it, so the UI must not name a medium for it.
+fn link_kind_name(kind: LinkKind) -> &'static str {
+    match kind {
+        LinkKind::Ethernet => "ethernet",
+        LinkKind::Wifi => "wifi",
+        LinkKind::WifiDirect => "wifi_direct",
+        LinkKind::Cellular => "cellular",
+        LinkKind::Tunnel => "tunnel",
+        LinkKind::Other => "other",
+    }
+}
+
+/// Turns the Controller's guidance into the IPC response. The hosted
+/// network's password is only ever sent here, to a client that asked.
+fn guidance_to_ipc(guidance: NetworkGuidance) -> clipx::NetworkGuidanceResponse {
+    use clipx::GuidanceState as Wire;
+    let state = match guidance.state {
+        GuidanceState::None => Wire::GuidanceNone,
+        GuidanceState::NoNetwork => Wire::GuidanceNoNetwork,
+        GuidanceState::QuietNetwork => Wire::GuidanceQuietNetwork,
+        GuidanceState::Hosting => Wire::GuidanceHosting,
+    };
+    let (hosted_ssid, hosted_passphrase) = match guidance.hosted {
+        Some(hosted) => (hosted.ssid, hosted.passphrase),
+        None => (String::new(), String::new()),
+    };
+    clipx::NetworkGuidanceResponse {
+        state: state as i32,
+        can_enable_wifi: guidance.can_enable_wifi,
+        can_host_group: guidance.can_host_group,
+        can_join_network: guidance.can_join_network,
+        links: guidance
+            .links
+            .into_iter()
+            .map(|link| clipx::GuidanceLink {
+                name: link.name,
+                kind: link_kind_name(link.kind).to_string(),
+            })
+            .collect(),
+        busy: guidance
+            .busy
+            .map(|kind| kind.as_str().to_string())
+            .unwrap_or_default(),
+        last_error: guidance.last_error.unwrap_or_default(),
+        wifi_on_no_network: guidance.wifi_on_no_network,
+        hosted_ssid,
+        hosted_passphrase,
+    }
+}
+
 #[cfg(test)]
 mod socket_tests {
     //! The notification center end to end over a real local socket: the same
@@ -1135,6 +1249,7 @@ mod socket_tests {
             events_tx,
             stop_tx,
             hub.clone(),
+            ControllerHandle::detached(),
         );
         let service = tokio::spawn(async move { service.start().await });
         Rig {
@@ -1497,6 +1612,44 @@ mod socket_tests {
             other => panic!("unexpected {other:?}"),
         }
         manager.abort();
+        rig.stop().await;
+    }
+
+    #[tokio::test]
+    async fn network_guidance_is_fetched_on_request_and_actions_are_refused_without_a_controller() {
+        let rig = rig().await;
+        let mut ui = rig.connect().await;
+
+        request(
+            &mut ui,
+            clipx::ipc_request::Request::NetworkGuidance(clipx::NetworkGuidanceRequest {}),
+        )
+        .await;
+        match expect_response(&mut ui).await.response {
+            Some(clipx::ipc_response::Response::NetworkGuidance(r)) => {
+                assert_eq!(r.state, clipx::GuidanceState::GuidanceNone as i32);
+                assert!(r.hosted_passphrase.is_empty());
+            }
+            other => panic!("unexpected response: {other:?}"),
+        }
+
+        request(
+            &mut ui,
+            clipx::ipc_request::Request::NetworkAction(clipx::NetworkActionRequest {
+                action: clipx::network_action_request::Action::EnableWifi as i32,
+                ssid: String::new(),
+                passphrase: String::new(),
+            }),
+        )
+        .await;
+        match expect_response(&mut ui).await.response {
+            Some(clipx::ipc_response::Response::NetworkAction(r)) => {
+                assert!(!r.accepted);
+                assert!(!r.message.is_empty());
+            }
+            other => panic!("unexpected response: {other:?}"),
+        }
+
         rig.stop().await;
     }
 }

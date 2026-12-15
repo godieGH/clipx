@@ -1,7 +1,8 @@
 use crate::{
     clipboard::manager::{ClipboardManager, ClipboardOutbound},
+    controller::{ControllerHandle, ControllerSettings, CoreController},
     device,
-    netio::{self, netlink::NetworkLinkManager},
+    netio::{self, discovery::DiscoveryObservation, netlink::NetworkLinkManager},
     platform::{ClipboardSink, CoreEvent, CoreEventListener},
 };
 
@@ -99,6 +100,7 @@ impl CoreService {
             device_tx,
             core_events_tx,
             _network_link_manager,
+            controller,
         ) = spawn_core_tasks(clipboard_sink, notification_engine.clone(), None)?;
         self.tasks = tasks;
         tracing::debug!(tasks = self.tasks.len(), "core task graph spawned");
@@ -114,6 +116,7 @@ impl CoreService {
             core_events_tx,
             stop_tx,
             prompt_hub,
+            controller,
         );
         self.tasks
             .push(tokio::spawn(async move { ipc_service.start().await }));
@@ -172,6 +175,7 @@ pub fn spawn_core_tasks<S, N>(
         mpsc::UnboundedSender<crate::device::manager::DeviceCommands>,
         broadcast::Sender<CoreEvent>,
         NetworkLinkManager,
+        ControllerHandle,
     ),
     Box<dyn std::error::Error + Send + Sync>,
 >
@@ -193,6 +197,7 @@ where
     let (transport_tx, transport_rx) = mpsc::unbounded_channel();
     let (peer_event_tx, peer_event_rx) = mpsc::unbounded_channel();
     let (core_events_tx, _) = broadcast::channel::<CoreEvent>(32);
+    let (observations_tx, observations_rx) = mpsc::unbounded_channel::<DiscoveryObservation>();
 
     // Local network links. `default_provider` is the only place an OS-specific
     // provider replaces the generic one. Subscribe before the monitor starts so
@@ -201,6 +206,17 @@ where
         netio::netlink::NetworkLinkManager::new(netio::netlink::default_provider());
     let link_events_for_device_manager = network_link_manager.subscribe();
     tasks.push(network_link_manager.spawn(shutdown_rx.clone()));
+
+    // The Controller observes the links and discovery and decides what the
+    // user should be told. It acts only when the user asks it to.
+    let (controller_task, controller) = CoreController::spawn(
+        network_link_manager.clone(),
+        observations_rx,
+        core_events_tx.clone(),
+        shutdown_rx.clone(),
+        ControllerSettings::default(),
+    );
+    tasks.push(controller_task);
 
     // Bind synchronously, before discovery or the device manager exist, so
     // the effective WS port is recorded before anything can read it.
@@ -260,9 +276,11 @@ where
             identity_for_discovery,
             discovery_network_link_manager,
             discovered_tx,
+            observations_tx.clone(),
         ) {
             Ok(discovery_tasks) => {
                 tracing::debug!(tasks = discovery_tasks.len(), "UDP discovery tasks started");
+                let _ = observations_tx.send(DiscoveryObservation::Started);
 
                 for task in discovery_tasks {
                     if let Err(error) = task.await {
@@ -270,10 +288,14 @@ where
                     }
                 }
             }
-            Err(error) => tracing::warn!(
-                %error,
-                "UDP discovery unavailable (port 9999 in use?); running without auto-discovery"
-            ),
+            Err(error) => {
+                tracing::warn!(
+                    %error,
+                    "UDP discovery unavailable (port 9999 in use?); running without auto-discovery"
+                );
+                // Tell the Controller, so it does not take silence for a quiet network.
+                let _ = observations_tx.send(DiscoveryObservation::Unavailable);
+            }
         }
     }));
 
@@ -323,6 +345,8 @@ where
                             Ok(event) => match event {
                                 crate::platform::CoreEvent::DevicesChanged => events.on_device_change(),
                                 crate::platform::CoreEvent::ClipboardChanged => events.on_clipboard_change(),
+                                // Desktop UI only: mobile has no network guidance card yet.
+                                crate::platform::CoreEvent::NetworkGuidanceChanged => {}
                                 crate::platform::CoreEvent::PairingChanged { device_id, state, message } => {
                                     let state = match state {
                                         crate::platform::PairingEventState::Started => 0,
@@ -354,6 +378,7 @@ where
         device_tx,
         core_events_tx,
         network_link_manager,
+        controller,
     ))
 }
 

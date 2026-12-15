@@ -253,6 +253,10 @@ pub trait NotificationPrompter: Send + Sync {
 pub enum CoreEvent {
     DevicesChanged,
     ClipboardChanged,
+    /// The Controller's network guidance changed. Like the other payload-free
+    /// events this only says "fetch it again"; the guidance itself (which can
+    /// carry hosted-network credentials) is read from the Controller handle.
+    NetworkGuidanceChanged,
     PairingChanged {
         device_id: String,
         state: PairingEventState,
