@@ -1,0 +1,10 @@
+<svg width="512" height="512" viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg">
+  <!-- Black-and-white ClipX mark for the middle of a QR code: a white plate
+       so the code around it stays clean, and the paperclip in solid black. -->
+  <rect x="16" y="16" width="480" height="480" rx="120" fill="#ffffff" />
+  <rect x="40" y="40" width="432" height="432" rx="96" fill="none" stroke="#000000" stroke-width="20" />
+  <g transform="rotate(45, 256, 256) translate(256 256) scale(0.92) translate(-256 -256)">
+    <path d="M 280 278 L 280 208 A 24 24 0 0 0 232 208 L 232 368 A 48 48 0 0 0 328 368 L 328 168 A 72 72 0 0 0 184 168 L 184 328"
+          fill="none" stroke="#000000" stroke-width="36" stroke-linecap="round" stroke-linejoin="round" />
+  </g>
+</svg>

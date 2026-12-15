@@ -80,6 +80,7 @@ function App() {
   const [detailFingerprint, setDetailFingerprint] = useState<string | null>(
     null,
   );
+  const [showHelpCard, setShowHelpCard] = useState(false);
   const [sendContent, setSendContent] = useState<SendContent | null>(null);
   // "Send as link": the receiving device shows the text as a link with an Open
   // action instead of copying it. Only available when the text is a valid web link.
@@ -1140,10 +1141,37 @@ function App() {
                 onAction={handleNetworkAction}
               />
             ) : available.length === 0 ? (
-              <EmptyState
-                title="No nearby devices yet"
-                hint={"Discovered devices will appear here automatically."}
-              />
+              showHelpCard && guidance ? (
+                <>
+                  <NetworkGuidanceCard
+                    guidance={guidance}
+                    onAction={handleNetworkAction}
+                  />
+                  <button
+                    type="button"
+                    className="link-button"
+                    onClick={() => setShowHelpCard(false)}
+                  >
+                    Skip
+                  </button>
+                </>
+              ) : (
+                <>
+                  <EmptyState
+                    title="No nearby devices yet"
+                    hint={"Discovered devices will appear here automatically."}
+                  />
+                  {guidance && (
+                    <button
+                      type="button"
+                      className="link-button"
+                      onClick={() => setShowHelpCard(true)}
+                    >
+                      Can't see your device?
+                    </button>
+                  )}
+                </>
+              )
             ) : (
               <ScrollFade className="devices-scroll">
                 <div className="device-list">

@@ -336,7 +336,7 @@ pub fn show_center(app: &AppHandle) -> tauri::Result<()> {
     }
     let window = WebviewWindowBuilder::new(app, WINDOW_LABEL, WebviewUrl::App("index.html".into()))
         .title("Clipx notifications")
-        .inner_size(420.0, 520.0)
+        .inner_size(420.0, 420.0)
         .min_inner_size(400.0, 400.0)
         .decorations(false)
         .transparent(true)

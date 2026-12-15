@@ -1,10 +1,16 @@
 import { useState, type ReactNode } from "react";
 import { QRCodeSVG } from "qrcode.react";
-import { ChevronDown, ChevronRight, Info, Wifi, WifiOff } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronRight,
+  Info,
+  CircleX,
+  Wifi,
+  WifiOff,
+} from "lucide-react";
 import type { NetworkActionName, NetworkGuidance } from "../types";
 import { QrScanner } from "./QrScanner";
 import { wifiQrPayload } from "./wifiQr";
-import { ScrollFade } from "./ScrollFade";
 
 type Props = {
   guidance: NetworkGuidance;
@@ -155,12 +161,10 @@ export function NetworkGuidanceCard({ guidance, onAction }: Props) {
             }}
           />
         </div>
-        <dl className="guidance-credentials">
-          <dt>Network</dt>
-          <dd>{guidance.hostedSsid}</dd>
-          <dt>Password</dt>
-          <dd>{guidance.hostedPassphrase}</dd>
-        </dl>
+        <div className="guidance-credentials">
+          <div>{guidance.hostedSsid}</div>
+          <div>{guidance.hostedPassphrase}</div>
+        </div>
         {guidance.lastError && (
           <p className="guidance-error">{guidance.lastError}</p>
         )}
@@ -192,209 +196,212 @@ export function NetworkGuidanceCard({ guidance, onAction }: Props) {
     !guidance.wifiOnNoNetwork;
 
   return (
-      <div className="guidance-card" role="region" aria-label="Network guidance">
-        <div className="guidance-head">
-          {noNetwork ? <WifiOff size={16} /> : <Wifi size={16} />}
-          <span className="guidance-title">
-            {noNetwork ? "No network found" : "No devices heard yet"}
-          </span>
-        </div>
+    <div className="guidance-card" role="region" aria-label="Network guidance">
+      <div className="guidance-head">
+        {noNetwork ? <WifiOff size={16} /> : <Wifi size={16} />}
+        <span className="guidance-title">
+          {noNetwork ? "No network found" : "No devices heard yet"}
+        </span>
+      </div>
 
-        {noNetwork ? (
-          guidance.waitingForNetwork ? (
-            <>
-              <InfoLabel working>
-                Wi-Fi is on. Waiting for it to connect to a network…
-              </InfoLabel>
-              <p className="guidance-hint">
-                This usually takes a few seconds. If nothing connects, you can
-                share a network from here instead.
-              </p>
-            </>
-          ) : guidance.wifiOnNoNetwork ? (
-            <>
-              <InfoLabel>
-                Wi-Fi is on, but it did not connect to a network.
-              </InfoLabel>
-              <p className="guidance-hint">
-                Connect to one in your system's Wi-Fi settings. If these are not
-                your networks, share one from here instead.
-              </p>
-            </>
-          ) : (
-            <>
-              <InfoLabel>
-                Clipx needs a network to find your other devices.
-              </InfoLabel>
-              <p className="guidance-hint">
-                Turn on Wi-Fi and connect to one, or share a network from here.
-              </p>
-            </>
-          )
+      {noNetwork ? (
+        guidance.waitingForNetwork ? (
+          <>
+            <InfoLabel working>
+              Wi-Fi is on. Waiting for it to connect to a network…
+            </InfoLabel>
+            <p className="guidance-hint">
+              This usually takes a few seconds. If nothing connects, you can
+              share a network from here instead.
+            </p>
+          </>
+        ) : guidance.wifiOnNoNetwork ? (
+          <>
+            <InfoLabel>
+              Wi-Fi is on, but it did not connect to a network.
+            </InfoLabel>
+            <p className="guidance-hint">
+              Connect to one in your system's Wi-Fi settings. If these are not
+              your networks, share one from here instead.
+            </p>
+          </>
         ) : (
           <>
             <InfoLabel>
-              Clipx is currently using <LinkNames links={guidance.links} />
+              Clipx needs a network to find your other devices.
             </InfoLabel>
             <p className="guidance-hint">
-              Check that your other device is on the same network and that Clipx
-              is running. You can also connect the two directly.
+              Turn on Wi-Fi and connect to one, or share a network from here.
             </p>
           </>
-        )}
+        )
+      ) : (
+        <>
+          <InfoLabel>
+            Clipx is currently using <LinkNames links={guidance.links} />
+          </InfoLabel>
+          <p className="guidance-hint">
+            Check that your other device is on the same network and that Clipx
+            is running. You can also connect the two directly.
+          </p>
+        </>
+      )}
 
-        {canTurnOnWifi && (
-          <div className="guidance-actions">
-            <button
-              className="device-action"
-              disabled={busy}
-              onClick={() => run("enable_wifi")}
-            >
-              {label("enable_wifi", "Turn on Wi-Fi")}
-            </button>
-          </div>
-        )}
+      {canTurnOnWifi && (
+        <div className="guidance-actions">
+          <button
+            className="device-action"
+            disabled={busy}
+            onClick={() => run("enable_wifi")}
+          >
+            {label("enable_wifi", "Turn on Wi-Fi")}
+          </button>
+        </div>
+      )}
 
-        {(canCreate || canJoin) && (
-          <>
-            <div className="guidance-tabs" role="tablist">
-              {canCreate && (
-                <button
-                  role="tab"
-                  aria-selected={activeTab === "create"}
-                  className={
-                    activeTab === "create"
-                      ? "guidance-tab active"
-                      : "guidance-tab"
-                  }
-                  onClick={() => setTab("create")}
-                >
-                  Share a network
-                </button>
-              )}
-              {canJoin && (
-                <button
-                  role="tab"
-                  aria-selected={activeTab === "join"}
-                  className={
-                    activeTab === "join" ? "guidance-tab active" : "guidance-tab"
-                  }
-                  onClick={() => setTab("join")}
-                >
-                  Join a network
-                </button>
-              )}
-            </div>
-
-            {activeTab === "create" && canCreate && (
-              <div className="guidance-panel">
-                <p className="guidance-hint">
-                  {guidance.groupExists
-                    ? "Clipx is already sharing a network. Show its code to connect another device."
-                    : "Clipx creates a network and shows a code. Scan it with your other device to connect the two directly."}
-                </p>
-                <div className="guidance-actions">
-                  {guidance.groupExists ? (
-                    <button
-                      className="device-action"
-                      disabled={busy}
-                      onClick={() => run("show_group")}
-                    >
-                      Show credentials
-                    </button>
-                  ) : (
-                    <button
-                      className="device-action"
-                      disabled={busy}
-                      onClick={() => run("start_group")}
-                    >
-                      {label("start_group", "Create network")}
-                    </button>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {activeTab === "join" && canJoin && (
-              <form
-                className="guidance-panel"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  run("join", { ssid: ssid.trim(), passphrase });
-                }}
+      {(canCreate || canJoin) && (
+        <>
+          <div className="guidance-tabs" role="tablist">
+            {canCreate && (
+              <button
+                role="tab"
+                aria-selected={activeTab === "create"}
+                className={
+                  activeTab === "create"
+                    ? "guidance-tab active"
+                    : "guidance-tab"
+                }
+                onClick={() => setTab("create")}
               >
-                <p className="guidance-hint">
-                  Enter the name and password of the network your other device
-                  shares, or scan its code.
-                </p>
-                <input
-                  className="guidance-input"
-                  placeholder="Network name"
-                  value={ssid}
-                  autoComplete="off"
-                  spellCheck={false}
-                  onChange={(e) => {
-                    setSsid(e.target.value);
-                    setScanned(false);
-                  }}
-                />
-                <input
-                  className="guidance-input"
-                  placeholder="Password"
-                  type="password"
-                  value={passphrase}
-                  autoComplete="off"
-                  onChange={(e) => {
-                    setPassphrase(e.target.value);
-                    setScanned(false);
-                  }}
-                />
-                {scanned && (
-                  <p className="guidance-hint">
-                    Filled in from the code. Check it, then press Join.
-                  </p>
-                )}
-                <div className="guidance-actions">
+                Share a network
+              </button>
+            )}
+            {canJoin && (
+              <button
+                role="tab"
+                aria-selected={activeTab === "join"}
+                className={
+                  activeTab === "join" ? "guidance-tab active" : "guidance-tab"
+                }
+                onClick={() => setTab("join")}
+              >
+                Join a network
+              </button>
+            )}
+          </div>
+
+          {activeTab === "create" && canCreate && (
+            <div className="guidance-panel">
+              <p className="guidance-hint">
+                {guidance.groupExists
+                  ? "Clipx is already sharing a network. Show its code to connect another device."
+                  : "Clipx creates a network and shows a code. Scan it with your other device to connect the two directly."}
+              </p>
+              <div className="guidance-actions">
+                {guidance.groupExists ? (
                   <button
                     className="device-action"
-                    type="submit"
-                    disabled={busy || ssid.trim() === ""}
+                    disabled={busy}
+                    onClick={() => run("show_group")}
                   >
-                    {label("join", "Join")}
+                    Show credentials
                   </button>
-                </div>
-
-                <button
-                  type="button"
-                  className="guidance-toggle"
-                  aria-expanded={scanning}
-                  onClick={() => setScanning((open) => !open)}
-                >
-                  {scanning ? (
-                    <ChevronDown size={14} />
-                  ) : (
-                    <ChevronRight size={14} />
-                  )}
-                  Scan a QR code instead
-                </button>
-                {scanning && (
-                  <QrScanner
-                    onScan={(credentials) => {
-                      setSsid(credentials.ssid);
-                      setPassphrase(credentials.passphrase);
-                      setScanned(true);
-                      setScanning(false);
-                    }}
-                  />
+                ) : (
+                  <button
+                    className="device-action"
+                    disabled={busy}
+                    onClick={() => run("start_group")}
+                  >
+                    {label("start_group", "Create network")}
+                  </button>
                 )}
-              </form>
-            )}
-          </>
-        )}
+              </div>
+            </div>
+          )}
 
-        {guidance.lastError && (
-          <p className="guidance-error">{guidance.lastError}</p>
-        )}
-      </div>
+          {activeTab === "join" && canJoin && (
+            <form
+              className="guidance-panel"
+              onSubmit={(e) => {
+                e.preventDefault();
+                run("join", { ssid: ssid.trim(), passphrase });
+              }}
+            >
+              <p className="guidance-hint">
+                Enter the name and password of the network your other device
+                shares, or scan its code.
+              </p>
+              <input
+                className="guidance-input"
+                placeholder="Network name"
+                value={ssid}
+                autoComplete="off"
+                spellCheck={false}
+                onChange={(e) => {
+                  setSsid(e.target.value);
+                  setScanned(false);
+                }}
+              />
+              <input
+                className="guidance-input"
+                placeholder="Password"
+                type="password"
+                value={passphrase}
+                autoComplete="off"
+                onChange={(e) => {
+                  setPassphrase(e.target.value);
+                  setScanned(false);
+                }}
+              />
+              {scanned && (
+                <p className="guidance-hint">
+                  Filled in from the code. Check it, then press Join.
+                </p>
+              )}
+              <div className="guidance-actions">
+                <button
+                  className="device-action"
+                  type="submit"
+                  disabled={busy || ssid.trim() === ""}
+                >
+                  {label("join", "Join")}
+                </button>
+              </div>
+
+              <button
+                type="button"
+                className="guidance-toggle"
+                aria-expanded={scanning}
+                onClick={() => setScanning((open) => !open)}
+              >
+                {scanning ? (
+                  <ChevronDown size={14} />
+                ) : (
+                  <ChevronRight size={14} />
+                )}
+                Scan a QR code instead
+              </button>
+              {scanning && (
+                <QrScanner
+                  onScan={(credentials) => {
+                    setSsid(credentials.ssid);
+                    setPassphrase(credentials.passphrase);
+                    setScanned(true);
+                    setScanning(false);
+                  }}
+                />
+              )}
+            </form>
+          )}
+        </>
+      )}
+
+      {guidance.lastError && (
+        <div className="guidance-error">
+          <CircleX size={15} />
+          <div>{guidance.lastError}</div>
+        </div>
+      )}
+    </div>
   );
 }

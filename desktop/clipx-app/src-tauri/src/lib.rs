@@ -22,7 +22,11 @@ use tauri::{
 };
 #[cfg(windows)]
 use webview2_com::{
-    take_pwstr, ContextMenuRequestedEventHandler, Microsoft::Web::WebView2::Win32::ICoreWebView2_11,
+    take_pwstr, ContextMenuRequestedEventHandler,
+    Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2_11, COREWEBVIEW2_PERMISSION_KIND_CAMERA, COREWEBVIEW2_PERMISSION_STATE_ALLOW,
+    },
+    PermissionRequestedEventHandler,
 };
 #[cfg(windows)]
 use windows::core::Interface;
@@ -133,6 +137,38 @@ fn mime_from_name(name: &str) -> String {
         _ => "application/octet-stream",
     }
     .to_string()
+}
+
+/// Grants the camera to the main window up front, the same way
+/// `enable_clipboard_access` does for the clipboard, so the QR scanner never
+/// shows a permission prompt. Only the camera is answered here: every other
+/// permission (microphone, location, ...) keeps WebView2's normal behaviour.
+#[cfg(windows)]
+fn allow_windows_camera(window: &tauri::WebviewWindow) -> tauri::Result<()> {
+    window.with_webview(|webview| unsafe {
+        let core = match webview.controller().CoreWebView2() {
+            Ok(value) => value,
+            Err(error) => {
+                eprintln!("ClipX: unable to access WebView2: {error}");
+                return;
+            }
+        };
+        let handler = PermissionRequestedEventHandler::create(Box::new(|_, args| {
+            let Some(args) = args else {
+                return Ok(());
+            };
+            let mut kind = Default::default();
+            args.PermissionKind(&mut kind)?;
+            if kind == COREWEBVIEW2_PERMISSION_KIND_CAMERA {
+                args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW)?;
+            }
+            Ok(())
+        }));
+        let mut token = 0i64;
+        if let Err(error) = core.add_PermissionRequested(&handler, &mut token) {
+            eprintln!("ClipX: unable to install WebView2 camera permission: {error}");
+        }
+    })
 }
 
 #[cfg(windows)]
@@ -323,6 +359,7 @@ pub fn run() {
             #[cfg(windows)]
             if let Some(main_window) = app.get_webview_window("main") {
                 configure_windows_context_menu(&main_window)?;
+                allow_windows_camera(&main_window)?;
             }
 
             let show_item = MenuItem::with_id(app, "show", "Open", true, None::<&str>)?;
