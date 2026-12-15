@@ -8,8 +8,8 @@
   border-radius: 10px;
   border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
   /* background: color-mix(in srgb, currentColor 5%, transparent); */
-  user-select: text;
-  -webkit-user-select: text;
+  overflow-y: scroll;
+  scrollbar-width: none;
 }
 
 .guidance-head {
@@ -97,6 +97,14 @@
   border-radius: 6px;
 }
 
+@media (prefers-color-scheme: light) {
+  .guidance-qr svg {
+    outline: 1px solid #bebebe;
+    outline-offset: 4px;
+    box-shadow: 0 0 0 5px #fff;
+  }
+}
+
 .guidance-credentials {
   display: grid;
   grid-template-columns: auto 1fr;
@@ -113,4 +121,114 @@
   margin: 0;
   word-break: break-all;
   font-family: ui-monospace, Consolas, monospace;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* ---- readable message blocks, status and scanner ---- */
+
+/* The main message: looks like an information label, not body text. */
+.guidance-info {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border-left: 3px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  font-size: 0.78rem;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.guidance-info > svg,
+.guidance-info > .guidance-spinner {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--accent);
+}
+
+.guidance-info i {
+  font-style: normal;
+  font-weight: 600;
+}
+
+/* Supporting text under the label. */
+.guidance-hint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 0.72rem;
+  line-height: 1.45;
+  opacity: 0.75;
+}
+
+/* Something is happening in the background. */
+.guidance-spinner {
+  display: inline-block;
+  flex-shrink: 0;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, currentColor 25%, transparent);
+  border-top-color: var(--accent);
+  animation: guidance-spin 0.8s linear infinite;
+}
+
+@keyframes guidance-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .guidance-spinner {
+    animation-duration: 2.4s;
+  }
+}
+
+.guidance-actions .device-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.guidance-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  align-self: flex-start;
+  padding: 0.2em 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: inherit;
+  font-size: 0.72rem;
+  opacity: 0.8;
+}
+
+.guidance-toggle:hover {
+  border-color: transparent;
+  opacity: 1;
+}
+
+.guidance-scanner {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.guidance-video {
+  width: 100%;
+  max-height: 180px;
+  border-radius: 8px;
+  background: #000;
+  object-fit: cover;
+}
+
+ul {
+  margin: 4px 0;
+  padding-left: 20px;
 }

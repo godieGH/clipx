@@ -2,6 +2,7 @@ use crate::{
     clipboard::manager::ClipboardCommand,
     controller::{ControllerHandle, GuidanceState, NetworkAction, NetworkGuidance},
     device::manager::{DeviceCommands, SeenMode},
+    logging::{self, LogRecord},
     message::proto::clipx,
     netio::netlink::LinkKind,
     platform::{CoreEvent, PairingEventState},
@@ -40,6 +41,16 @@ pub struct IpcService {
     stop_tx: UnboundedSender<()>,
     prompt_hub: PromptHub,
     controller: ControllerHandle,
+}
+
+fn log_entry(record: LogRecord) -> clipx::LogEntry {
+    clipx::LogEntry {
+        seq: record.seq,
+        time_ms: record.time_ms,
+        level: record.level.to_string(),
+        target: record.target,
+        message: record.message,
+    }
 }
 
 /// A connection that asked to show prompts itself (see `AttachNotificationCenter`).
@@ -182,6 +193,8 @@ impl IpcService {
         // arrives through the live feed is not sent twice.
         let mut attached: Option<Attached> = None;
         let mut announced: std::collections::HashSet<String> = std::collections::HashSet::new();
+        // Set while this connection watches the live log feed.
+        let mut logs: Option<broadcast::Receiver<LogRecord>> = None;
         tracing::debug!("IPC client session started");
 
         loop {
@@ -278,6 +291,27 @@ impl IpcService {
                         Err(broadcast::error::RecvError::Closed) => attached = None,
                     }
                 }
+                record = async {
+                    match logs.as_mut() {
+                        Some(rx) => rx.recv().await,
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    match record {
+                        Ok(record) => {
+                            let entry = Some(log_entry(record));
+                            IpcService::send_event(&mut ws, clipx::IpcEvent {
+                                event: Some(clipx::ipc_event::Event::DiagnosticLog(
+                                    clipx::DiagnosticLogEvent { entry },
+                                )),
+                            }).await?;
+                        }
+                        // Not logged, to avoid feeding the feed. The next
+                        // subscribe request backfills what was missed.
+                        Err(broadcast::error::RecvError::Lagged(_)) => {}
+                        Err(broadcast::error::RecvError::Closed) => logs = None,
+                    }
+                }
                 msg = ws.next() => {
                     let Some(msg) = msg else { break };
                     let msg = msg?;
@@ -308,6 +342,34 @@ impl IpcService {
                                 for info in pending {
                                     IpcService::send_event(&mut ws, notification_center::prompt_to_ipc(info)).await?;
                                 }
+                                continue;
+                            }
+                            if let Some(clipx::ipc_request::Request::DiagnosticsSubscribe(req)) = &ipcreq.request {
+                                let (session_id, entries) = if req.stop {
+                                    logs = None;
+                                    (0, Vec::new())
+                                } else {
+                                    // Subscribe before reading the buffer, so nothing falls between.
+                                    logs.get_or_insert_with(logging::subscribe);
+                                    logging::entries_after(req.session_id, req.after_seq)
+                                };
+                                IpcService::send_response(&mut ws, clipx::IpcResponse {
+                                    response: Some(clipx::ipc_response::Response::DiagnosticsSubscribe(
+                                        clipx::DiagnosticsSubscribeResponse {
+                                            session_id,
+                                            entries: entries.into_iter().map(log_entry).collect(),
+                                        },
+                                    )),
+                                }).await?;
+                                continue;
+                            }
+                            if matches!(ipcreq.request, Some(clipx::ipc_request::Request::DiagnosticsClear(_))) {
+                                let last_seq = logging::clear();
+                                IpcService::send_response(&mut ws, clipx::IpcResponse {
+                                    response: Some(clipx::ipc_response::Response::DiagnosticsClear(
+                                        clipx::DiagnosticsClearResponse { last_seq },
+                                    )),
+                                }).await?;
                                 continue;
                             }
                             IpcService::handle_ipc_request(&device_tx, &clipboard_tx, &stop_tx, &prompt_hub, &controller, ipcreq, &mut ws).await?;
@@ -369,6 +431,8 @@ impl IpcService {
             clipx::ipc_request::Request::ResolvePrompt(_) => "resolve_prompt",
             clipx::ipc_request::Request::ControlTransfer(_) => "control_transfer",
             clipx::ipc_request::Request::ListTransfers(_) => "list_transfers",
+            clipx::ipc_request::Request::DiagnosticsSubscribe(_)
+            | clipx::ipc_request::Request::DiagnosticsClear(_) => "diagnostics",
             clipx::ipc_request::Request::NetworkGuidance(_) => "network_guidance",
             clipx::ipc_request::Request::NetworkAction(_) => "network_action",
             clipx::ipc_request::Request::UiVisibility(_) => "ui_visibility",
@@ -1005,6 +1069,12 @@ impl IpcService {
                     Ok(Action::StopGroup) => {
                         controller.request_action(NetworkAction::StopGroup).await
                     }
+                    Ok(Action::ShowGroup) => {
+                        controller.request_action(NetworkAction::ShowGroup).await
+                    }
+                    Ok(Action::HideGroup) => {
+                        controller.request_action(NetworkAction::HideGroup).await
+                    }
                     Ok(Action::Join) => {
                         controller
                             .request_action(NetworkAction::Join {
@@ -1033,6 +1103,12 @@ impl IpcService {
                     )),
                 }
             }
+            clipx::ipc_request::Request::DiagnosticsSubscribe(_)
+            | clipx::ipc_request::Request::DiagnosticsClear(_) => clipx::IpcResponse {
+                response: Some(clipx::ipc_response::Response::Error(clipx::ErrorResponse {
+                    message: "diagnostics requests are handled per connection".into(),
+                })),
+            },
             clipx::ipc_request::Request::Shutdown(_) => {
                 let _ = stop_tx.send(());
                 clipx::IpcResponse {
@@ -1166,6 +1242,8 @@ fn guidance_to_ipc(guidance: NetworkGuidance) -> clipx::NetworkGuidanceResponse 
             .unwrap_or_default(),
         last_error: guidance.last_error.unwrap_or_default(),
         wifi_on_no_network: guidance.wifi_on_no_network,
+        waiting_for_network: guidance.waiting_for_network,
+        group_exists: guidance.group_exists,
         hosted_ssid,
         hosted_passphrase,
     }

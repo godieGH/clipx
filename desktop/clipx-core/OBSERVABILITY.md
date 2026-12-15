@@ -29,6 +29,13 @@ $env:RUST_LOG = "clipx_core::netio::transport=trace,clipx_core=info"
 
 The same environment variable works in a POSIX shell with `export RUST_LOG=...`.
 
+## Live feed (desktop)
+
+The core also keeps its last 1000 DEBUG-and-up events in memory and streams them
+to Help & diagnostics. This now overrides the `info` default described above:
+without `RUST_LOG`, core events are written at DEBUG. Sensitive field values and
+IP addresses are redacted in the file and the feed, not in debug-build stderr.
+
 ## Host scope
 
 The Android FFI bridge has a separate logger in

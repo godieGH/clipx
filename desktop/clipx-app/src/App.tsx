@@ -33,6 +33,9 @@ import {
   Upload,
   X,
 } from "lucide-react";
+import { formatEntries, useLiveLogs } from "./diagnostics/useLiveLogs";
+import type { LogLevel } from "./diagnostics/useLiveLogs";
+import { Select } from "./settings/controls";
 import { SettingsWindow } from "./settings/SettingsWindow";
 import { loadPrefs } from "./settings/prefs";
 import { showToast, subscribeToast, ToastState } from "./components/toast";
@@ -1021,6 +1024,14 @@ function App() {
   const detailDevice =
     paired.find((d) => d.fingerprint === detailFingerprint) ?? null;
 
+  const liveLogs = useLiveLogs(screen === "diagnostics");
+  const [logLevel, setLogLevel] = useState<LogLevel>("INFO");
+  // The live feed, or the saved file's tail when the core can't be reached.
+  const shownLogs = () =>
+    liveLogs.live
+      ? formatEntries(liveLogs.entries, logLevel)
+      : visibleDiagnosticLogs(diagnostics, diagnosticsClearMarker);
+
   const refreshDiagnostics = useCallback(async () => {
     try {
       setDiagnostics(
@@ -1054,10 +1065,7 @@ function App() {
   }
 
   async function handleCopyDiagnosticReport() {
-    const reportLogs = visibleDiagnosticLogs(
-      diagnostics,
-      diagnosticsClearMarker,
-    );
+    const reportLogs = shownLogs();
     const report = [
       "ClipX diagnostic report",
       `Application version: ${diagnostics?.appVersion ?? "unknown"}`,
@@ -1078,7 +1086,16 @@ function App() {
     }
   }
 
-  function handleClearDiagnosticView() {
+  async function handleClearDiagnosticView() {
+    if (liveLogs.live) {
+      try {
+        await liveLogs.clear();
+        showToast("Cleared the live logs. Saved log files were not changed.");
+      } catch (error) {
+        showToast(String(error), { variant: "error" });
+      }
+      return;
+    }
     const logs = diagnostics?.recentLogs ?? [];
     setDiagnosticsClearMarker(logs.length ? logs[logs.length - 1] : null);
     showToast(
@@ -1533,10 +1550,7 @@ function App() {
   }
 
   function renderDiagnosticsScreen() {
-    const visibleLogs = visibleDiagnosticLogs(
-      diagnostics,
-      diagnosticsClearMarker,
-    );
+    const visibleLogs = shownLogs();
     const visibleLogText = visibleLogs.length
       ? visibleLogs.join("\n")
       : "No visible log entries. New events will appear here.";
@@ -1547,8 +1561,8 @@ function App() {
           <div>
             <h2>Help & diagnostics</h2>
             <p>
-              Inspect recent core logs. Clear view hides entries here only;
-              saved log files are kept.
+              Watch what the core is doing. Clear empties this view; saved log
+              files are kept.
             </p>
           </div>
           <div className="diagnostics-actions">
@@ -1614,8 +1628,22 @@ function App() {
         </div>
         <section className="diagnostics-log-panel">
           <div className="diagnostics-log-heading">
-            <h3>Recent logs</h3>
-            <span>Live · refreshes every 2 seconds</span>
+            <h3>{liveLogs.live ? "Live logs" : "Saved logs"}</h3>
+            {liveLogs.live ? (
+              <Select<LogLevel>
+                label="Log level"
+                value={logLevel}
+                options={[
+                  { value: "ERROR", label: "Errors" },
+                  { value: "WARN", label: "Warnings" },
+                  { value: "INFO", label: "Info" },
+                  { value: "DEBUG", label: "Debug" },
+                ]}
+                onChange={setLogLevel}
+              />
+            ) : (
+              <span>From the log file, core not reachable</span>
+            )}
           </div>
           {diagnosticsError && (
             <p className="diagnostics-error">{diagnosticsError}</p>

@@ -307,6 +307,11 @@ pub fn run() {
                             Some(clipx::ipc_event::Event::NetworkGuidanceChanged(_)) => {
                                 let _ = app_handle.emit("network-guidance-changed", ());
                             }
+                            Some(clipx::ipc_event::Event::DiagnosticLog(payload)) => {
+                                if let Some(entry) = payload.entry {
+                                    let _ = app_handle.emit("diagnostic-log", entry);
+                                }
+                            }
                             // Includes event kinds this UI does not handle (yet), such as
                             // the notification-center prompts it has not attached for.
                             _ => continue,
@@ -483,6 +488,9 @@ pub fn run() {
             save_clipboard_image,
             reveal_file_location,
             get_diagnostic_snapshot,
+            diagnostics_subscribe,
+            diagnostics_unsubscribe,
+            diagnostics_clear,
             open_logs_folder,
             start_hidden,
             get_autostart,
@@ -916,6 +924,70 @@ fn get_diagnostic_snapshot(state: State<'_, AppState>) -> DiagnosticSnapshot {
         log_directory: log_directory.to_string_lossy().into_owned(),
         latest_log_file: latest_log_file.map(|p| p.to_string_lossy().into_owned()),
         recent_logs,
+    }
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LogFeed {
+    session_id: u64,
+    entries: Vec<clipx::LogEntry>,
+}
+
+/// Sends a diagnostics request. Never starts the core: the screen falls back to
+/// the log file when it is down.
+async fn diagnostics_request(
+    state: &State<'_, AppState>,
+    request: clipx::ipc_request::Request,
+) -> Result<Option<clipx::ipc_response::Response>, String> {
+    let request = clipx::IpcRequest {
+        request: Some(request),
+    };
+    let response = state.ipc.lock().await.send(request).await;
+    response.map(|r| r.response).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn diagnostics_subscribe(
+    state: State<'_, AppState>,
+    session_id: u64,
+    after_seq: u64,
+) -> Result<LogFeed, String> {
+    let request = clipx::ipc_request::Request::DiagnosticsSubscribe(
+        clipx::DiagnosticsSubscribeRequest {
+            session_id,
+            after_seq,
+            stop: false,
+        },
+    );
+    match diagnostics_request(&state, request).await? {
+        Some(clipx::ipc_response::Response::DiagnosticsSubscribe(r)) => Ok(LogFeed {
+            session_id: r.session_id,
+            entries: r.entries,
+        }),
+        _ => Err("Unexpected diagnostics response".into()),
+    }
+}
+
+#[tauri::command]
+async fn diagnostics_unsubscribe(state: State<'_, AppState>) -> Result<(), String> {
+    let request = clipx::ipc_request::Request::DiagnosticsSubscribe(
+        clipx::DiagnosticsSubscribeRequest {
+            session_id: 0,
+            after_seq: 0,
+            stop: true,
+        },
+    );
+    diagnostics_request(&state, request).await.map(|_| ())
+}
+
+#[tauri::command]
+async fn diagnostics_clear(state: State<'_, AppState>) -> Result<u64, String> {
+    let request =
+        clipx::ipc_request::Request::DiagnosticsClear(clipx::DiagnosticsClearRequest {});
+    match diagnostics_request(&state, request).await? {
+        Some(clipx::ipc_response::Response::DiagnosticsClear(r)) => Ok(r.last_seq),
+        _ => Err("Unexpected diagnostics response".into()),
     }
 }
 

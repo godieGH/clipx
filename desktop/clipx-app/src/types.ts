@@ -132,6 +132,10 @@ export type NetworkGuidance = {
   lastError: string;
   /** Wi-Fi was turned on, but no network appeared in time. */
   wifiOnNoNetwork: boolean;
+  /** Wi-Fi was just turned on and the core is waiting for a network. */
+  waitingForNetwork: boolean;
+  /** Clipx already hosts a group, so its details can be shown again. */
+  groupExists: boolean;
   /** Join details of the network ClipX hosts. Empty unless hosting. */
   hostedSsid: string;
   hostedPassphrase: string;
@@ -141,4 +145,6 @@ export type NetworkActionName =
   | "enable_wifi"
   | "start_group"
   | "stop_group"
-  | "join";
+  | "join"
+  | "show_group"
+  | "hide_group";

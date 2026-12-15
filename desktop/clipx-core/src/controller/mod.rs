@@ -69,7 +69,7 @@ impl Default for ControllerSettings {
         Self {
             settle: Duration::from_secs(3),
             quiet_after: Duration::from_secs(20),
-            wifi_wait: Duration::from_secs(20),
+            wifi_wait: Duration::from_secs(15),
             tick: Duration::from_secs(1),
         }
     }
@@ -122,6 +122,8 @@ pub enum ActionKind {
     StartGroup,
     StopGroup,
     Join,
+    ShowGroup,
+    HideGroup,
 }
 
 impl ActionKind {
@@ -132,6 +134,8 @@ impl ActionKind {
             ActionKind::StartGroup => "start_group",
             ActionKind::StopGroup => "stop_group",
             ActionKind::Join => "join",
+            ActionKind::ShowGroup => "show_group",
+            ActionKind::HideGroup => "hide_group",
         }
     }
 }
@@ -145,6 +149,11 @@ pub enum NetworkAction {
     StartGroup,
     /// Stop the group ClipX is hosting.
     StopGroup,
+    /// Show the join details of the group ClipX already hosts, again. They
+    /// stay up until [`NetworkAction::HideGroup`].
+    ShowGroup,
+    /// Close the join details. The group itself keeps running.
+    HideGroup,
     /// Join a network with the given credentials.
     Join { ssid: String, passphrase: String },
 }
@@ -155,6 +164,8 @@ impl NetworkAction {
             NetworkAction::EnableWifi => ActionKind::EnableWifi,
             NetworkAction::StartGroup => ActionKind::StartGroup,
             NetworkAction::StopGroup => ActionKind::StopGroup,
+            NetworkAction::ShowGroup => ActionKind::ShowGroup,
+            NetworkAction::HideGroup => ActionKind::HideGroup,
             NetworkAction::Join { .. } => ActionKind::Join,
         }
     }
@@ -184,6 +195,12 @@ pub struct NetworkGuidance {
     pub last_error: Option<String>,
     /// Wi-Fi was turned on, but no network appeared in time.
     pub wifi_on_no_network: bool,
+    /// Wi-Fi was just turned on and the core is waiting for it to connect to
+    /// a network, so the UI can show that something is happening.
+    pub waiting_for_network: bool,
+    /// ClipX already hosts a group. Its join details can be shown again, so
+    /// the UI offers that instead of creating another.
+    pub group_exists: bool,
     /// Set only while the state is [`GuidanceState::Hosting`].
     pub hosted: Option<HostedNetwork>,
 }
@@ -232,8 +249,12 @@ enum DiscoveryHealth {
 struct Hosting {
     handle: String,
     network: HostedNetwork,
-    /// A device was heard after hosting began: the join worked.
+    /// A device was heard after hosting began: the join worked, so the join
+    /// details close by themselves.
     heard: bool,
+    /// The user asked to see the details again, so they stay up until the
+    /// user closes them, however many announcements arrive.
+    pinned: bool,
 }
 
 /// The decision logic, without any runtime. Feed it facts and the time, and
@@ -346,6 +367,7 @@ impl ControllerState {
             handle,
             network,
             heard: false,
+            pinned: false,
         });
     }
 
@@ -356,6 +378,25 @@ impl ControllerState {
 
     pub fn hosting_handle(&self) -> Option<&str> {
         self.hosting.as_ref().map(|h| h.handle.as_str())
+    }
+
+    /// Pins the join details open. Returns `false` if there is no group.
+    pub fn show_group(&mut self) -> bool {
+        match &mut self.hosting {
+            Some(hosting) => {
+                hosting.pinned = true;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Closes the join details. The group itself is left alone.
+    pub fn hide_group(&mut self) {
+        if let Some(hosting) = &mut self.hosting {
+            hosting.pinned = false;
+            hosting.heard = true;
+        }
     }
 
     /// Every usable link has been silent for the quiet period, and discovery
@@ -394,7 +435,7 @@ impl ControllerState {
             && self
                 .no_link_since
                 .is_some_and(|since| now.saturating_duration_since(since) >= self.settings.settle);
-        let hosting_visible = self.hosting.as_ref().is_some_and(|h| !h.heard);
+        let hosting_visible = self.hosting.as_ref().is_some_and(|h| !h.heard || h.pinned);
 
         let state = if !self.ui_visible {
             // Nobody is looking: stay quiet.
@@ -409,10 +450,16 @@ impl ControllerState {
             GuidanceState::None
         };
 
+        // After Wi-Fi was turned on, there are two phases while no network
+        // shows up: first waiting (the phone or PC may still auto-connect),
+        // then giving up and saying so.
+        let since_wifi_on = self
+            .wifi_enabled_at
+            .map(|at| now.saturating_duration_since(at));
         let wifi_on_no_network = state == GuidanceState::NoNetwork
-            && self
-                .wifi_enabled_at
-                .is_some_and(|at| now.saturating_duration_since(at) >= self.settings.wifi_wait);
+            && since_wifi_on.is_some_and(|d| d >= self.settings.wifi_wait);
+        let waiting_for_network = state == GuidanceState::NoNetwork
+            && since_wifi_on.is_some_and(|d| d < self.settings.wifi_wait);
 
         let hosted = match (state, &self.hosting) {
             (GuidanceState::Hosting, Some(h)) => Some(h.network.clone()),
@@ -438,6 +485,8 @@ impl ControllerState {
             busy: self.busy,
             last_error: self.last_error.clone(),
             wifi_on_no_network,
+            waiting_for_network,
+            group_exists: self.hosting.is_some(),
             hosted,
         }
     }
@@ -623,6 +672,22 @@ fn start_action(
     state: &mut ControllerState,
     results_tx: &mpsc::UnboundedSender<ActionResult>,
 ) -> Result<(), String> {
+    // Showing or hiding the join details of the group is instant and local.
+    match action {
+        NetworkAction::ShowGroup => {
+            return if state.show_group() {
+                Ok(())
+            } else {
+                Err("ClipX is not hosting a network.".to_string())
+            };
+        }
+        NetworkAction::HideGroup => {
+            state.hide_group();
+            return Ok(());
+        }
+        _ => {}
+    }
+
     if let Some(running) = state.busy() {
         return Err(format!(
             "Another network action ({}) is still running.",
@@ -663,7 +728,9 @@ fn start_action(
             }
             ActivationRequest::JoinNetwork(JoinCredentials { ssid, passphrase })
         }
-        NetworkAction::StopGroup => unreachable!("handled above"),
+        NetworkAction::StopGroup | NetworkAction::ShowGroup | NetworkAction::HideGroup => {
+            unreachable!("handled above")
+        }
     };
 
     // Ask the provider what this needs right now. Supported requests that
@@ -731,6 +798,8 @@ fn handle_result(done: ActionResult, manager: &NetworkLinkManager, state: &mut C
         (ActionKind::Join, Ok(_)) => {
             // The joined network shows up as a link on the next read.
         }
+        // These are handled instantly and never run as a background action.
+        (ActionKind::ShowGroup | ActionKind::HideGroup, Ok(_)) => {}
     }
 }
 
@@ -975,5 +1044,61 @@ mod tests {
             passphrase: "hunter2hunter2".to_string(),
         };
         assert!(!format!("{action:?}").contains("hunter2"));
+    }
+
+    #[test]
+    fn showing_the_group_again_survives_announcements_until_hidden() {
+        let base = Instant::now();
+        let mut state = visible(base);
+        state.set_links(at(base, 0), vec![link("p2p", LinkKind::WifiDirect)]);
+        state.start_hosting(
+            "h".to_string(),
+            HostedNetwork {
+                ssid: "DIRECT-x".to_string(),
+                passphrase: "secret123".to_string(),
+            },
+        );
+        state.observe(at(base, 2), DiscoveryObservation::Heard { link: None });
+
+        // The join worked, so the details closed. The group still exists.
+        let guidance = state.evaluate(at(base, 3), true, true, true);
+        assert_eq!(guidance.state, GuidanceState::None);
+        assert!(guidance.group_exists);
+
+        // Asking for them again keeps them up, even as announcements arrive.
+        assert!(state.show_group());
+        state.observe(at(base, 4), DiscoveryObservation::Heard { link: None });
+        let guidance = state.evaluate(at(base, 5), true, true, true);
+        assert_eq!(guidance.state, GuidanceState::Hosting);
+        assert_eq!(
+            guidance.hosted.as_ref().map(|h| h.ssid.as_str()),
+            Some("DIRECT-x")
+        );
+
+        state.hide_group();
+        let guidance = state.evaluate(at(base, 6), true, true, true);
+        assert_eq!(guidance.state, GuidanceState::None);
+        assert!(guidance.group_exists);
+    }
+
+    #[test]
+    fn showing_a_group_that_does_not_exist_is_refused() {
+        let mut state = ControllerState::new(settings(), Instant::now());
+        assert!(!state.show_group());
+    }
+
+    #[test]
+    fn after_wifi_is_turned_on_the_core_waits_before_giving_up() {
+        let base = Instant::now();
+        let mut state = visible(base);
+        state.wifi_enabled(at(base, 5));
+
+        let guidance = state.evaluate(at(base, 10), true, true, true);
+        assert!(guidance.waiting_for_network);
+        assert!(!guidance.wifi_on_no_network);
+
+        let guidance = state.evaluate(at(base, 26), true, true, true);
+        assert!(!guidance.waiting_for_network);
+        assert!(guidance.wifi_on_no_network);
     }
 }

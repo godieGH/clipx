@@ -26,3 +26,4 @@
 .diagnostics-log { margin:0; padding:10px; min-height:100%; white-space:pre-wrap; overflow-wrap:anywhere; user-select:text; -webkit-user-select:text; color:inherit; background:rgba(90,100,115,.045); font:11px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace; }
 .diagnostics-error { color:#d94848; margin:7px 10px 0; font-size:12px; }
 @media (max-width:520px) { .diagnostics-summary { grid-template-columns:1fr; } .diagnostics-heading { align-items:stretch; } }
+.diagnostics-log-panel { overflow:visible; }

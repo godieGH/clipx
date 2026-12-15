@@ -187,6 +187,10 @@ pub mod types {
         pub busy: String,
         pub last_error: String,
         pub wifi_on_no_network: bool,
+        /// Wi-Fi was just turned on and the core is waiting for a network.
+        pub waiting_for_network: bool,
+        /// ClipX already hosts a group, so its details can be shown again.
+        pub group_exists: bool,
         /// The hosted network's join details. Empty unless `state` is `hosting`.
         pub hosted_ssid: String,
         pub hosted_passphrase: String,
@@ -231,6 +235,8 @@ pub mod types {
                 busy: r.busy,
                 last_error: r.last_error,
                 wifi_on_no_network: r.wifi_on_no_network,
+                waiting_for_network: r.waiting_for_network,
+                group_exists: r.group_exists,
                 hosted_ssid: r.hosted_ssid,
                 hosted_passphrase: r.hosted_passphrase,
             }
@@ -373,7 +379,8 @@ pub trait IpcCmdBridge {
         &mut self,
     ) -> impl std::future::Future<Output = Result<types::NetworkGuidance, String>> + Send;
     /// Asks the core to do something about the network on the user's behalf.
-    /// `action` is `enable_wifi`, `start_group`, `stop_group` or `join`. Returns
+    /// `action` is `enable_wifi`, `start_group`, `stop_group`, `join`,
+    /// `show_group` or `hide_group`. Returns
     /// once the core accepted or refused it; the outcome arrives as guidance.
     fn network_action(
         &mut self,
@@ -995,6 +1002,8 @@ impl IpcCmdBridge for crate::ipc::non_blocking::Client {
             "start_group" => Action::StartGroup,
             "stop_group" => Action::StopGroup,
             "join" => Action::Join,
+            "show_group" => Action::ShowGroup,
+            "hide_group" => Action::HideGroup,
             other => return Err(format!("Unknown network action: {other}")),
         };
         if !self.is_running() {

@@ -152,6 +152,8 @@ message IpcRequest {
     NetworkGuidanceRequest network_guidance = 31;
     NetworkActionRequest network_action = 32;
     UiVisibilityRequest ui_visibility = 33;
+    DiagnosticsSubscribeRequest diagnostics_subscribe = 34;
+    DiagnosticsClearRequest diagnostics_clear = 35;
   }
 }
 message IpcResponse {
@@ -186,6 +188,8 @@ message IpcResponse {
     NetworkGuidanceResponse network_guidance = 28;
     NetworkActionResponse network_action = 29;
     UiVisibilityResponse ui_visibility = 30;
+    DiagnosticsSubscribeResponse diagnostics_subscribe = 31;
+    DiagnosticsClearResponse diagnostics_clear = 32;
   }
 }
 message SeenRequest { enum Mode { ALL = 0; TRUSTED = 1; UNTRUSTED = 2; } Mode mode = 1; }
@@ -269,7 +273,7 @@ message DevicesChangedEvent {}
 message ClipboardChangedEvent {}
 message PairingEvent { string device_id = 1; enum State { STARTED = 0; FAILED = 1; SUCCEEDED = 2; } State state = 2; string message = 3; }
 message FileTransferEvent { string entry_id = 1; uint64 done = 2; uint64 total = 3; string state = 4; string message = 5; string file_id = 6; string file_name = 7; string direction = 8; string device_id = 9; string device_name = 10; bool can_pause = 11; }
-message IpcEvent { oneof event { DevicesChangedEvent devices_changed = 1; ClipboardChangedEvent clipboard_changed = 2; PairingEvent pairing_event = 3; FileTransferEvent file_transfer = 4; NotificationPromptEvent notification_prompt = 5; NotificationClosedEvent notification_closed = 6; NotificationInfoEvent notification_info = 7; NetworkGuidanceChangedEvent network_guidance_changed = 8; } }
+message IpcEvent { oneof event { DevicesChangedEvent devices_changed = 1; ClipboardChangedEvent clipboard_changed = 2; PairingEvent pairing_event = 3; FileTransferEvent file_transfer = 4; NotificationPromptEvent notification_prompt = 5; NotificationClosedEvent notification_closed = 6; NotificationInfoEvent notification_info = 7; NetworkGuidanceChangedEvent network_guidance_changed = 8; DiagnosticLogEvent diagnostic_log = 9; } }
 
 // ---- Notification center -------------------------------------------------
 // A UI that wants to show prompts (pairing, code confirmation, incoming files)
@@ -378,9 +382,13 @@ message NetworkGuidanceResponse {
   // Credentials of the network ClipX hosts. Empty unless state is HOSTING.
   string hosted_ssid = 9;
   string hosted_passphrase = 10;
+  // ClipX already hosts a group: its join details can be shown again.
+  bool group_exists = 11;
+  // Wi-Fi was just turned on and the core is waiting for a network to appear.
+  bool waiting_for_network = 12;
 }
 message NetworkActionRequest {
-  enum Action { ENABLE_WIFI = 0; START_GROUP = 1; STOP_GROUP = 2; JOIN = 3; }
+  enum Action { ENABLE_WIFI = 0; START_GROUP = 1; STOP_GROUP = 2; JOIN = 3; SHOW_GROUP = 4; HIDE_GROUP = 5; }
   Action action = 1;
   string ssid = 2;        // JOIN only
   string passphrase = 3;  // JOIN only
@@ -393,3 +401,16 @@ message NetworkActionResponse { bool accepted = 1; string message = 2; }
 message UiVisibilityRequest { bool visible = 1; }
 message UiVisibilityResponse {}
 message NetworkGuidanceChangedEvent {}
+
+// ---- Live diagnostics ----------------------------------------------------
+// The core keeps its recent log entries in memory. A subscriber gets the ones
+// after its cursor in the response, then new ones as DiagnosticLogEvent.
+message LogEntry { uint64 seq = 1; uint64 time_ms = 2; string level = 3; string target = 4; string message = 5; }
+message DiagnosticLogEvent { LogEntry entry = 1; }
+// session_id changes when the core restarts; on a mismatch after_seq is ignored.
+// Safe to repeat: it backfills anything missed. stop = true ends the pushes.
+message DiagnosticsSubscribeRequest { uint64 session_id = 1; uint64 after_seq = 2; bool stop = 3; }
+message DiagnosticsSubscribeResponse { uint64 session_id = 1; repeated LogEntry entries = 2; }
+message DiagnosticsClearRequest {}
+// Entries up to and including last_seq are gone.
+message DiagnosticsClearResponse { uint64 last_seq = 1; }
