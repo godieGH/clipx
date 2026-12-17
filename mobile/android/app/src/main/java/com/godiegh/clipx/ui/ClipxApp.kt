@@ -27,6 +27,7 @@ import com.godiegh.clipx.ClipxCoreViewModel
 import com.godiegh.clipx.ClipType
 import com.godiegh.clipx.AndroidClipboardPlatform
 import com.godiegh.clipx.ui.theme.ClipxLiveBackground
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 
 private enum class AppRoute {
     DEVICES, HISTORY, PAIR_NEW, THIS_DEVICE, DEVICE_DETAILS, SYNC, CANT_SEE_DEVICE, DIAGNOSTICS, TRANSFERS, SETTINGS,
@@ -166,6 +167,20 @@ fun ClipxApp(viewModel: ClipxCoreViewModel) {
                                 requestId = viewModel.requestingPairId,
                                 onPair = viewModel::pair,
                                 onCantSeeDevice = { route = AppRoute.CANT_SEE_DEVICE },
+                                onScanQrCode = {
+
+                                    val scanner = GmsBarcodeScanning.getClient(context)
+
+                                    scanner.startScan().addOnSuccessListener { barcode ->
+                                        val scannedValue = barcode.rawValue
+                                        println("Scanned: $scannedValue")
+                                    }.addOnCanceledListener {
+                                         println("Scanning cancelled")
+                                    }.addOnFailureListener { e ->
+                                        println("scan failed: ${e.message}")
+                                    }
+
+                                }
                             )
 
                             AppRoute.THIS_DEVICE -> ThisDeviceScreen(

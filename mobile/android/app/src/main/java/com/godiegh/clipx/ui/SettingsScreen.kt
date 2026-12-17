@@ -54,12 +54,6 @@ fun SettingsScreen(onBack: () -> Unit) {
         Column(
             modifier = Modifier.weight(1f).verticalScroll(scroll).padding(bottom = 28.dp),
         ) {
-            Text(
-                "Preview — these settings aren't active yet.",
-                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.sp),
-                color = LocalClipxPalette.current.mutedText,
-                modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 8.dp),
-            )
 
             SettingsSection("General") {
                 SettingRow("Start on boot", "Start the core after a restart", first = true) { SoonSwitch(true) }
@@ -106,6 +100,9 @@ fun SettingsScreen(onBack: () -> Unit) {
                 SettingRow("Network links", "Status of detected links", first = true) { SoonValue("View") }
                 SettingRow("Wi-Fi Direct group", "Connect without a router") { SoonAction("Create") }
                 SettingRow("Join another network") { SoonAction("Join") }
+                SettingRow(title = "Enable p2p") {
+                    SoonSwitch(true)
+                }
             }
             SettingsSection("Privacy & Security") {
                 SettingRow("Require screen lock", "Fingerprint, face or PIN", first = true) { SoonSwitch(false) }

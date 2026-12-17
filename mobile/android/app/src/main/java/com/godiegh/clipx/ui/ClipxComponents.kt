@@ -33,13 +33,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Android
-import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DesktopWindows
@@ -48,7 +49,6 @@ import androidx.compose.material.icons.filled.DevicesOther
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.FileCopy
 import androidx.compose.material.icons.filled.FileDownload
-import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.FontDownload
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Laptop
@@ -79,6 +79,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -309,7 +310,7 @@ fun DeviceAvatar(type: DeviceType, modifier: Modifier = Modifier, size: Dp = 48.
     Box(
         modifier = modifier
             .size(size)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(50.dp))
             .background(palette.avatar)
             .border(1.dp, palette.avatarBorder, RoundedCornerShape(12.dp)),
         contentAlignment = Alignment.Center,
@@ -495,10 +496,10 @@ fun ToggleRow(label: String, description: String, checked: Boolean, onCheckedCha
     ) {
         Column(Modifier.weight(1f)) {
             Text(label, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyLarge)
-            Text(description, color = palette.mutedText, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(description, color = palette.mutedText, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.sp), maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         Spacer(Modifier.width(8.dp))
-        Switch(checked = checked, onCheckedChange = onCheckedChange, colors = SwitchDefaults.colors(uncheckedThumbColor = Color(0xFF5F6875)))
+        Switch(checked = checked, onCheckedChange = onCheckedChange, colors = SwitchDefaults.colors(uncheckedThumbColor = Color(0xFF5F6875)), modifier = Modifier.wrapContentSize(unbounded = true).scale(.9f))
     }
 }
 
@@ -631,6 +632,21 @@ fun HistoryTypeBadge(type: ClipType) {
         contentAlignment = Alignment.Center,
     ) {
         Icon(icon, contentDescription = type.name.lowercase(), tint = tint, modifier = Modifier.size(20.dp))
+    }
+}
+
+@Composable
+fun CheckedDot(modifier: Modifier) {
+    Box(modifier = modifier
+        .size(25.dp)
+        .background(com.godiegh.clipx.ui.theme.ClipxSuccess, CircleShape),
+        contentAlignment = Alignment.Center) {
+        Icon(
+            imageVector = Icons.Filled.Check,
+            "checked dot",
+            tint = MaterialTheme.colorScheme.surface,
+            modifier = Modifier.size(15.dp)
+        )
     }
 }
 

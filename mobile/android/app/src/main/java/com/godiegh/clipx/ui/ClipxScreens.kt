@@ -62,7 +62,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
@@ -109,11 +108,14 @@ import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.text.style.TextAlign
 import com.godiegh.clipx.FloatingButtonPrefs
 import com.godiegh.clipx.SendPhase
 
@@ -208,7 +210,9 @@ fun DevicesScreen(
                                     Icons.AutoMirrored.Outlined.Send,
                                     contentDescription = "Send",
                                     tint = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(22.dp).rotate(-45f),
+                                    modifier = Modifier
+                                        .size(22.dp)
+                                        .rotate(-45f),
                                 )
                             }
                             IconButton(onClick = onOpenTransfers, modifier = Modifier.size(44.dp)) {
@@ -227,7 +231,10 @@ fun DevicesScreen(
                                     .height(18.dp)
                                     .background(borderColor)
                             )
-                            IconButton(onClick = onOpenDiagnostics, modifier = Modifier.size(44.dp)) {
+                            IconButton(
+                                onClick = onOpenDiagnostics,
+                                modifier = Modifier.size(44.dp)
+                            ) {
                                 Icon(
                                     Icons.AutoMirrored.Outlined.HelpOutline,
                                     contentDescription = "Help and diagnostics",
@@ -235,7 +242,10 @@ fun DevicesScreen(
                                     modifier = Modifier.size(22.dp),
                                 )
                             }
-                            IconButton(onClick = onOpenThisDevice, modifier = Modifier.size(44.dp)) {
+                            IconButton(
+                                onClick = onOpenThisDevice,
+                                modifier = Modifier.size(44.dp)
+                            ) {
                                 Icon(
                                     Icons.Outlined.PhoneAndroid,
                                     contentDescription = "Device identity",
@@ -320,12 +330,277 @@ fun DevicesScreen(
                     onPair = { onPair(device.model.id) },
                 )
             }
+
+            item {
+                GuidancePanel()
+            }
+        }
+    }
+}
+
+@Suppress("UNUSED")
+@Composable
+private fun GuidancePanel(
+    isWifiOn: Boolean = false,
+    isVpnOn: Boolean = true,
+    shareANetwork: Boolean = true,
+    alreadyCreatedNetwork: Boolean = true,
+    onWifiOnAction: () -> Unit = {},
+    onVpnOffAction: () -> Unit = {},
+    onCreateNetwork: () -> Unit = {},
+    onJoinNetwork: () -> Unit = {},
+    onScanQrCode: () -> Unit = {},
+    onStopSharing: () -> Unit = {},
+) {
+    val palette = LocalClipxPalette.current
+    var expand by remember { mutableStateOf(false) }
+    var turningWifiOn by remember { mutableStateOf(false) }
+    var turningVpnOff by remember { mutableStateOf(false) }
+    var stopSharing by remember { mutableStateOf(false) }
+
+    Column {
+        if (!isWifiOn) {
+            GuidanceCard(
+                "Turn Wi-Fi On",
+                "Clipx use your WiFi network to connect with other devices",
+                {
+                    if (turningWifiOn) {
+                        androidx.compose.material3.CircularProgressIndicator(
+                            modifier = Modifier.size(
+                                20.dp
+                            ),
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        ActionButton(
+                            "Turn On",
+                            onClick = {
+                                turningWifiOn = true
+                            },
+                        )
+                    }
+                })
+        }
+
+        if (isVpnOn) {
+            GuidanceCard(title = "Turn Vpn Off", hint = "Clipx works better with Vpn off", {
+                if (turningVpnOff) {
+                    androidx.compose.material3.CircularProgressIndicator(
+                        modifier = Modifier.size(
+                            20.dp
+                        ),
+                        strokeWidth = 2.dp
+                    )
+                } else {
+                    Icon(
+                        Icons.Filled.ChevronRight,
+                        "turning vpn off",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.clickable(onClick = {
+                            turningVpnOff = true
+                        })
+                    )
+                }
+            })
+        }
+
+        if (shareANetwork) {
+            val hint = if (!alreadyCreatedNetwork) {
+                "Create a live network and share it with other clipx devices"
+            } else {
+                if (expand) {
+                    "Scan this QR code from other clipx device to join this network"
+                } else {
+                    "Share available network for others devices to connect"
+                }
+            }
+            GuidanceCard(
+                title = "Share a network",
+                hint = hint,
+                action = {
+                    var isCreatingNetwork by remember { mutableStateOf(false) }
+                    if (isCreatingNetwork) {
+                        androidx.compose.material3.CircularProgressIndicator(
+                            modifier = Modifier.size(
+                                20.dp
+                            ),
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        if (alreadyCreatedNetwork) {
+                            if (!expand) {
+                                ActionButton(
+                                    "Show Credentials",
+                                    onClick = {
+                                        expand = true
+                                    },
+                                )
+                            }
+                        } else {
+                            ActionButton(
+                                "Create",
+                                onClick = {
+                                    isCreatingNetwork = true
+                                },
+                            )
+                        }
+                    }
+                }, expand
+            ) {
+
+                if (!alreadyCreatedNetwork) {
+                    expand = true
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(
+                            Modifier.weight(1f)
+                        ) {
+                            Text("Scan QR Code", color = MaterialTheme.colorScheme.onSurface)
+                        }
+                        IconButton(onClick = {}) {
+                            Icon(
+                                imageVector = Icons.Filled.QrCodeScanner,
+                                contentDescription = "Scan Qr Code",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+                } else {
+                    Row(
+                        horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Box(
+                            Modifier
+                                .size(200.dp, 200.dp)
+                                .background(Color.DarkGray)
+                        )
+                    }
+                    Spacer(
+                        Modifier.height(5.dp)
+                    )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            "Wifi-cw-23: passphrase",
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontSize = 13.sp
+                        )
+
+                    }
+                    HorizontalDivider(
+                        modifier = Modifier.padding(vertical = 10.dp),
+                        thickness = DividerDefaults.Thickness,
+                        color = palette.divider
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        if (!stopSharing) {
+                            ActionButton("Stop Sharing", onClick = {
+                                stopSharing = true
+                            })
+                        } else {
+                            androidx.compose.material3.CircularProgressIndicator(
+                                modifier = Modifier.size(
+                                    20.dp
+                                ),
+                                strokeWidth = 2.dp
+                            )
+                        }
+                        Spacer(Modifier.weight(1f))
+                        ActionButton("Skip", onClick = {
+                            expand = false
+                        })
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun GuidanceCard(
+    title: String,
+    hint: String = "",
+    action: @Composable (() -> Unit),
+    expand: Boolean = true,
+    expanded: @Composable (() -> Unit)? = null,
+) {
+    val palette = LocalClipxPalette.current
+
+    Card(
+        modifier = Modifier
+            .padding(horizontal = 18.dp, vertical = 4.dp)
+            .fillMaxWidth()
+            .animateContentSize(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant
+                .copy(alpha = 0.45f),
+        ),
+        border = BorderStroke(
+            1.dp,
+            MaterialTheme.colorScheme.outlineVariant.copy(
+                alpha = 0.45f,
+            ),
+        ),
+        elevation = CardDefaults.cardElevation(
+            defaultElevation = 0.dp,
+        ),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+
+
+                    if (hint.isNotEmpty()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = hint,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.mutedText,
+                        )
+                    }
+
+                }
+
+                Spacer(Modifier.width(8.dp))
+
+                action.invoke()
+            }
+            if (expanded != null) {
+                if (expand) {
+                    HorizontalDivider(
+                        modifier = Modifier.padding(vertical = 10.dp),
+                        thickness = DividerDefaults.Thickness,
+                        color = palette.divider
+                    )
+                    expanded.invoke()
+                }
+            }
         }
     }
 }
 
 /** Picks which connected devices the next send goes to; none picked = all of them. */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SendRecipientsCard(
     devices: List<PairedDevice>,
@@ -420,7 +695,6 @@ private fun CompactChip(
 }
 
 /** Which content types auto-send may send to a device (bits match clipx-core SEND_*). */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SendKindChips(mask: Int, enabled: Boolean, onMaskChange: (Int) -> Unit) {
     val palette = LocalClipxPalette.current
@@ -492,7 +766,7 @@ fun DeviceDetailsScreen(
                         .padding(horizontal = 18.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    DeviceAvatar(device.type, size = 64.dp)
+                    DeviceAvatar(device.type, size = 50.dp)
                     Spacer(Modifier.width(13.dp))
                     Column(Modifier.weight(1f)) {
                         Text(
@@ -581,13 +855,23 @@ fun PairNewDeviceScreen(
     requestId: String?,
     onPair: (String) -> Unit,
     onCantSeeDevice: () -> Unit,
+    onScanQrCode: () -> Unit,
 ) {
     val palette = LocalClipxPalette.current
     val listState = rememberLazyListState()
     val elevated by remember { derivedStateOf { listState.canScrollBackward } }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        ScreenHeader("Pair New Device", onBack, elevated = elevated)
+        ScreenHeader("Nearby Devices", onBack, elevated = elevated) {
+            IconButton(onClick = onScanQrCode) {
+                Icon(
+                    imageVector = Icons.Filled.QrCodeScanner,
+                    contentDescription = "Scan Qr Code",
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+        }
         LazyColumn(
             state = listState,
             modifier = Modifier.weight(1f),
@@ -611,6 +895,7 @@ fun PairNewDeviceScreen(
                         "Make sure the other device has Clipx app open and is reachable.",
                         color = palette.mutedText,
                         style = MaterialTheme.typography.bodyMedium,
+                        textAlign = TextAlign.Center,
                         modifier = Modifier.padding(horizontal = 48.dp, vertical = 5.dp),
                     )
                 }
@@ -1151,7 +1436,7 @@ fun SendScreen(
 
     val sendableFiles = pendingFiles.count { it.phase == null || it.phase == SendPhase.FAILED }
     val readyCount = (if (contentReady) 1 else 0) + sendableFiles
-    // Devices were picked, but none of them is connected any more.
+    // Devices were picked, but none of them is connected anymore.
     val targetsUnavailable =
         selectedTargets.isNotEmpty() && connectedDevices.none { it.id in selectedTargets }
     val canSend =
@@ -1207,7 +1492,11 @@ fun SendScreen(
                             Switch(
                                 checked = autoSyncOnResume,
                                 onCheckedChange = onAutoSyncChange,
-                                colors = SwitchDefaults.colors(uncheckedThumbColor = Color(0xFF5F6875)),
+                                colors = SwitchDefaults.colors(
+                                    uncheckedThumbColor = Color(
+                                        0xFF5F6875
+                                    )
+                                ),
                             )
                         }
                         Text(
@@ -1222,7 +1511,10 @@ fun SendScreen(
                 val uiContext = androidx.compose.ui.platform.LocalContext.current
                 GlassCard(modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp)) {
                     Column(modifier = Modifier.fillMaxWidth()) {
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
                             Icon(
                                 Icons.Filled.TouchApp,
                                 contentDescription = null,
@@ -1241,10 +1533,16 @@ fun SendScreen(
                                 checked = floatingButtonEnabled,
                                 onCheckedChange = { wanted ->
                                     if (!wanted) onFloatingButtonChange(false)
-                                    else if (FloatingButtonPrefs.canDrawOverlays(uiContext)) onFloatingButtonChange(true)
+                                    else if (FloatingButtonPrefs.canDrawOverlays(uiContext)) onFloatingButtonChange(
+                                        true
+                                    )
                                     else showOverlayExplainer = true
                                 },
-                                colors = SwitchDefaults.colors(uncheckedThumbColor = Color(0xFF5F6875)),
+                                colors = SwitchDefaults.colors(
+                                    uncheckedThumbColor = Color(
+                                        0xFF5F6875
+                                    )
+                                ),
                             )
                         }
                         Text(
@@ -1269,14 +1567,20 @@ fun SendScreen(
                             )
                         },
                         confirmButton = {
-                            androidx.compose.material3.TextButton(onClick = {
+                            TextButton(onClick = {
                                 showOverlayExplainer = false
                                 FloatingButtonPrefs.markPendingEnable(uiContext, true)
-                                uiContext.startActivity(FloatingButtonPrefs.overlayPermissionIntent(uiContext))
+                                uiContext.startActivity(
+                                    FloatingButtonPrefs.overlayPermissionIntent(
+                                        uiContext
+                                    )
+                                )
                             }) { Text("Open settings") }
                         },
                         dismissButton = {
-                            TextButton(onClick = { showOverlayExplainer = false }) { Text("Cancel") }
+                            TextButton(onClick = {
+                                showOverlayExplainer = false
+                            }) { Text("Cancel") }
                         },
                     )
                 }
@@ -1399,7 +1703,7 @@ fun SendScreen(
                             writtenTextReady -> {
                                 SendContentPreview(
                                     icon = Icons.Filled.Edit,
-                                    preview = writtenText.orEmpty(),
+                                    preview = writtenText,
                                     metadata = "Written text",
                                     onClear = onClearWrittenText,
                                 )
@@ -1407,19 +1711,18 @@ fun SendScreen(
 
                             // Actual system clipboard content
                             clipboardReady -> {
-                                val clipboardItem = item!!
 
                                 SendContentPreview(
                                     icon = when {
-                                        clipboardItem.isImage -> Icons.Filled.Image
-                                        clipboardItem.isFile ->
+                                        item.isImage -> Icons.Filled.Image
+                                        item.isFile ->
                                             Icons.AutoMirrored.Filled.InsertDriveFile
 
                                         else -> Icons.Filled.ContentCopy
                                     },
-                                    preview = clipboardItem.fileName
-                                        ?: clipboardItem.text
-                                        ?: if (clipboardItem.isImage) {
+                                    preview = item.fileName
+                                        ?: item.text
+                                        ?: if (item.isImage) {
                                             "Image clipboard content"
                                         } else {
                                             "Unsupported clipboard content"
@@ -1508,7 +1811,11 @@ fun SendScreen(
                                     checked = sendAsLink,
                                     onCheckedChange = { sendAsLink = it },
                                     enabled = linkable,
-                                    colors = SwitchDefaults.colors(uncheckedThumbColor = Color(0xFF5F6875)),
+                                    colors = SwitchDefaults.colors(
+                                        uncheckedThumbColor = Color(
+                                            0xFF5F6875
+                                        )
+                                    ),
                                 )
                             }
                         }
@@ -1552,7 +1859,9 @@ fun SendScreen(
                     }
                 }
             } else {
-                items(pendingFiles, key = { it.uri.toString() }) { file ->   // stable keys: rows leave out of order
+                items(
+                    pendingFiles,
+                    key = { it.uri.toString() }) { file ->   // stable keys: rows leave out of order
                     PendingFileRow(
                         file = file,
                         onRemove = { onRemovePendingFile(file.uri) },
@@ -1581,7 +1890,7 @@ fun SendScreen(
             modifier = Modifier.fillMaxWidth(),
             color = palette.navigationSurface,
             tonalElevation = 2.dp,
-            border = androidx.compose.foundation.BorderStroke(1.dp, palette.cardBorder),
+            border = BorderStroke(1.dp, palette.cardBorder),
         ) {
             Row(
                 modifier = Modifier
@@ -1628,7 +1937,7 @@ fun SendScreen(
                     onClick = {
                         when {
                             sendAsLink && linkText != null -> onSendLink(linkText)
-                            writtenTextReady -> onSendText(writtenText.orEmpty())
+                            writtenTextReady -> onSendText(writtenText)
                             clipboardReady -> onSend(item)
                         }
 
@@ -1664,13 +1973,17 @@ fun SendScreen(
 private fun PendingFileRow(file: OutgoingFile, onRemove: () -> Unit, onRetry: () -> Unit) {
     val palette = LocalClipxPalette.current
     val failed = file.phase == SendPhase.FAILED
-    val big = file.size > 20L * 1024 * 1024          // small files finish too fast to be worth a bar
+    val big =
+        file.size > 20L * 1024 * 1024          // small files finish too fast to be worth a bar
     val accent = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
     val busy = file.phase != null && !failed
 
     GlassCard(modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp)) {
         Column(Modifier.fillMaxWidth()) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
                 Icon(
                     if (failed) Icons.Filled.ErrorOutline else Icons.AutoMirrored.Filled.InsertDriveFile,
                     contentDescription = null, tint = accent, modifier = Modifier.size(21.dp),
@@ -1689,6 +2002,7 @@ private fun PendingFileRow(file: OutgoingFile, onRemove: () -> Unit, onRetry: ()
                             SendPhase.PREPARING ->
                                 if (big) "Getting ready… ${((file.progress ?: 0f) * 100).toInt()}%  ·  large files take a moment"
                                 else "Getting ready…"
+
                             SendPhase.OFFERING -> "Sending offer…"
                             SendPhase.FAILED -> file.error ?: "Couldn't prepare this file"
                         },
@@ -1708,7 +2022,10 @@ private fun PendingFileRow(file: OutgoingFile, onRemove: () -> Unit, onRetry: ()
             if (file.phase == SendPhase.PREPARING && big) {
                 Spacer(Modifier.height(8.dp))
                 val p = file.progress
-                if (p != null) LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
+                if (p != null) LinearProgressIndicator(
+                    progress = { p },
+                    modifier = Modifier.fillMaxWidth()
+                )
                 else LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
         }
@@ -1893,6 +2210,7 @@ private fun formatFileSize(size: Long): String = when {
     else -> "$size B"
 }
 
+@Suppress("UNUSED")
 @Composable
 fun HistoryScreen(
     items: List<ClipxHistoryItem>,
@@ -2026,8 +2344,8 @@ private fun HistoryListItem(
     onCancel: () -> Unit = {},
 ) {
     val palette = LocalClipxPalette.current
-    // A running download can be paused or cancelled; a paused or interrupted one
-    // can be resumed or cancelled. "saving" has no controls: all bytes arrived.
+    // A running download can be paused or canceled; a paused or interrupted one
+    // can be resumed or canceled. "saving" has no controls: all bytes arrived.
     val transferRunning =
         transfer?.state == "requesting" || transfer?.state == "receiving" || transfer?.state == "sending"
     val transferPaused = transfer?.state == "paused" || transfer?.state == "interrupted"
@@ -2123,7 +2441,7 @@ private fun HistoryListItem(
         if (item.type == ClipType.FILE) {
             when {
                 transfer?.state == "requesting" || transfer?.state == "saving" -> {
-                    androidx.compose.material3.LinearProgressIndicator(
+                    LinearProgressIndicator(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 4.dp, vertical = 5.dp),
@@ -2131,7 +2449,7 @@ private fun HistoryListItem(
                 }
 
                 else -> {
-                    androidx.compose.material3.LinearProgressIndicator(
+                    LinearProgressIndicator(
                         progress = { if (item.fileDownloaded || transfer?.state == "complete") 1f else transferPercent },
                         modifier = Modifier
                             .fillMaxWidth()
@@ -2145,7 +2463,12 @@ private fun HistoryListItem(
                     transfer?.state == "receiving" -> "Downloading · ${"%.0f".format(transferPercent * 100)}%"
                     transfer?.state == "saving" -> "Saving file…"
                     transfer?.state == "paused" -> "Paused · ${"%.0f".format(transferPercent * 100)}% · tap to resume"
-                    transfer?.state == "interrupted" -> "Interrupted · ${"%.0f".format(transferPercent * 100)}% · tap to resume"
+                    transfer?.state == "interrupted" -> "Interrupted · ${
+                        "%.0f".format(
+                            transferPercent * 100
+                        )
+                    }% · tap to resume"
+
                     transfer?.state == "cancelled" -> "Download cancelled · tap to download again"
                     transfer?.state == "expired" -> "Offer expired"
                     item.fileDownloaded -> "Download finished"
