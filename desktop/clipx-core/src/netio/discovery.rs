@@ -252,9 +252,16 @@ async fn listen_for_devices(
                 };
 
                 if announce.fingerprint == identity.get_this_device_fingerprint() {
+                    tracing::trace!("discovery packet detected as a loopback, skipping the packet");
                     continue;
                 }
-                tracing::trace!(%src_addr, device_type = announce.device_type, "peer announcement decoded");
+                tracing::trace!(
+                    %src_addr, 
+                    device_type=?proto::DeviceType::try_from(announce.device_type),
+                    device_name=announce.device_name,
+                    peer_hello=?announce.hello,
+                    "peer announcement decoded"
+                );
                 if let Some(peer) = discovered_peer(announce, src_addr, &network_link_manager) {
                     let _ = observations_tx.send(DiscoveryObservation::Heard {
                         link: peer.peer_path.link_id.clone(),

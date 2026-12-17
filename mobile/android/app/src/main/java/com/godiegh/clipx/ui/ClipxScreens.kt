@@ -103,6 +103,8 @@ import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.filled.ChevronRight
@@ -332,7 +334,18 @@ fun DevicesScreen(
             }
 
             item {
-                GuidancePanel()
+                /*
+                * TODO: This feature needs review of the API used, or approach used.
+                * Someone can suggest otherwise, and provide the better approach that
+                * might achieve the intended behavior
+                */
+                GuidancePanel(scrollToBottom = suspend {
+                    // scroll to the end of the lazy-list, which scroll height might not be known
+                    // I tried to guard this so it happens when there is scrollableForward but
+                    // the value `listState.canScrollForeward` is false until delayed(100.milliseconds)
+                    // maybe because the UI has to adjust to that moment for it tp read.
+                    listState.animateScrollBy(Int.MAX_VALUE.toFloat())
+                })
             }
         }
     }
@@ -351,12 +364,20 @@ private fun GuidancePanel(
     onJoinNetwork: () -> Unit = {},
     onScanQrCode: () -> Unit = {},
     onStopSharing: () -> Unit = {},
+    scrollToBottom: suspend () -> Float = {0f}
 ) {
     val palette = LocalClipxPalette.current
     var expand by remember { mutableStateOf(false) }
     var turningWifiOn by remember { mutableStateOf(false) }
     var turningVpnOff by remember { mutableStateOf(false) }
     var stopSharing by remember { mutableStateOf(false) }
+
+    LaunchedEffect(expand) {
+        // do this only for shareNetwork panel
+        if (shareANetwork && expand) {
+            scrollToBottom()
+        }
+    }
 
     Column {
         if (!isWifiOn) {
