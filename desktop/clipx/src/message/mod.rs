@@ -190,6 +190,8 @@ pub mod types {
         pub can_enable_wifi: bool,
         pub can_start_group: bool,
         pub can_start_hotspot: bool,
+        /// The hotspot can be asked for the 5 GHz band right now.
+        pub can_choose_hotspot_band: bool,
         pub can_join_network: bool,
         /// The action in progress, or empty.
         pub busy: String,
@@ -251,6 +253,7 @@ pub mod types {
                 can_enable_wifi: r.can_enable_wifi,
                 can_start_group: r.can_start_group,
                 can_start_hotspot: r.can_start_hotspot,
+                can_choose_hotspot_band: r.can_choose_hotspot_band,
                 can_join_network: r.can_join_network,
                 busy: r.busy,
                 last_error: r.last_error,
@@ -400,11 +403,14 @@ pub trait IpcCmdBridge {
     /// `action` is `enable_wifi`, `start_group`, `start_hotspot`, `stop_group`
     /// or `join`. Returns
     /// once the core accepted or refused it; the outcome arrives as guidance.
+    /// `five_ghz` only matters for `start_hotspot`: it asks for the 5 GHz band
+    /// and is ignored unless the guidance says the band can be chosen.
     fn network_action(
         &mut self,
         action: String,
         ssid: Option<String>,
         passphrase: Option<String>,
+        five_ghz: bool,
     ) -> impl std::future::Future<Output = Result<(), String>> + Send;
     /// Tells the core whether the user can currently see the UI.
     fn set_ui_visible(
@@ -1013,6 +1019,7 @@ impl IpcCmdBridge for crate::ipc::non_blocking::Client {
         action: String,
         ssid: Option<String>,
         passphrase: Option<String>,
+        five_ghz: bool,
     ) -> Result<(), String> {
         use clipx::network_action_request::Action;
         let action = match action.as_str() {
@@ -1032,6 +1039,7 @@ impl IpcCmdBridge for crate::ipc::non_blocking::Client {
                     action: action as i32,
                     ssid: ssid.unwrap_or_default(),
                     passphrase: passphrase.unwrap_or_default(),
+                    prefer_5ghz: five_ghz,
                 },
             )),
         };

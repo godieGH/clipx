@@ -282,12 +282,14 @@ function App() {
     async (
       action: NetworkActionName,
       credentials?: { ssid: string; passphrase: string },
+      options?: { fiveGhz?: boolean },
     ) => {
       try {
         await invoke("network_action", {
           action,
           ssid: credentials?.ssid,
           passphrase: credentials?.passphrase,
+          fiveGhz: options?.fiveGhz,
         });
       } catch (e) {
         // Refused (not supported, another action running, ...).

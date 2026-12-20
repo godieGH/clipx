@@ -1070,7 +1070,11 @@ impl IpcService {
                         controller.request_action(NetworkAction::StopGroup).await
                     }
                     Ok(Action::StartHotspot) => {
-                        controller.request_action(NetworkAction::StartHotspot).await
+                        controller
+                            .request_action(NetworkAction::StartHotspot {
+                                prefer_5ghz: req.prefer_5ghz,
+                            })
+                            .await
                     }
                     Ok(Action::Join) => {
                         controller
@@ -1219,6 +1223,7 @@ fn guidance_to_ipc(guidance: NetworkGuidance) -> clipx::NetworkGuidanceResponse 
         can_enable_wifi: guidance.offers.can_enable_wifi,
         can_start_group: guidance.offers.can_start_group,
         can_start_hotspot: guidance.offers.can_start_hotspot,
+        can_choose_hotspot_band: guidance.offers.can_choose_hotspot_band,
         can_join_network: guidance.offers.can_join_network,
         links: guidance
             .links
@@ -1724,6 +1729,7 @@ mod socket_tests {
                 action: clipx::network_action_request::Action::EnableWifi as i32,
                 ssid: String::new(),
                 passphrase: String::new(),
+                prefer_5ghz: false,
             }),
         )
         .await;

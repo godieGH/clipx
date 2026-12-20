@@ -8,6 +8,8 @@ export interface Prefs {
   theme: ThemeChoice;
   accent: string;
   keepNotificationsOnTop: boolean;
+  /** Ask for the 5 GHz band when starting a hotspot, where the PC allows it. */
+  hotspot5ghz: boolean;
 }
 
 export const DEFAULT_ACCENT = "#396cd8";
@@ -25,6 +27,7 @@ const DEFAULTS: Prefs = {
   theme: "system",
   accent: DEFAULT_ACCENT,
   keepNotificationsOnTop: true,
+  hotspot5ghz: false,
 };
 
 export function loadPrefs(): Prefs {

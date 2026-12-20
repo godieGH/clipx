@@ -398,12 +398,16 @@ message NetworkGuidanceResponse {
   WifiFlow wifi_flow = 16;
   bool join_may_disconnect = 17;  // joining would replace the current Wi-Fi connection
   bool can_start_hotspot = 18;
+  // The hotspot can be asked for the 5 GHz band right now (Windows, when the
+  // adapter supports it for the current connection). Can change at any time.
+  bool can_choose_hotspot_band = 19;
 }
 message NetworkActionRequest {
   enum Action { ENABLE_WIFI = 0; START_GROUP = 1; STOP_GROUP = 2; JOIN = 3; START_HOTSPOT = 4; }
   Action action = 1;
   string ssid = 2;        // JOIN only
   string passphrase = 3;  // JOIN only
+  bool prefer_5ghz = 4;   // START_HOTSPOT only; ignored unless can_choose_hotspot_band
 }
 // `accepted` is false when the action was refused (unsupported, busy). The
 // outcome of an accepted action arrives as guidance changes.

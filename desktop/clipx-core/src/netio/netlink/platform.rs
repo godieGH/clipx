@@ -345,6 +345,10 @@ pub struct ProviderCapabilities {
     pub can_enable_wifi: bool,
     /// The provider can start a hotspot ([`ActivationRequest::StartHotspot`]).
     pub can_host_hotspot: bool,
+    /// The hotspot can be asked to use the 5 GHz band
+    /// ([`HotspotBand::FiveGhz`]). This can change while the program runs,
+    /// because it depends on the connection the hotspot would share.
+    pub can_choose_hotspot_band: bool,
     /// The provider can create a Wi-Fi Direct group
     /// ([`ActivationRequest::StartWifiDirectGroup`]).
     pub can_host_wifi_direct_group: bool,
@@ -361,7 +365,7 @@ impl ProviderCapabilities {
     pub fn supports(&self, request: &ActivationRequest) -> bool {
         match request {
             ActivationRequest::EnableWifi => self.can_enable_wifi,
-            ActivationRequest::StartHotspot => self.can_host_hotspot,
+            ActivationRequest::StartHotspot { .. } => self.can_host_hotspot,
             ActivationRequest::StartWifiDirectGroup => self.can_host_wifi_direct_group,
             ActivationRequest::JoinNetwork(_) => self.can_join_network,
             ActivationRequest::StartWifiDirectDiscovery
@@ -518,6 +522,18 @@ pub struct P2pSnapshot {
     pub incoming_requests: Vec<P2pIncomingRequest>,
 }
 
+/// Which Wi-Fi band a hotspot should use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum HotspotBand {
+    /// Let the system choose. This is what every hotspot did before the
+    /// band could be asked for, and it never changes the system's own setting.
+    #[default]
+    Auto,
+    /// Ask for 5 GHz. If the hotspot cannot use it, starting fails with an
+    /// error instead of quietly using another band.
+    FiveGhz,
+}
+
 /// A request to create, enable, or join a network, passed to
 /// [`NetworkLinkProvider::activate`].
 ///
@@ -531,8 +547,11 @@ pub struct P2pSnapshot {
 pub enum ActivationRequest {
     /// Turn Wi-Fi on.
     EnableWifi,
-    /// Start a hotspot hosted by this device.
-    StartHotspot,
+    /// Start a hotspot hosted by this device. `band` is a preference that
+    /// only a provider reporting
+    /// [`can_choose_hotspot_band`](ProviderCapabilities::can_choose_hotspot_band)
+    /// honors; the others ignore it.
+    StartHotspot { band: HotspotBand },
     /// Create a Wi-Fi Direct group with this device as the group owner,
     /// exposed to other devices as a legacy access point.
     StartWifiDirectGroup,
@@ -552,7 +571,7 @@ impl ActivationRequest {
     pub fn kind_name(&self) -> &'static str {
         match self {
             ActivationRequest::EnableWifi => "enable Wi-Fi",
-            ActivationRequest::StartHotspot => "start hotspot",
+            ActivationRequest::StartHotspot { .. } => "start hotspot",
             ActivationRequest::StartWifiDirectGroup => "start Wi-Fi Direct group",
             ActivationRequest::JoinNetwork(_) => "join network",
             ActivationRequest::StartWifiDirectDiscovery => "start Wi-Fi Direct discovery",

@@ -217,6 +217,7 @@ impl MobileNetwork for NetworkPlatformAdapter {
             reports_metrics: c.reports_metrics,
             can_enable_wifi: c.can_enable_wifi,
             can_host_hotspot: c.can_host_hotspot,
+            can_choose_hotspot_band: false,
             can_host_wifi_direct_group: c.can_host_wifi_direct_group,
             can_join_network: c.can_join_network,
             can_wifi_direct_p2p: c.can_wifi_direct_p2p,
@@ -335,7 +336,9 @@ fn link_from_ffi(link: MobileNetworkLink) -> PlatformLink {
 fn request_to_ffi(request: &ActivationRequest) -> Option<MobileActivationRequest> {
     Some(match request {
         ActivationRequest::EnableWifi => MobileActivationRequest::EnableWifi,
-        ActivationRequest::StartHotspot => MobileActivationRequest::StartHotspot,
+        // The band preference is desktop-only: a phone's local-only hotspot
+        // does not take one.
+        ActivationRequest::StartHotspot { .. } => MobileActivationRequest::StartHotspot,
         ActivationRequest::StartWifiDirectGroup => MobileActivationRequest::StartWifiDirectGroup,
         ActivationRequest::JoinNetwork(JoinCredentials { ssid, passphrase }) => {
             MobileActivationRequest::JoinNetwork {

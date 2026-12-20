@@ -132,6 +132,8 @@ export type NetworkGuidance = {
   canEnableWifi: boolean;
   canStartGroup: boolean;
   canStartHotspot: boolean;
+  /** The hotspot can be asked for the 5 GHz band right now. */
+  canChooseHotspotBand: boolean;
   canJoinNetwork: boolean;
   /** The action in progress, or "". */
   busy: "" | NetworkActionName;

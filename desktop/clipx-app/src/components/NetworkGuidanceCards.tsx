@@ -3,9 +3,14 @@ import { QRCodeSVG } from "qrcode.react";
 import { ChevronDown, ChevronRight, CircleCheck, Info } from "lucide-react";
 import type { NetworkActionName, NetworkGuidance } from "../types";
 import { QrScanner } from "./QrScanner";
+import { Toggle } from "../settings/controls";
+import { loadPrefs, savePrefs } from "../settings/prefs";
 import { wifiQrPayload } from "./wifiQr";
 
 type Credentials = { ssid: string; passphrase: string };
+
+/** Extra choices for an action. `fiveGhz` only matters for `start_hotspot`. */
+export type ActionOptions = { fiveGhz?: boolean };
 
 type Props = {
   guidance: NetworkGuidance;
@@ -13,6 +18,7 @@ type Props = {
   onAction: (
     action: NetworkActionName,
     credentials?: Credentials,
+    options?: ActionOptions,
   ) => Promise<void>;
 };
 
@@ -114,6 +120,9 @@ export function NetworkGuidanceCards({ guidance, onAction }: Props) {
   const [ssid, setSsid] = useState("");
   const [passphrase, setPassphrase] = useState("");
   const [pendingJoin, setPendingJoin] = useState<Credentials | null>(null);
+  // Remembered between runs. It only takes effect while the core says the
+  // band can be chosen, so a stale "on" never asks for what is not offered.
+  const [wantFiveGhz, setWantFiveGhz] = useState(() => loadPrefs().hotspot5ghz);
 
   useEffect(() => {
     if (guidance.wifiRadio === "off") setWifiArmed(true);
@@ -132,10 +141,19 @@ export function NetworkGuidanceCards({ guidance, onAction }: Props) {
   }, [guidance.busy, guidance.lastError]);
 
   const busy = guidance.busy !== "";
-  const run = (action: NetworkActionName, credentials?: Credentials) => {
+  const run = (
+    action: NetworkActionName,
+    credentials?: Credentials,
+    options?: ActionOptions,
+  ) => {
     // Refusals are shown through the toast by the caller.
-    void onAction(action, credentials);
+    void onAction(action, credentials, options);
   };
+
+  // The 5 GHz choice belongs to the Hotspot button, so it appears only when
+  // that button does and the PC can use the band for the current connection.
+  const bandChoice = guidance.canStartHotspot && guidance.canChooseHotspotBand;
+  const fiveGhz = bandChoice && wantFiveGhz;
 
   /** Joins, after asking if that would cut the current connection. */
   const requestJoin = (credentials: Credentials) => {
@@ -287,6 +305,24 @@ export function NetworkGuidanceCards({ guidance, onAction }: Props) {
                 </div>
               </>
             ) : canShare ? (
+              <>
+                {bandChoice && (
+                  <Row
+                    title="Require 5 GHz for Hotspot"
+                    hint="Faster. The other device needs 5 GHz Wi-Fi too. Only the Hotspot button uses it."
+                    trailing={
+                      <Toggle
+                        label="Use 5 GHz for Hotspot"
+                        on={wantFiveGhz}
+                        disabled={busy}
+                        onChange={(on) => {
+                          setWantFiveGhz(on);
+                          savePrefs({ hotspot5ghz: on });
+                        }}
+                      />
+                    }
+                  />
+                )}
               <div className="guidance-actions">
                 {guidance.canStartGroup && (
                   <button
@@ -310,8 +346,14 @@ export function NetworkGuidanceCards({ guidance, onAction }: Props) {
                   <button
                     className="device-action"
                     disabled={busy}
-                    title="Shares your current connection. It can be faster, and it needs a connected network."
-                    onClick={() => run("start_hotspot")}
+                    title={
+                      fiveGhz
+                        ? "Shares your current connection on the 5 GHz band. It needs a connected network."
+                        : "Shares your current connection. It can be faster, and it needs a connected network."
+                    }
+                    onClick={() =>
+                      run("start_hotspot", undefined, { fiveGhz })
+                    }
                   >
                     {guidance.busy === "start_hotspot" ? (
                       <>
@@ -319,12 +361,15 @@ export function NetworkGuidanceCards({ guidance, onAction }: Props) {
                       </>
                     ) : onlyOneKind ? (
                       "Create network"
+                    ) : fiveGhz ? (
+                      "Hotspot (5 GHz)"
                     ) : (
                       "Hotspot"
                     )}
                   </button>
                 )}
               </div>
+              </>
             ) : (
               <p className="guidance-hint">
                 This device cannot share a network.

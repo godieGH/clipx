@@ -647,20 +647,22 @@ async fn get_network_guidance(
     state.ipc.lock().await.get_network_guidance().await
 }
 
-/// `action` is `enable_wifi`, `start_group`, `stop_group` or `join`. Returns
-/// once the core accepted or refused it; the outcome arrives as guidance.
+/// `action` is `enable_wifi`, `start_group`, `start_hotspot`, `stop_group` or
+/// `join`. Returns once the core accepted or refused it; the outcome arrives
+/// as guidance. `five_ghz` only matters for `start_hotspot`.
 #[tauri::command]
 async fn network_action(
     state: State<'_, AppState>,
     action: String,
     ssid: Option<String>,
     passphrase: Option<String>,
+    five_ghz: Option<bool>,
 ) -> Result<(), String> {
     state
         .ipc
         .lock()
         .await
-        .network_action(action, ssid, passphrase)
+        .network_action(action, ssid, passphrase, five_ghz.unwrap_or(false))
         .await
 }
 

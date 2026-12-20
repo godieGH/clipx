@@ -1335,7 +1335,9 @@ mod tests {
         assert_eq!(manager.link_for_addr("172.16.0.1".parse().unwrap()), None);
 
         let error = manager
-            .activate(ActivationRequest::StartHotspot)
+            .activate(ActivationRequest::StartHotspot {
+                band: platform::HotspotBand::Auto,
+            })
             .await
             .unwrap_err();
         assert!(matches!(error, NetlinkError::Unsupported(_)));
@@ -1585,7 +1587,9 @@ mod tests {
 
         // A request the provider does not declare is unsupported, not blocked.
         let error = manager
-            .activate(ActivationRequest::StartHotspot)
+            .activate(ActivationRequest::StartHotspot {
+                band: platform::HotspotBand::Auto,
+            })
             .await
             .unwrap_err();
         assert!(matches!(error, NetlinkError::Unsupported(_)));

@@ -936,7 +936,7 @@ impl BridgeService {
         let action = match action.as_str() {
             "enable_wifi" => NetworkAction::EnableWifi,
             "start_group" => NetworkAction::StartGroup,
-            "start_hotspot" => NetworkAction::StartHotspot,
+            "start_hotspot" => NetworkAction::StartHotspot { prefer_5ghz: false },
             "stop_group" => NetworkAction::StopGroup,
             "join" => NetworkAction::Join {
                 ssid: ssid.unwrap_or_default(),

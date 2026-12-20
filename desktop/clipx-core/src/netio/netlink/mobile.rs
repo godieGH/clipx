@@ -417,7 +417,9 @@ mod tests {
         );
         assert!(
             !provider
-                .activation_support(&ActivationRequest::StartHotspot)
+                .activation_support(&ActivationRequest::StartHotspot {
+                    band: crate::netio::netlink::platform::HotspotBand::Auto,
+                })
                 .is_supported()
         );
         provider.detach();

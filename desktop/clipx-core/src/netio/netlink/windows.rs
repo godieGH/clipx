@@ -129,7 +129,7 @@ use ::windows::{
         },
         NetworkOperators::{
             NetworkOperatorTetheringManager, TetheringCapability, TetheringOperationStatus,
-            TetheringOperationalState,
+            TetheringOperationalState, TetheringWiFiBand,
         },
     },
     Security::Credentials::PasswordCredential,
@@ -157,9 +157,9 @@ use tokio_util::sync::CancellationToken;
 use super::{
     LinkAddress, LinkId, LinkKind, LinkMetrics, LinkState, NetworkRole,
     platform::{
-        ActivationOutcome, ActivationRequest, JoinCredentials, NetworkChange, NetworkLinkProvider,
-        P2pIncomingRequest, P2pPeer, P2pPeerId, P2pRequestId, P2pSnapshot, PlatformLink,
-        PlatformNetworkError, ProviderCapabilities, WifiRadioState,
+        ActivationOutcome, ActivationRequest, HotspotBand, JoinCredentials, NetworkChange,
+        NetworkLinkProvider, P2pIncomingRequest, P2pPeer, P2pPeerId, P2pRequestId, P2pSnapshot,
+        PlatformLink, PlatformNetworkError, ProviderCapabilities, WifiRadioState,
     },
 };
 
@@ -975,7 +975,7 @@ impl Drop for Subscriptions {
 enum Activation {
     /// Wi-Fi radios this provider turned on (to turn them off again).
     WifiRadios(Vec<Agile<Radio>>),
-    Hotspot(Agile<NetworkOperatorTetheringManager>),
+    Hotspot(HotspotHold),
     LegacyGroup(LegacyGroup),
     /// A Wi-Fi network this provider connected to.
     Joined(Agile<WiFiAdapter>),
@@ -1060,6 +1060,10 @@ struct Hardware {
     /// Windows created Wi-Fi Direct virtual adapters, which it only does
     /// when the Wi-Fi driver supports Wi-Fi Direct.
     wifi_direct: AtomicBool,
+    /// Windows allows the hotspot to be set to 5 GHz for the connection it
+    /// would share right now. Unlike the flags above this depends on the
+    /// current connection, so `get_links` re-reads it on every change.
+    hotspot_band: AtomicBool,
 }
 
 impl Hardware {
@@ -1221,6 +1225,111 @@ struct HotspotStart {
     credentials: Option<JoinCredentials>,
     /// `false` if the hotspot was already on.
     started: bool,
+    /// Asking for 5 GHz changes the band Windows saves for its hotspot. This
+    /// is the band that was saved before, to put back when ClipX stops the
+    /// hotspot. `None` when nothing was changed.
+    restore_band: Option<TetheringWiFiBand>,
+}
+
+/// A hotspot ClipX started, and what to undo when it stops.
+struct HotspotHold {
+    manager: Agile<NetworkOperatorTetheringManager>,
+    restore_band: Option<TetheringWiFiBand>,
+}
+
+const NO_5GHZ: &str = "this Wi-Fi adapter can't host a 5 GHz hotspot while connected to the current network. \
+Turn off the 5 GHz option to use the default band";
+
+/// Whether the hotspot can be set to 5 GHz for the connection it would share.
+///
+/// The band calls exist from Windows 10 version 2004. On an older build the
+/// call fails and this is `false`, so no version check is needed. Any failure
+/// along the way also means `false`: the option is simply not offered.
+fn probe_hotspot_5ghz(require_wlan: bool) -> bool {
+    let Ok(profile) = NetworkInformation::GetInternetConnectionProfile() else {
+        return false;
+    };
+    match profile.GetNetworkConnectivityLevel() {
+        Ok(level) if level != NetworkConnectivityLevel::None => {}
+        _ => return false,
+    }
+    if require_wlan && !profile.IsWlanConnectionProfile().unwrap_or(false) {
+        return false;
+    }
+    match NetworkOperatorTetheringManager::GetTetheringCapabilityFromConnectionProfile(&profile) {
+        Ok(capability) if capability == TetheringCapability::Enabled => {}
+        _ => return false,
+    }
+    let Ok(manager) = NetworkOperatorTetheringManager::CreateFromConnectionProfile(&profile) else {
+        return false;
+    };
+    let Ok(config) = manager.GetCurrentAccessPointConfiguration() else {
+        return false;
+    };
+    config
+        .IsBandSupported(TetheringWiFiBand::FiveGigahertz)
+        .unwrap_or(false)
+}
+
+/// Saves 5 GHz as the hotspot band. Returns the band that was saved before,
+/// or `None` if it was already 5 GHz and nothing changed.
+fn select_5ghz(
+    manager: &NetworkOperatorTetheringManager,
+) -> Result<Option<TetheringWiFiBand>, Error> {
+    let config = manager
+        .GetCurrentAccessPointConfiguration()
+        .ctx("reading the hotspot settings")?;
+    if !config
+        .IsBandSupported(TetheringWiFiBand::FiveGigahertz)
+        .unwrap_or(false)
+    {
+        return Err(Error::new(format!(
+            "can't start a 5 GHz hotspot: {NO_5GHZ}"
+        )));
+    }
+    let previous = config.Band().ctx("reading the hotspot band")?;
+    if previous == TetheringWiFiBand::FiveGigahertz {
+        return Ok(None);
+    }
+    config
+        .SetBand(TetheringWiFiBand::FiveGigahertz)
+        .ctx("choosing the 5 GHz band")?;
+    manager
+        .ConfigureAccessPointAsync(&config)
+        .ctx("choosing the 5 GHz band")?
+        .join()
+        .ctx("choosing the 5 GHz band")?;
+    Ok(Some(previous))
+}
+
+/// Puts a hotspot band saved by [`select_5ghz`] back. Best effort: the
+/// hotspot is already stopped by now, so a failure is only logged.
+fn restore_hotspot_band(manager: &NetworkOperatorTetheringManager, previous: TetheringWiFiBand) {
+    let outcome = (|| -> ::windows::core::Result<()> {
+        let config = manager.GetCurrentAccessPointConfiguration()?;
+        config.SetBand(previous)?;
+        manager.ConfigureAccessPointAsync(&config)?.join()
+    })();
+    if let Err(error) = outcome {
+        tracing::debug!(%error, "could not put the saved hotspot band back");
+    }
+}
+
+fn stop_hotspot(manager: &NetworkOperatorTetheringManager) -> Result<(), Error> {
+    let result = manager
+        .StopTetheringAsync()
+        .ctx("stopping the hotspot")?
+        .join()
+        .ctx("stopping the hotspot")?;
+    let status = result.Status().ctx("reading the hotspot result")?;
+    if status == TetheringOperationStatus::Success {
+        Ok(())
+    } else {
+        Err(Error::new(format!(
+            "Windows could not stop the hotspot: {}",
+            describe_tethering_status(status.0)
+        )))
+    }
 }
 
 const NO_UPSTREAM: &str = "can't start a hotspot: this PC has no connected network. \
@@ -1260,7 +1369,7 @@ fn read_hotspot_credentials(manager: &NetworkOperatorTetheringManager) -> Option
     })
 }
 
-fn start_hotspot_blocking(require_wlan: bool) -> Result<HotspotStart, Error> {
+fn start_hotspot_blocking(require_wlan: bool, band: HotspotBand) -> Result<HotspotStart, Error> {
     let profile =
         NetworkInformation::GetInternetConnectionProfile().map_err(|_| Error::new(NO_UPSTREAM))?;
     let level = profile
@@ -1298,11 +1407,27 @@ fn start_hotspot_blocking(require_wlan: bool) -> Result<HotspotStart, Error> {
         .TetheringOperationalState()
         .ctx("reading the hotspot state")?;
 
+    let wants_5ghz = band == HotspotBand::FiveGhz;
     if state == TetheringOperationalState::On {
+        // A running hotspot's band can't be changed from here. Reusing it
+        // would hand back a 2.4 GHz network to someone who asked for 5 GHz.
+        if wants_5ghz {
+            let on_5ghz = manager
+                .GetCurrentAccessPointConfiguration()
+                .and_then(|config| config.Band())
+                .map(|band| band == TetheringWiFiBand::FiveGigahertz)
+                .unwrap_or(false);
+            if !on_5ghz {
+                return Err(Error::new(
+                    "the hotspot is already on, and not set to 5 GHz. Turn it off in Windows settings, then start it again here",
+                ));
+            }
+        }
         return Ok(HotspotStart {
             manager: Agile(manager),
             credentials,
             started: false,
+            restore_band: None,
         });
     }
     if state == TetheringOperationalState::InTransition {
@@ -1311,13 +1436,32 @@ fn start_hotspot_blocking(require_wlan: bool) -> Result<HotspotStart, Error> {
         ));
     }
 
-    let result = manager
+    let restore_band = if wants_5ghz {
+        select_5ghz(&manager)?
+    } else {
+        None
+    };
+    // From here on a failure must put the saved band back.
+    let put_back = |manager: &NetworkOperatorTetheringManager| {
+        if let Some(previous) = restore_band {
+            restore_hotspot_band(manager, previous);
+        }
+    };
+
+    let result = match manager
         .StartTetheringAsync()
-        .ctx("starting the hotspot")?
-        .join()
-        .ctx("starting the hotspot")?;
+        .ctx("starting the hotspot")
+        .and_then(|op| op.join().ctx("starting the hotspot"))
+    {
+        Ok(result) => result,
+        Err(error) => {
+            put_back(&manager);
+            return Err(error);
+        }
+    };
     let status = result.Status().ctx("reading the hotspot result")?;
     if status != TetheringOperationStatus::Success {
+        put_back(&manager);
         let detail = result
             .AdditionalErrorMessage()
             .map(|m| m.to_string())
@@ -1336,6 +1480,7 @@ fn start_hotspot_blocking(require_wlan: bool) -> Result<HotspotStart, Error> {
         manager: Agile(manager),
         credentials,
         started: true,
+        restore_band,
     })
 }
 
@@ -1665,22 +1810,14 @@ fn teardown(activation: Activation, p2p: &P2pShared) -> Result<(), Error> {
             }
             first_error.map_or(Ok(()), Err)
         }
-        Activation::Hotspot(manager) => {
-            let result = manager
-                .get()
-                .StopTetheringAsync()
-                .ctx("stopping the hotspot")?
-                .join()
-                .ctx("stopping the hotspot")?;
-            let status = result.Status().ctx("reading the hotspot result")?;
-            if status == TetheringOperationStatus::Success {
-                Ok(())
-            } else {
-                Err(Error::new(format!(
-                    "Windows could not stop the hotspot: {}",
-                    describe_tethering_status(status.0)
-                )))
+        Activation::Hotspot(hold) => {
+            let outcome = stop_hotspot(hold.manager.get());
+            // Put back the band Windows had saved, whether or not stopping
+            // reported success: the choice was only meant for this session.
+            if let Some(previous) = hold.restore_band {
+                restore_hotspot_band(hold.manager.get(), previous);
             }
+            outcome
         }
         Activation::LegacyGroup(group) => {
             let _ = group.publisher.get().RemoveStatusChanged(group.token);
@@ -2073,13 +2210,18 @@ impl WindowsLinkProvider {
         })
     }
 
-    async fn start_hotspot(&self) -> Result<ActivationOutcome, Error> {
+    async fn start_hotspot(&self, band: HotspotBand) -> Result<ActivationOutcome, Error> {
         let require_wlan = self.inner.options.hotspot_requires_wlan_upstream;
-        let start = blocking(move || start_hotspot_blocking(require_wlan)).await?;
+        let start = blocking(move || start_hotspot_blocking(require_wlan, band)).await?;
         let handle = self.inner.new_handle("hotspot");
         if start.started {
-            self.inner
-                .insert(&handle, Activation::Hotspot(start.manager));
+            self.inner.insert(
+                &handle,
+                Activation::Hotspot(HotspotHold {
+                    manager: start.manager,
+                    restore_band: start.restore_band,
+                }),
+            );
         }
         Ok(ActivationOutcome {
             handle,
@@ -2214,6 +2356,10 @@ impl NetworkLinkProvider for WindowsLinkProvider {
         blocking(move || {
             let adapters = read_adapters()?;
             inner.hardware.update(&adapters);
+            inner.hardware.hotspot_band.store(
+                probe_hotspot_5ghz(inner.options.hotspot_requires_wlan_upstream),
+                Ordering::Relaxed,
+            );
             let activity = inner.activity();
             let extras = read_profile_info();
             Ok(adapters
@@ -2289,6 +2435,8 @@ impl NetworkLinkProvider for WindowsLinkProvider {
             // Whether an upstream connection exists is checked when the
             // hotspot is requested, with a clear error.
             can_host_hotspot: wifi,
+            can_choose_hotspot_band: wifi
+                && self.inner.hardware.hotspot_band.load(Ordering::Relaxed),
             can_host_wifi_direct_group: wifi_direct,
             can_join_network: wifi,
             can_wifi_direct_p2p: wifi_direct,
@@ -2305,7 +2453,7 @@ impl NetworkLinkProvider for WindowsLinkProvider {
     /// | Request | Behavior | `credentials` | `changed_system` is `false` when |
     /// |---|---|---|---|
     /// | `EnableWifi` | Turns on every Wi-Fi radio that is off | `None` | all radios were already on |
-    /// | `StartHotspot` | Starts Windows' mobile hotspot on the current default connection | the hotspot's SSID and password, `None` if unreadable | the hotspot was already on |
+    /// | `StartHotspot` | Starts Windows' mobile hotspot on the current default connection. With `HotspotBand::FiveGhz` it first saves 5 GHz as the hotspot band (put back when ClipX stops it), and fails rather than use another band | the hotspot's SSID and password, `None` if unreadable | the hotspot was already on |
     /// | `StartWifiDirectGroup` | Starts a legacy access point with a random SSID (`DIRECT-cw-xxxxxxxx`) and a random 20-character password. Waits up to 5 seconds for it to start | the generated pair | never |
     /// | `JoinNetwork` | Connects the first Wi-Fi adapter to the given network, with manual reconnection so it does not rejoin on every start | `None` | already connected to that SSID |
     /// | `StartWifiDirectDiscovery` | Advertises this PC, listens for requests, and rescans nearby devices every `p2p_scan_interval` | `None` | never |
@@ -2326,7 +2474,7 @@ impl NetworkLinkProvider for WindowsLinkProvider {
     ) -> Result<ActivationOutcome, PlatformNetworkError> {
         match request {
             ActivationRequest::EnableWifi => self.enable_wifi().await,
-            ActivationRequest::StartHotspot => self.start_hotspot().await,
+            ActivationRequest::StartHotspot { band } => self.start_hotspot(band).await,
             ActivationRequest::StartWifiDirectGroup => self.start_legacy_group().await,
             ActivationRequest::JoinNetwork(credentials) => self.join_network(credentials).await,
             ActivationRequest::StartWifiDirectDiscovery => self.start_p2p_discovery().await,
@@ -2371,7 +2519,8 @@ impl NetworkLinkProvider for WindowsLinkProvider {
         blocking(move || {
             let active = lock(&inner.active);
             let alive = match active.get(&handle) {
-                Some(Activation::Hotspot(manager)) => manager
+                Some(Activation::Hotspot(hold)) => hold
+                    .manager
                     .get()
                     .TetheringOperationalState()
                     .ok()

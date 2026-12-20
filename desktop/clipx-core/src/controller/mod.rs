@@ -62,7 +62,7 @@ use tokio::task::JoinHandle;
 
 use crate::netio::discovery::DiscoveryObservation;
 use crate::netio::netlink::platform::{
-    ActivationRequest, JoinCredentials, SupportStatus, WifiRadioState,
+    ActivationRequest, HotspotBand, JoinCredentials, SupportStatus, WifiRadioState,
 };
 use crate::netio::netlink::{LinkId, LinkKind, LinkReadiness, NetworkLink, NetworkLinkManager};
 use crate::platform::CoreEvent;
@@ -221,7 +221,10 @@ pub enum NetworkAction {
     StartGroup,
     /// Share a hotspot. What it needs differs by platform (Windows wants a
     /// connected network to share), and the provider says so if it cannot.
-    StartHotspot,
+    /// `prefer_5ghz` asks for the 5 GHz band; it is honored only where
+    /// [`Offers::can_choose_hotspot_band`] is true, and the hotspot fails
+    /// to start rather than quietly using another band.
+    StartHotspot { prefer_5ghz: bool },
     /// Stop the network ClipX is sharing, whichever kind it is.
     StopGroup,
     /// Join a network with the given credentials.
@@ -233,7 +236,7 @@ impl NetworkAction {
         match self {
             NetworkAction::EnableWifi => ActionKind::EnableWifi,
             NetworkAction::StartGroup => ActionKind::StartGroup,
-            NetworkAction::StartHotspot => ActionKind::StartHotspot,
+            NetworkAction::StartHotspot { .. } => ActionKind::StartHotspot,
             NetworkAction::StopGroup => ActionKind::StopGroup,
             NetworkAction::Join { .. } => ActionKind::Join,
         }
@@ -256,6 +259,9 @@ pub struct Offers {
     pub can_start_group: bool,
     /// Share a hotspot.
     pub can_start_hotspot: bool,
+    /// The hotspot can be asked for the 5 GHz band right now. Unlike the
+    /// other offers this can change with the connection being shared.
+    pub can_choose_hotspot_band: bool,
     pub can_join_network: bool,
 }
 
@@ -693,6 +699,8 @@ async fn run(
             can_enable_wifi: capabilities.can_enable_wifi,
             can_start_group: capabilities.can_host_wifi_direct_group,
             can_start_hotspot: capabilities.can_host_hotspot,
+            can_choose_hotspot_band: capabilities.can_host_hotspot
+                && capabilities.can_choose_hotspot_band,
             can_join_network: capabilities.can_join_network,
         };
         let radio = manager.wifi_radio_state().await;
@@ -814,14 +822,32 @@ fn start_action(
 
     let request = match action {
         NetworkAction::EnableWifi => ActivationRequest::EnableWifi,
-        NetworkAction::StartGroup | NetworkAction::StartHotspot => {
+        NetworkAction::StartGroup | NetworkAction::StartHotspot { .. } => {
             if state.hosting_handle().is_some() {
                 return Err("Clipx is already sharing a network.".to_string());
             }
             if matches!(action, NetworkAction::StartGroup) {
                 ActivationRequest::StartWifiDirectGroup
             } else {
-                ActivationRequest::StartHotspot
+                // A 5 GHz request the provider can't honor is refused, not
+                // downgraded: the user chose the band on purpose. The UI only
+                // sends it while the band is offered, so this means the
+                // connection changed since.
+                let wants_5ghz =
+                    matches!(action, NetworkAction::StartHotspot { prefer_5ghz: true });
+                if wants_5ghz && !manager.capabilities().can_choose_hotspot_band {
+                    return Err(
+                        "The 5 GHz band isn't available for the current connection. Turn off the 5 GHz option, or try again."
+                            .to_string(),
+                    );
+                }
+                ActivationRequest::StartHotspot {
+                    band: if wants_5ghz {
+                        HotspotBand::FiveGhz
+                    } else {
+                        HotspotBand::Auto
+                    },
+                }
             }
         }
         NetworkAction::Join { ssid, passphrase } => {
@@ -933,6 +959,7 @@ mod tests {
         can_enable_wifi: true,
         can_start_group: true,
         can_start_hotspot: true,
+        can_choose_hotspot_band: false,
         can_join_network: true,
     };
 
