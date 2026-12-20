@@ -156,6 +156,22 @@ pub trait NetworkLinkProvider: Send + Sync {
         link_id: &LinkId,
     ) -> Result<(), PlatformNetworkError>;
 
+    /// Whether a socket must be bound to a link for its traffic to use it.
+    ///
+    /// On Android a network the app joined for itself (a hotspot or a
+    /// Wi-Fi Direct group hosted by another device) is not the default
+    /// network. A socket that is not bound to it goes out over the default
+    /// network instead, so connections cannot be started toward peers on that
+    /// link, even though connections the peer starts still work. Providers
+    /// for such platforms return `true`, and the transport and discovery then
+    /// bind their outgoing sockets with [`bind_socket`](Self::bind_socket).
+    ///
+    /// Desktop platforms route by address and return `false` (the default),
+    /// which leaves their sockets untouched.
+    fn requires_socket_binding(&self) -> bool {
+        false
+    }
+
     /// Returns the optional operations this provider supports.
     ///
     /// Capabilities differ between platforms and OS versions. They say

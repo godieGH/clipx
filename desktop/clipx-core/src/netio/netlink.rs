@@ -79,7 +79,7 @@
 use std::{
     collections::HashSet,
     fmt,
-    net::IpAddr,
+    net::{IpAddr, SocketAddr},
     sync::{Arc, Mutex, MutexGuard, RwLock},
     time::Duration,
 };
@@ -96,6 +96,7 @@ use platform::{
     ActivationOutcome, ActivationRequest, ActivationSupport, NetworkLinkProvider, P2pSnapshot,
     PlatformLink, PlatformNetworkError, ProviderCapabilities, SupportStatus, WifiRadioState,
 };
+use socket2::{SockAddr, Socket};
 use tokio::sync::{broadcast, watch};
 use tokio::task::JoinHandle;
 
@@ -984,6 +985,71 @@ impl NetworkLinkManager {
             .map(|l| l.id)
     }
 
+    /// Whether outgoing sockets must be bound to a link (see
+    /// [`NetworkLinkProvider::requires_socket_binding`]).
+    pub fn requires_socket_binding(&self) -> bool {
+        self.inner.provider.requires_socket_binding()
+    }
+
+    /// Binds `socket` to the link `link_id`, so its traffic leaves through it.
+    ///
+    /// The platform's own binding is tried first. A link the platform has no
+    /// network for (a hotspot this device hosts, a Wi-Fi Direct interface)
+    /// cannot be bound that way, so the socket is bound to the link's own
+    /// address instead, which makes the system route it through that link.
+    ///
+    /// # Errors
+    ///
+    /// Returns the platform's error if neither way worked.
+    pub async fn bind_socket_to_link(
+        &self,
+        socket: &Socket,
+        link_id: &LinkId,
+    ) -> Result<(), PlatformNetworkError> {
+        let platform_error = match self.inner.provider.bind_socket(socket, link_id).await {
+            Ok(()) => return Ok(()),
+            Err(error) => error,
+        };
+        let Some(local) = self.local_addr_for(link_id) else {
+            return Err(platform_error);
+        };
+        socket
+            .bind(&SockAddr::from(SocketAddr::new(local, 0)))
+            .map_err(|bind_error| {
+                PlatformNetworkError::new(format!(
+                    "{}; binding to {local} also failed: {bind_error}",
+                    platform_error.0
+                ))
+            })
+    }
+
+    /// Binds `socket` to the link that reaches `peer`, if the platform needs
+    /// that (see [`requires_socket_binding`](Self::requires_socket_binding)).
+    ///
+    /// Returns `Ok(true)` when the socket was bound, and `Ok(false)` when
+    /// nothing had to be done: the platform routes by address, or no known
+    /// link contains `peer`, so the system picks the route as before.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PlatformNetworkError`] if a link was found but the socket
+    /// could not be bound to it. Callers should fall back to an unbound
+    /// socket rather than give up.
+    pub async fn bind_socket_to_peer(
+        &self,
+        socket: &Socket,
+        peer: IpAddr,
+    ) -> Result<bool, PlatformNetworkError> {
+        if !self.requires_socket_binding() {
+            return Ok(false);
+        }
+        let Some(link_id) = self.link_for_addr(peer) else {
+            return Ok(false);
+        };
+        self.bind_socket_to_link(socket, &link_id).await?;
+        Ok(true)
+    }
+
     /// Returns the local address to bind a socket to so that traffic leaves
     /// through link `id`.
     ///
@@ -1268,6 +1334,129 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(error, NetlinkError::Unsupported(_)));
+    }
+
+    /// A provider like a phone's: sockets must be bound to a link, and it
+    /// records which links it was asked to bind.
+    struct BindingProvider {
+        links: Vec<PlatformLink>,
+        bound: Mutex<Vec<String>>,
+        refuse: bool,
+        changed: watch::Sender<NetworkChange>,
+    }
+
+    impl BindingProvider {
+        fn new(links: Vec<PlatformLink>, refuse: bool) -> Arc<Self> {
+            let (changed, _) = watch::channel(NetworkChange::Initial);
+            Arc::new(Self {
+                links,
+                bound: Mutex::new(Vec::new()),
+                refuse,
+                changed,
+            })
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl NetworkLinkProvider for BindingProvider {
+        async fn get_links(&self) -> Result<Vec<PlatformLink>, PlatformNetworkError> {
+            Ok(self.links.clone())
+        }
+
+        fn watch(&self) -> watch::Receiver<NetworkChange> {
+            self.changed.subscribe()
+        }
+
+        fn requires_socket_binding(&self) -> bool {
+            true
+        }
+
+        async fn bind_socket(
+            &self,
+            _socket: &socket2::Socket,
+            link_id: &LinkId,
+        ) -> Result<(), PlatformNetworkError> {
+            self.bound.lock().unwrap().push(link_id.0.clone());
+            if self.refuse {
+                Err(PlatformNetworkError::new("not an Android network"))
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    fn tcp_socket() -> socket2::Socket {
+        socket2::Socket::new(
+            socket2::Domain::IPV4,
+            socket2::Type::STREAM,
+            Some(socket2::Protocol::TCP),
+        )
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_peer_is_bound_to_the_link_that_reaches_it() {
+        let provider = BindingProvider::new(
+            vec![
+                link("wlan0", LinkState::Up, &[("192.168.0.101", 24)]),
+                link("wlan1", LinkState::Up, &[("192.168.137.50", 24)]),
+            ],
+            false,
+        );
+        let manager = NetworkLinkManager::new(provider.clone());
+        manager.refresh().await;
+        assert!(manager.requires_socket_binding());
+
+        let socket = tcp_socket();
+        assert_eq!(
+            manager
+                .bind_socket_to_peer(&socket, "192.168.137.1".parse().unwrap())
+                .await,
+            Ok(true)
+        );
+        assert_eq!(provider.bound.lock().unwrap().as_slice(), ["wlan1"]);
+
+        // A peer on no known link is left to the system's own routing.
+        assert_eq!(
+            manager
+                .bind_socket_to_peer(&socket, "172.16.5.5".parse().unwrap())
+                .await,
+            Ok(false)
+        );
+        assert_eq!(provider.bound.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_link_the_platform_cannot_bind_falls_back_to_its_address() {
+        let provider = BindingProvider::new(
+            vec![link("ap0", LinkState::Up, &[("10.255.255.1", 24)])],
+            true,
+        );
+        let manager = NetworkLinkManager::new(provider.clone());
+        manager.refresh().await;
+
+        // 10.255.255.1 is not an address this machine owns, so the address
+        // bind fails too, and the error says that both ways were tried.
+        let error = manager
+            .bind_socket_to_peer(&tcp_socket(), "10.255.255.9".parse().unwrap())
+            .await
+            .unwrap_err();
+        assert!(error.0.contains("not an Android network"), "{error}");
+        assert!(error.0.contains("also failed"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn platforms_that_route_by_address_are_left_alone() {
+        let provider = TestProvider::new(vec![link("eth", LinkState::Up, &[("192.168.1.5", 24)])]);
+        let manager = NetworkLinkManager::new(provider);
+        manager.refresh().await;
+        assert!(!manager.requires_socket_binding());
+        assert_eq!(
+            manager
+                .bind_socket_to_peer(&tcp_socket(), "192.168.1.9".parse().unwrap())
+                .await,
+            Ok(false)
+        );
     }
 
     /// A provider that supports enabling Wi-Fi only with the user's help,

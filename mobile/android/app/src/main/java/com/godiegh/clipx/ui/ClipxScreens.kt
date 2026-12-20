@@ -102,15 +102,18 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -125,8 +128,12 @@ import com.godiegh.clipx.FloatingButtonPrefs
 import com.godiegh.clipx.NetworkGuidanceModel
 import com.godiegh.clipx.OutgoingFile
 import com.godiegh.clipx.PairedDevice
+import com.godiegh.clipx.R
 import com.godiegh.clipx.SendPhase
 import com.godiegh.clipx.SystemClipboardItem
+import com.godiegh.clipx.joinNotice
+import com.godiegh.clipx.joiningNotice
+import com.godiegh.clipx.shareHint
 import com.godiegh.clipx.qrBitmap
 import com.godiegh.clipx.ui.theme.LocalClipxPalette
 import com.godiegh.clipx.wifiQrPayload
@@ -462,11 +469,7 @@ private fun GuidancePanel(
 
         if (g != null && (model.canShare || sharing)) {
             val expand = model.shareOpen
-            val hint = when {
-                !sharing -> "Create a live network and share it with other clipx devices"
-                expand -> "Scan this QR code from other clipx device to join this network"
-                else -> "Share available network for others devices to connect"
-            }
+            val hint = shareHint(sharing, expand, g.hostedSsid)
             GuidanceCard(
                 title = "Share a network",
                 hint = hint,
@@ -499,6 +502,14 @@ private fun GuidancePanel(
                                 color = palette.mutedText,
                                 style = MaterialTheme.typography.bodySmall,
                             )
+                            // Android's own confirmation cannot be skipped, so say
+                            // beforehand what it will ask and what to tap.
+                            Text(
+                                if (joining) joiningNotice() else joinNotice(),
+                                color = palette.mutedText,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(top = 4.dp),
+                            )
                         }
                         if (joining) {
                             GuidanceSpinner()
@@ -524,30 +535,19 @@ private fun GuidancePanel(
                     val payload = remember(g.hostedSsid, g.hostedPassphrase) {
                         wifiQrPayload(g.hostedSsid, g.hostedPassphrase)
                     }
-                    val qr = remember(payload) { qrBitmap(payload, 600).asImageBitmap() }
-                    Row(
-                        horizontalArrangement = Arrangement.Center,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Image(
-                            bitmap = qr,
-                            contentDescription = "QR code to join ${g.hostedSsid}",
-                            modifier = Modifier
-                                .size(200.dp)
-                                .background(Color.White)
-                                .padding(6.dp),
-                        )
-                    }
-                    Spacer(Modifier.height(5.dp))
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            "${g.hostedSsid}: ${g.hostedPassphrase}",
-                            color = MaterialTheme.colorScheme.onSurface,
-                            fontSize = 13.sp,
-                        )
+                    WifiQrCode(
+                        payload = payload,
+                        contentDescription = "QR code to join ${g.hostedSsid}",
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    SelectionContainer {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            CredentialLine("Network", g.hostedSsid)
+                            CredentialLine("Password", g.hostedPassphrase)
+                        }
                     }
                     if (g.lastError.isNotEmpty()) {
                         Text(
@@ -576,6 +576,95 @@ private fun GuidancePanel(
                 }
             }
         }
+
+        // Phones that can host a 5 GHz network offer it as its own choice. The
+        // new network gets its own QR code in the card above.
+        if (model.canShareFast && !sharing) {
+            GuidanceCard(
+                title = "Fast 5 GHz network",
+                hint = "Your phone can share a super-fast 5 GHz network. Turn it on and scan " +
+                        "the new QR code from the other device. That device needs 5 GHz Wi-Fi too.",
+                action = {
+                    if (creating) {
+                        GuidanceSpinner()
+                    } else {
+                        ActionButton(
+                            "Turn On",
+                            onClick = {
+                                model.shareOpen = true
+                                model.startFastSharing()
+                            },
+                        )
+                    }
+                },
+                expand = false,
+            )
+        }
+    }
+}
+
+/**
+ * The code other devices scan to join the shared network. Drawn like the
+ * desktop one: rounded, framed on light themes, with the ClipX mark over the
+ * middle (the code's error correction covers it).
+ */
+@Composable
+private fun WifiQrCode(payload: String, contentDescription: String) {
+    val qr = remember(payload) { qrBitmap(payload, 600).asImageBitmap() }
+    val light = MaterialTheme.colorScheme.surface.luminance() > 0.5f
+    val shape = RoundedCornerShape(10.dp)
+    Row(horizontalArrangement = Arrangement.Center, modifier = Modifier.fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .size(200.dp)
+                .clip(shape)
+                .background(Color.White)
+                .then(
+                    if (light) Modifier.border(1.dp, Color(0xFFBEBEBE), shape) else Modifier,
+                )
+                .padding(12.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Image(
+                bitmap = qr,
+                contentDescription = contentDescription,
+                filterQuality = FilterQuality.None,
+                modifier = Modifier.fillMaxSize(),
+            )
+            // A cleared square under the mark keeps the modules from showing through.
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color.White),
+                contentAlignment = Alignment.Center,
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.clipx_brand_mark),
+                    contentDescription = null,
+                    modifier = Modifier.size(30.dp),
+                )
+            }
+        }
+    }
+}
+
+/** One labelled value, laid out like the desktop credentials. */
+@Composable
+private fun CredentialLine(label: String, value: String) {
+    val palette = LocalClipxPalette.current
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.padding(vertical = 1.dp),
+    ) {
+        Text(label, color = palette.mutedText, fontSize = 12.sp)
+        Text(
+            value,
+            color = MaterialTheme.colorScheme.onSurface,
+            fontSize = 13.sp,
+            fontFamily = FontFamily.Monospace,
+        )
     }
 }
 

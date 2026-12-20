@@ -102,6 +102,10 @@ class NetworkGuidanceModel(
     val canShare: Boolean
         get() = guidance?.let { it.canStartGroup || it.canStartHotspot } == true
 
+    /** This phone can create the faster 5 GHz network, and nothing is shared yet. */
+    val canShareFast: Boolean
+        get() = guidance?.let { it.canStartGroup && !it.groupExists } == true
+
     val canJoin: Boolean
         get() = guidance?.canJoinNetwork == true
 
@@ -134,10 +138,16 @@ class NetworkGuidanceModel(
 
     fun enableWifi() = action("enable_wifi")
 
-    /** The core picks the kind of network this device can create. */
+    /**
+     * The regular network: a hotspot, which also works while the phone stays
+     * on the router's Wi-Fi. The fast one is a separate choice.
+     */
     fun startSharing() {
-        action(if (guidance?.canStartGroup == true) "start_group" else "start_hotspot")
+        action(if (guidance?.canStartHotspot == true) "start_hotspot" else "start_group")
     }
+
+    /** The 5 GHz network, for phones that can create one. */
+    fun startFastSharing() = action("start_group")
 
     fun stopSharing() = action("stop_group")
 

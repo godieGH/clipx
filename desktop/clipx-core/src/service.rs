@@ -227,6 +227,7 @@ where
         transport_rx,
         peer_event_tx,
         &identity,
+        Some(network_link_manager.clone()),
     )
     .expect("websocket listener failed bind");
     tracing::trace!("spawning transport task");

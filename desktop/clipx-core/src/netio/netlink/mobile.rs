@@ -200,6 +200,12 @@ impl NetworkLinkProvider for MobileLinkProvider {
         }
     }
 
+    fn requires_socket_binding(&self) -> bool {
+        // A phone joins networks for the app alone, so they are never the
+        // default: outgoing sockets have to be bound to reach their peers.
+        true
+    }
+
     fn capabilities(&self) -> ProviderCapabilities {
         self.native.capabilities()
     }

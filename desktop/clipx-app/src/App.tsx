@@ -1131,32 +1131,36 @@ function App() {
             <div className="section-header">
               <h2 className="section-title">Nearby Devices</h2>
             </div>
-            {available.length === 0 ? (
-              <EmptyState
-                title="No nearby devices yet"
-                hint={"Discovered devices will appear here automatically."}
-              />
-            ) : (
-              <ScrollFade className="devices-scroll">
-                <div className="device-list">
-                  {available.map((d) => (
-                    <AvailableRow
-                      key={d.fingerprint}
-                      device={d}
-                      onPair={handlePair}
-                    />
-                  ))}
-                </div>
-              </ScrollFade>
-            )}
-            {/* Below the list, never instead of it: sharing a network is useful
-                even when devices are already listed. */}
-            {guidance && (
-              <NetworkGuidanceCards
-                guidance={guidance}
-                onAction={handleNetworkAction}
-              />
-            )}
+            {/* The list and the guidance cards scroll together, so a card that
+                grows (the share card with its code) is never cut off. */}
+            <ScrollFade className="nearby-scroll">
+              <div className="nearby-body">
+                {available.length === 0 ? (
+                  <EmptyState
+                    title="No nearby devices yet"
+                    hint={"Discovered devices will appear here automatically."}
+                  />
+                ) : (
+                  <div className="device-list">
+                    {available.map((d) => (
+                      <AvailableRow
+                        key={d.fingerprint}
+                        device={d}
+                        onPair={handlePair}
+                      />
+                    ))}
+                  </div>
+                )}
+                {/* Below the list, never instead of it: sharing a network is
+                    useful even when devices are already listed. */}
+                {guidance && (
+                  <NetworkGuidanceCards
+                    guidance={guidance}
+                    onAction={handleNetworkAction}
+                  />
+                )}
+              </div>
+            </ScrollFade>
           </section>
         </div>
       </ScrollFade>

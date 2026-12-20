@@ -12,6 +12,9 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.wifi.WifiManager
 import android.net.wifi.WifiNetworkSpecifier
+import android.net.wifi.p2p.WifiP2pConfig
+import android.net.wifi.p2p.WifiP2pGroup
+import android.net.wifi.p2p.WifiP2pManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -52,6 +55,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withTimeout
 import java.net.NetworkInterface
+import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.resume
@@ -70,8 +74,11 @@ import kotlin.time.Duration.Companion.milliseconds
  *    permission, and Android picks the SSID and password.
  *  - JoinNetwork: supported, user-mediated (system approval dialog), via
  *    WifiNetworkSpecifier. The connection is private to ClipX.
- *  - Wi-Fi Direct (group, discovery, connect, accept): not exposed here.
- *    It is still handled by the legacy [WifiDirectLink], which this class
+ *  - StartWifiDirectGroup: the fast network. A Wi-Fi Direct group on the
+ *    5 GHz band, with a name and password ClipX chooses, joined like any
+ *    Wi-Fi network. Offered only if this phone supports 5 GHz Wi-Fi Direct.
+ *  - Wi-Fi Direct discovery, connect and accept: not exposed here.
+ *    They are still handled by the legacy [WifiDirectLink], which this class
  *    neither drives nor replaces.
  *
  * Every method is total: failures are returned as values, never thrown.
@@ -81,6 +88,7 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
     private val appContext = context.applicationContext
     private val connectivity = appContext.getSystemService(ConnectivityManager::class.java)
     private val wifi = appContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+    private val p2p = appContext.getSystemService(Context.WIFI_P2P_SERVICE) as? WifiP2pManager
     private val mainHandler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(
         SupervisorJob() + Dispatchers.Default +
@@ -116,6 +124,12 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
         ) : Active
 
         class Join(val callback: ConnectivityManager.NetworkCallback) : Active
+
+        /** A 5 GHz Wi-Fi Direct group this device owns. */
+        class FastGroup(
+            val channel: WifiP2pManager.Channel,
+            val credentials: MobileJoinCredentials
+        ) : Active
     }
 
     // ---- lifecycle -------------------------------------------------------
@@ -328,11 +342,21 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
     private val hasWifiHardware: Boolean
         get() = wifi != null && appContext.packageManager.hasSystemFeature(PackageManager.FEATURE_WIFI)
 
+    /**
+     * Whether this phone can host a Wi-Fi Direct group on the 5 GHz band.
+     * Needs Wi-Fi Direct and a 5 GHz radio; whether the band can actually be
+     * used right now is only known when the group is created.
+     */
+    private val supportsFastNetwork: Boolean
+        get() = hasWifiHardware && p2p != null &&
+                appContext.packageManager.hasSystemFeature(PackageManager.FEATURE_WIFI_DIRECT) &&
+                wifi?.is5GHzBandSupported() == true
+
     override fun capabilities(): MobileProviderCapabilities = MobileProviderCapabilities(
         reportsMetrics = true,
         canEnableWifi = hasWifiHardware,
         canHostHotspot = hasWifiHardware,
-        canHostWifiDirectGroup = false,
+        canHostWifiDirectGroup = supportsFastNetwork,
         canJoinNetwork = hasWifiHardware,
         canWifiDirectP2p = false,
     )
@@ -400,6 +424,30 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
                 )
             }
 
+            is MobileActivationRequest.StartWifiDirectGroup -> when {
+                !supportsFastNetwork -> support(
+                    MobileSupportStatus.UNSUPPORTED,
+                    detail = "This phone cannot create a 5 GHz network."
+                )
+
+                wm == null || !wm.isWifiEnabled -> support(
+                    MobileSupportStatus.TEMPORARILY_UNAVAILABLE,
+                    detail = "Wi-Fi is off. Turn it on first.",
+                )
+
+                Build.VERSION.SDK_INT < 33 && !locationEnabled() -> support(
+                    MobileSupportStatus.TEMPORARILY_UNAVAILABLE,
+                    detail = "Turn on Location in Android settings. Android 12 and older need it to create a network.",
+                )
+
+                else -> support(
+                    MobileSupportStatus.SUPPORTED,
+                    permission = missingHotspotPermissions().isNotEmpty(),
+                    limited = true,
+                    detail = FAST_NETWORK_LIMIT,
+                )
+            }
+
             is MobileActivationRequest.JoinNetwork -> when {
                 !hasWifiHardware -> support(
                     MobileSupportStatus.UNSUPPORTED,
@@ -415,8 +463,7 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
                     MobileSupportStatus.SUPPORTED,
                     interaction = true,
                     limited = true,
-                    detail = "Android asks you to approve the connection. The connection belongs to ClipX " +
-                            "and ends when ClipX releases it; it supports WPA2 passwords only.",
+                    detail = joinNotice(),
                 )
             }
 
@@ -448,6 +495,8 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
                         MobileSupportStatus.SUPPORTED -> when (request) {
                             is MobileActivationRequest.EnableWifi -> exclusive { enableWifi() }
                             is MobileActivationRequest.StartHotspot -> exclusive { startHotspot() }
+                            is MobileActivationRequest.StartWifiDirectGroup ->
+                                exclusive { startFastGroup() }
                             is MobileActivationRequest.JoinNetwork ->
                                 exclusive { joinNetwork(request.ssid, request.passphrase) }
 
@@ -548,29 +597,7 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
                 credentials = (a as Active.Hotspot).credentials
             )
         }
-        val missing = missingHotspotPermissions()
-        if (missing.isNotEmpty()) {
-            when (val r =
-                NetworkUserActionBroker.request(appContext, UserAction.Permissions(missing))) {
-                is UserActionResult.Unavailable -> return failure(
-                    MobileActivationFailure.UNAVAILABLE,
-                    r.message
-                )
-
-                is UserActionResult.Denied -> return failure(
-                    MobileActivationFailure.PERMISSION_DENIED,
-                    r.message
-                )
-
-                UserActionResult.Completed -> Unit
-            }
-            if (missingHotspotPermissions().isNotEmpty()) {
-                return failure(
-                    MobileActivationFailure.PERMISSION_DENIED,
-                    "The permission is needed to start a hotspot."
-                )
-            }
-        }
+        ensureNetworkPermission("start a hotspot")?.let { return it }
         val reservation = try {
             startLocalOnlyHotspot(wm)
         } catch (e: HotspotStartException) {
@@ -596,7 +623,183 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
         )
     }
 
+    /**
+     * Asks for the permission that creating a network needs, if it is not
+     * granted yet. Returns the failure to report, or null once it is granted.
+     */
+    private suspend fun ensureNetworkPermission(what: String): MobileActivationResult.Failure? {
+        val missing = missingHotspotPermissions()
+        if (missing.isEmpty()) return null
+        when (val r =
+            NetworkUserActionBroker.request(appContext, UserAction.Permissions(missing))) {
+            is UserActionResult.Unavailable ->
+                return MobileActivationResult.Failure(MobileActivationFailure.UNAVAILABLE, r.message)
+
+            is UserActionResult.Denied ->
+                return MobileActivationResult.Failure(
+                    MobileActivationFailure.PERMISSION_DENIED,
+                    r.message
+                )
+
+            UserActionResult.Completed -> Unit
+        }
+        if (missingHotspotPermissions().isNotEmpty()) {
+            return MobileActivationResult.Failure(
+                MobileActivationFailure.PERMISSION_DENIED,
+                "The permission is needed to $what."
+            )
+        }
+        return null
+    }
+
     private class HotspotStartException(val reason: Int) : Exception()
+
+    // ---- the fast (5 GHz) network ---------------------------------------
+
+    /**
+     * Creates a Wi-Fi Direct group on the 5 GHz band. To other devices it is
+     * an ordinary password-protected Wi-Fi network, so the same QR code flow
+     * joins it. Unlike the local-only hotspot, the band is ours to choose,
+     * which is what makes it faster than a hotspot stuck on the router's
+     * 2.4 GHz channel.
+     */
+    private suspend fun startFastGroup(): MobileActivationResult {
+        val manager = p2p
+            ?: return failure(MobileActivationFailure.UNSUPPORTED, "This phone has no Wi-Fi Direct.")
+        active.entries.firstOrNull { it.value is Active.FastGroup }?.let { (handle, a) ->
+            return MobileActivationResult.Success(
+                handle,
+                changedSystem = false,
+                credentials = (a as Active.FastGroup).credentials
+            )
+        }
+        ensureNetworkPermission("create a network")?.let { return it }
+
+        val channel = manager.initialize(appContext, Looper.getMainLooper(), null)
+            ?: return failure(
+                MobileActivationFailure.UNAVAILABLE,
+                "Wi-Fi Direct is not available right now."
+            )
+        val passphrase = randomToken(FAST_PASSPHRASE_LENGTH)
+        val config = try {
+            WifiP2pConfig.Builder()
+                .setNetworkName(FAST_NETWORK_PREFIX + randomToken(4).lowercase())
+                .setPassphrase(passphrase)
+                .enablePersistentMode(false)
+                .setGroupOperatingBand(WifiP2pConfig.GROUP_OWNER_BAND_5GHZ)
+                .build()
+        } catch (_: IllegalArgumentException) {
+            runCatching { channel.close() }
+            return failure(MobileActivationFailure.FAILED, "Android rejected the network settings.")
+        }
+
+        var reason = p2pCreateGroup(manager, channel, config)
+        if (reason == WifiP2pManager.BUSY) {
+            // A group left over from before blocks a new one.
+            p2pRemoveGroup(manager, channel)
+            reason = p2pCreateGroup(manager, channel, config)
+        }
+        if (reason != null) {
+            runCatching { channel.close() }
+            return failure(MobileActivationFailure.FAILED, describeFastGroupFailure(reason))
+        }
+
+        val group = awaitGroupOwner(manager, channel)
+        if (group == null) {
+            p2pRemoveGroup(manager, channel)
+            runCatching { channel.close() }
+            return failure(
+                MobileActivationFailure.TIMED_OUT,
+                "The 5 GHz network did not start in time. Try again, or use the regular network."
+            )
+        }
+        val credentials = MobileJoinCredentials(
+            group.networkName.orEmpty(),
+            group.passphrase ?: passphrase,
+        )
+        val handle = newHandle("fast")
+        active[handle] = Active.FastGroup(channel, credentials)
+        announceInterfaceChange()
+        return MobileActivationResult.Success(
+            handle,
+            changedSystem = true,
+            credentials = credentials
+        )
+    }
+
+    /** Null when Android accepted the request, otherwise its failure reason. */
+    private suspend fun p2pCreateGroup(
+        manager: WifiP2pManager,
+        channel: WifiP2pManager.Channel,
+        config: WifiP2pConfig,
+    ): Int? = suspendCancellableCoroutine { cont ->
+        val listener = object : WifiP2pManager.ActionListener {
+            override fun onSuccess() {
+                if (cont.isActive) cont.resume(null)
+            }
+
+            override fun onFailure(reason: Int) {
+                if (cont.isActive) cont.resume(reason)
+            }
+        }
+        try {
+            manager.createGroup(channel, config, listener)
+        } catch (e: SecurityException) {
+            Log.w(TAG, "creating the 5 GHz group was refused", e)
+            if (cont.isActive) cont.resume(WifiP2pManager.ERROR)
+        }
+    }
+
+    private suspend fun p2pRemoveGroup(
+        manager: WifiP2pManager,
+        channel: WifiP2pManager.Channel,
+    ) {
+        suspendCancellableCoroutine<Unit> { cont ->
+            val listener = object : WifiP2pManager.ActionListener {
+                override fun onSuccess() {
+                    if (cont.isActive) cont.resume(Unit)
+                }
+
+                override fun onFailure(reason: Int) {
+                    if (cont.isActive) cont.resume(Unit)
+                }
+            }
+            try {
+                manager.removeGroup(channel, listener)
+            } catch (_: SecurityException) {
+                if (cont.isActive) cont.resume(Unit)
+            }
+        }
+        delay(GROUP_SETTLE_MS.milliseconds)
+    }
+
+    /** Waits until Android reports the group with this phone as its owner. */
+    private suspend fun awaitGroupOwner(
+        manager: WifiP2pManager,
+        channel: WifiP2pManager.Channel,
+    ): WifiP2pGroup? {
+        repeat(GROUP_INFO_ATTEMPTS) {
+            val group = suspendCancellableCoroutine<WifiP2pGroup?> { cont ->
+                try {
+                    manager.requestGroupInfo(channel) { g -> if (cont.isActive) cont.resume(g) }
+                } catch (_: SecurityException) {
+                    if (cont.isActive) cont.resume(null)
+                }
+            }
+            if (group != null && group.isGroupOwner && !group.networkName.isNullOrEmpty()) {
+                return group
+            }
+            delay(GROUP_INFO_INTERVAL_MS.milliseconds)
+        }
+        return null
+    }
+
+    private fun randomToken(length: Int): String {
+        val random = SecureRandom()
+        return buildString {
+            repeat(length) { append(TOKEN_ALPHABET[random.nextInt(TOKEN_ALPHABET.length)]) }
+        }
+    }
 
     private suspend fun startLocalOnlyHotspot(wm: WifiManager): WifiManager.LocalOnlyHotspotReservation =
         suspendCancellableCoroutine { cont ->
@@ -693,7 +896,7 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
             runCatching { connectivity.unregisterNetworkCallback(callback) }
             return failure(
                 MobileActivationFailure.USER_DECLINED,
-                "The network was not joined. It was declined, out of range, or the password was wrong.",
+                joinFailureMessage(),
             )
         }
         val handle = newHandle("join")
@@ -726,6 +929,26 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
             }
 
             is Active.Join -> runCatching { connectivity.unregisterNetworkCallback(entry.callback) }
+            is Active.FastGroup -> {
+                // The channel is closed only once Android has taken the group down.
+                val manager = p2p
+                if (manager == null) {
+                    runCatching { entry.channel.close() }
+                } else {
+                    val closeChannel = object : WifiP2pManager.ActionListener {
+                        override fun onSuccess() {
+                            runCatching { entry.channel.close() }
+                        }
+
+                        override fun onFailure(reason: Int) {
+                            runCatching { entry.channel.close() }
+                        }
+                    }
+                    runCatching { manager.removeGroup(entry.channel, closeChannel) }
+                        .onFailure { runCatching { entry.channel.close() } }
+                }
+                announceInterfaceChange()
+            }
         }
         return true
     }
@@ -735,6 +958,15 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
         const val POLL_MS = 3_000L
         const val ACTIVATION_TIMEOUT_MS = 90_000L
         const val JOIN_TIMEOUT_MS = 60_000
+        const val FAST_NETWORK_PREFIX = "DIRECT-cx-"
+        const val FAST_PASSPHRASE_LENGTH = 12
+        const val TOKEN_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789"
+        const val GROUP_INFO_ATTEMPTS = 40
+        const val GROUP_INFO_INTERVAL_MS = 250L
+        const val GROUP_SETTLE_MS = 400L
+        const val FAST_NETWORK_LIMIT =
+            "5 GHz network: much faster than a hotspot, but the other device needs 5 GHz Wi-Fi. " +
+                    "Some phones turn off their router Wi-Fi while it runs."
         const val WIFI_LIMIT =
             "ClipX can turn Wi-Fi on only with your approval and cannot turn it off again."
     }

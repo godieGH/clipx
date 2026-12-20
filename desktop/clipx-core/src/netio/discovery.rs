@@ -1,9 +1,9 @@
 use crate::device::identity::DeviceIdentity;
 use crate::message::proto;
-use crate::netio::netlink::{LinkId, NetworkLinkManager};
+use crate::netio::netlink::{LinkId, LinkKind, NetworkLinkManager};
 use prost::Message;
 use socket2::{Domain, Socket, Type};
-use std::net::{Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Instant;
 use tokio::{
@@ -120,7 +120,8 @@ pub fn spawn(
         let socket = socket.clone();
         let shutdown_rx = shutdown_rx.clone();
         let identity = identity.clone();
-        tokio::spawn(async move { broadcast_presence(shutdown_rx, identity, socket).await })
+        let links = network_link_manager.clone();
+        tokio::spawn(async move { broadcast_presence(shutdown_rx, identity, socket, links).await })
     };
 
     let listen_task = {
@@ -176,10 +177,71 @@ fn broadcast_targets() -> Vec<Ipv4Addr> {
     targets
 }
 
+/// The directed broadcast address of `address/prefix_len`, for a subnet that
+/// has one. Host routes and point-to-point prefixes (/31, /32) have none, and
+/// link-local, loopback and unspecified addresses are never announced on.
+fn directed_broadcast(address: Ipv4Addr, prefix_len: u8) -> Option<Ipv4Addr> {
+    if address.is_loopback() || address.is_unspecified() || address.is_link_local() {
+        return None;
+    }
+    if !(1..=30).contains(&prefix_len) {
+        return None;
+    }
+    let mask = u32::MAX << (32 - u32::from(prefix_len));
+    Some(Ipv4Addr::from(u32::from(address) | !mask))
+}
+
+/// Announces once on every link that can carry local peers, through a socket
+/// bound to that link.
+///
+/// The shared socket sends over whatever network the system picks by default.
+/// On a phone that is not the network a hotspot or Wi-Fi Direct group is on,
+/// so peers there would never hear this device. Used only on platforms that
+/// bind sockets to links.
+async fn announce_on_links(links: &NetworkLinkManager, message: &[u8]) {
+    for link in links.ready_links() {
+        if matches!(link.kind, LinkKind::Cellular | LinkKind::Tunnel) {
+            continue;
+        }
+        for address in &link.addresses {
+            let IpAddr::V4(local) = address.address else {
+                continue;
+            };
+            let Some(target) = directed_broadcast(local, address.prefix_len) else {
+                continue;
+            };
+            if let Err(error) = announce_via_link(links, &link.id, target, message).await {
+                tracing::debug!(link = %link.id.0, %target, %error, "link announcement failed");
+            } else {
+                tracing::trace!(link = %link.id.0, %target, "link announcement sent");
+            }
+        }
+    }
+}
+
+async fn announce_via_link(
+    links: &NetworkLinkManager,
+    link_id: &LinkId,
+    target: Ipv4Addr,
+    message: &[u8],
+) -> std::io::Result<()> {
+    let socket = Socket::new(Domain::IPV4, Type::DGRAM, None)?;
+    socket.set_broadcast(true)?;
+    links
+        .bind_socket_to_link(&socket, link_id)
+        .await
+        .map_err(|error| std::io::Error::other(error.to_string()))?;
+    socket.set_nonblocking(true)?;
+    let udp = UdpSocket::from_std(socket.into())?;
+    udp.send_to(message, (target, 9999)).await?;
+    Ok(())
+}
+
 async fn broadcast_presence(
     mut shutdown_rx: watch::Receiver<bool>,
     identity: Arc<DeviceIdentity>,
     socket: Arc<UdpSocket>,
+    links: NetworkLinkManager,
 ) {
     let device_type = crate::device::config::get_current_device_type() as i32;
     let announce = proto::Announce {
@@ -210,6 +272,12 @@ async fn broadcast_presence(
                         Ok(sent) => tracing::trace!(%target, bytes = sent, "discovery announcement sent"),
                         Err(error) => tracing::debug!(%target, %error, "discovery announcement send failed"),
                     }
+                }
+                // Where sockets must be bound to a link to use it (Android), the
+                // sends above only reach the default network. Also announce
+                // on each link directly.
+                if links.requires_socket_binding() {
+                    announce_on_links(&links, &message).await;
                 }
             }
         }
@@ -272,4 +340,31 @@ async fn listen_for_devices(
         }
     }
     tracing::info!("listener stopped");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn directed_broadcast_follows_the_prefix() {
+        let addr: Ipv4Addr = "192.168.49.1".parse().unwrap();
+        assert_eq!(
+            directed_broadcast(addr, 24),
+            Some("192.168.49.255".parse().unwrap())
+        );
+        assert_eq!(
+            directed_broadcast("10.1.2.3".parse().unwrap(), 20),
+            Some("10.1.15.255".parse().unwrap())
+        );
+    }
+
+    #[test]
+    fn directed_broadcast_skips_addresses_that_have_none() {
+        assert_eq!(directed_broadcast("10.1.10.1".parse().unwrap(), 32), None);
+        assert_eq!(directed_broadcast("10.1.10.1".parse().unwrap(), 31), None);
+        assert_eq!(directed_broadcast("10.1.10.1".parse().unwrap(), 0), None);
+        assert_eq!(directed_broadcast("127.0.0.1".parse().unwrap(), 8), None);
+        assert_eq!(directed_broadcast("169.254.3.4".parse().unwrap(), 16), None);
+    }
 }

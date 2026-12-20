@@ -8,8 +8,6 @@
   border-radius: 10px;
   border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
   /* background: color-mix(in srgb, currentColor 5%, transparent); */
-  overflow-y: scroll;
-  scrollbar-width: none;
 }
 
 .guidance-head {
@@ -109,19 +107,35 @@
   }
 }
 
-.guidance-credentials {
-  padding: 0 0 10px 0;
-  font-size: 0.6rem;
-  line-height: 1.2;
+.guidance-hint {
+  margin: 0;
+  font-size: 0.7rem;
+  line-height: 1.35;
+  text-align: left;
+  opacity: 0.7;
 }
 
-.guidance-credentials div {
+.guidance-credentials {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2px 10px;
+  margin: 0 auto;
+  padding: 0 0 10px 0;
+  max-width: 100%;
+  font-size: 0.7rem;
+  line-height: 1.3;
+}
+
+.guidance-credentials dt {
+  opacity: 0.6;
+}
+
+.guidance-credentials dd {
   margin: 0;
   word-break: break-all;
   font-family: ui-monospace, Consolas, monospace;
   user-select: text;
   -webkit-user-select: text;
-  text-align: center;
 }
 
 /* ---- readable message blocks, status and scanner ---- */

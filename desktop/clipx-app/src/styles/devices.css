@@ -48,6 +48,25 @@ main {
     min-height: 0;
     overflow-y: auto;
   }
+
+  /* The whole Nearby column (list and guidance cards) is one scroll area. */
+  .nearby-scroll {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+  }
+  .nearby-scroll .scroll-fade-viewport {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+  }
+}
+
+.nearby-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
 }
 
 .device-section {

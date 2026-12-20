@@ -1,6 +1,7 @@
 package com.godiegh.clipx
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AndroidNetworkLogicTest {
@@ -36,4 +37,25 @@ class AndroidNetworkLogicTest {
         assertEquals("Net", unquote("\"Net\""))
         assertEquals("Net", unquote("Net"))
     }
+
+    @Test
+    fun hotspotFailuresAreExplainedInPlainWords() {
+        assertTrue(describeHotspotFailure(3).contains("Disconnect from your Wi-Fi network"))
+        assertTrue(describeHotspotFailure(99).startsWith("Android could not start"))
+    }
+
+    @Test
+    fun fastNetworkFailuresSayWhatToDoNext() {
+        assertTrue(describeFastGroupFailure(1).contains("doesn't support Wi-Fi Direct"))
+        assertTrue(describeFastGroupFailure(2).contains("busy"))
+        assertTrue(describeFastGroupFailure(0).contains("regular network"))
+    }
+
+    @Test
+    fun theJoinNoticeTellsTheUserToTapConnect() {
+        assertTrue(joinNotice().contains("tap Connect", ignoreCase = true))
+        assertTrue(joiningNotice().contains("Connect"))
+        assertTrue(joinFailureMessage().contains("tap Connect"))
+    }
 }
+

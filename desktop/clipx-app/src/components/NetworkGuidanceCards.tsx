@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import {
   ChevronDown,
@@ -102,6 +102,14 @@ export function NetworkGuidanceCards({ guidance, onAction }: Props) {
   // something that was fine from the start would only be noise.
   const [wifiArmed, setWifiArmed] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+
+  // Opening the card, or the code appearing in it, may put the bottom of the
+  // card below the visible area: bring it into view.
+  useEffect(() => {
+    if (!shareOpen) return;
+    panelRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [shareOpen, guidance.groupExists]);
   const [joinOpen, setJoinOpen] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [ssid, setSsid] = useState("");
@@ -211,9 +219,13 @@ export function NetworkGuidanceCards({ guidance, onAction }: Props) {
         />
 
         {shareOpen && (
-          <div className="guidance-panel">
+          <div className="guidance-panel" ref={panelRef}>
             {guidance.groupExists ? (
               <>
+              <p className="guidance-hint">
+                  On the other device, scan this code. If it asks you to
+                  confirm, tap Connect.
+                </p>
                 <div className="guidance-qr">
                   <QRCodeSVG
                     value={wifiQrPayload(
@@ -233,10 +245,12 @@ export function NetworkGuidanceCards({ guidance, onAction }: Props) {
                     }}
                   />
                 </div>
-                <div className="guidance-credentials">
-                  <div>{guidance.hostedSsid}</div>
-                  <div>{guidance.hostedPassphrase}</div>
-                </div>
+                <dl className="guidance-credentials">
+                  <dt>Network</dt>
+                  <dd>{guidance.hostedSsid}</dd>
+                  <dt>Password</dt>
+                  <dd>{guidance.hostedPassphrase}</dd>
+                </dl>
                 <div className="guidance-actions">
                   <button
                     className="device-action"

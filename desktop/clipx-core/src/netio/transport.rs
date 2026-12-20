@@ -16,6 +16,7 @@ use tokio_tungstenite::{
 };
 use uuid::Uuid;
 
+use super::netlink::NetworkLinkManager;
 use super::tls::{PeerIo, TLS_HANDSHAKE_BYTE, TlsContext};
 use super::transport_profile::{InboundMessageProfile, MessageTrace};
 use crate::device::identity::{DeviceIdentity, fingerprint_hex};
@@ -23,6 +24,10 @@ use crate::message::proto::{self, peer_message::Body};
 
 const MAX_INBOUND_CONNECTIONS: usize = 32;
 const TLS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a dial may take in total.
+const TCP_CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
+/// How long the first, link-bound attempt gets before the plain one is tried.
+const BOUND_CONNECT_TIMEOUT: Duration = Duration::from_secs(4);
 #[derive(Debug, Clone)]
 pub struct ConnectedDevice {
     pub id: String,
@@ -158,6 +163,9 @@ pub struct Transport {
     // how many concurrent connections
     inbound_slots: Arc<Semaphore>,
     tls: Arc<TlsContext>,
+    /// Used to bind outgoing connections to the link that reaches the peer,
+    /// on platforms where that is needed (Android).
+    links: Option<NetworkLinkManager>,
 }
 
 impl Transport {
@@ -197,6 +205,7 @@ impl Transport {
         command_rx: mpsc::UnboundedReceiver<TransportCommand>,
         event_tx: mpsc::UnboundedSender<TransportEvent>,
         identity: &DeviceIdentity,
+        links: Option<NetworkLinkManager>,
     ) -> std::io::Result<Self> {
         let tls = TlsContext::new(identity)
             .map(Arc::new)
@@ -214,6 +223,7 @@ impl Transport {
             register_rx,
             inbound_slots: Arc::new(Semaphore::new(MAX_INBOUND_CONNECTIONS)),
             tls,
+            links,
         })
     }
 
@@ -635,33 +645,32 @@ impl Transport {
         let register_tx = self.register_tx.clone();
         let event_tx = self.event_tx.clone();
         let tls = self.tls.clone();
+        let links = self.links.clone();
 
         tokio::spawn(async move {
             let tcp_started = Instant::now();
-            let stream = match tokio::time::timeout(
-                Duration::from_secs(8),
-                TcpStream::connect(addr),
-            )
-            .await
-            {
-                Ok(Ok(s)) => s,
-                Ok(Err(e)) => {
-                    tracing::warn!("connect to {device_id} at {addr} failed: {e}");
-                    let _ = register_tx.send(Registration::Failed {
-                        device_id,
-                        reply_to: Some(reply_to),
-                    });
-                    return;
-                }
-                Err(_) => {
-                    tracing::warn!("connect to {device_id} at {addr} timed out");
-                    let _ = register_tx.send(Registration::Failed {
-                        device_id,
-                        reply_to: Some(reply_to),
-                    });
-                    return;
-                }
-            };
+            let stream =
+                match tokio::time::timeout(TCP_CONNECT_TIMEOUT, connect_tcp(addr, links.as_ref()))
+                    .await
+                {
+                    Ok(Ok(s)) => s,
+                    Ok(Err(e)) => {
+                        tracing::warn!("connect to {device_id} at {addr} failed: {e}");
+                        let _ = register_tx.send(Registration::Failed {
+                            device_id,
+                            reply_to: Some(reply_to),
+                        });
+                        return;
+                    }
+                    Err(_) => {
+                        tracing::warn!("connect to {device_id} at {addr} timed out");
+                        let _ = register_tx.send(Registration::Failed {
+                            device_id,
+                            reply_to: Some(reply_to),
+                        });
+                        return;
+                    }
+                };
             let _ = stream.set_nodelay(true);
             tracing::debug!(%device_id, %addr, tcp_connect_us = tcp_started.elapsed().as_micros() as u64, "outbound TCP connection established");
 
@@ -896,6 +905,65 @@ impl Transport {
             .await;
         });
     }
+}
+
+/// Opens the TCP connection to a peer.
+///
+/// On platforms that need it (Android), the socket is first bound to the link
+/// that reaches the peer. Without that, the system sends it over the default
+/// network (the router's Wi-Fi, a VPN or mobile data), which cannot reach a
+/// peer on a network this device joined for itself: the peer could connect to
+/// us, but we could never connect to the peer.
+///
+/// Binding is best effort. If the bound attempt fails, one plain attempt is
+/// made, so a link that cannot be bound never makes things worse than before.
+async fn connect_tcp(
+    addr: SocketAddr,
+    links: Option<&NetworkLinkManager>,
+) -> std::io::Result<TcpStream> {
+    if let Some(links) = links
+        && links.requires_socket_binding()
+        && addr.is_ipv4()
+    {
+        match connect_bound(addr, links).await {
+            Ok(Some(stream)) => return Ok(stream),
+            Ok(None) => {}
+            Err(error) => {
+                tracing::debug!(%addr, %error, "link-bound connect failed; trying the default route");
+            }
+        }
+    }
+    TcpStream::connect(addr).await
+}
+
+/// One attempt through the link that reaches `addr`. `Ok(None)` means no link
+/// needed binding, so the caller should connect normally.
+async fn connect_bound(
+    addr: SocketAddr,
+    links: &NetworkLinkManager,
+) -> std::io::Result<Option<TcpStream>> {
+    use socket2::{Domain, Protocol, SockAddr, Socket, Type};
+
+    let socket = Socket::new(Domain::IPV4, Type::STREAM, Some(Protocol::TCP))?;
+    match links.bind_socket_to_peer(&socket, addr.ip()).await {
+        Ok(true) => tracing::debug!(%addr, "outgoing connection bound to the peer's link"),
+        Ok(false) => return Ok(None),
+        Err(error) => {
+            return Err(std::io::Error::other(format!(
+                "could not bind to the peer's link: {error}"
+            )));
+        }
+    }
+    // A blocking connect with a deadline keeps this independent of how the
+    // platform reports an in-progress connect on a non-blocking socket.
+    let std_stream = tokio::task::spawn_blocking(move || {
+        socket.connect_timeout(&SockAddr::from(addr), BOUND_CONNECT_TIMEOUT)?;
+        socket.set_nonblocking(true)?;
+        Ok::<_, std::io::Error>(std::net::TcpStream::from(socket))
+    })
+    .await
+    .map_err(std::io::Error::other)??;
+    Ok(Some(TcpStream::from_std(std_stream)?))
 }
 
 const PING_INTERVAL: Duration = Duration::from_secs(15);

@@ -1,6 +1,8 @@
 package com.godiegh.clipx
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GuidanceCardsLogicTest {
@@ -82,5 +84,32 @@ class GuidanceCardsLogicTest {
         assertEquals(CardPhase.HIDDEN, vpnCard(memory, false, shareOpen = true).phase)
         // The VPN card stays while the VPN is still on.
         assertEquals(CardPhase.ACTION, vpnCard(vpnObserved(memory, true), true, shareOpen = true).phase)
+    }
+
+    @Test
+    fun theFastNetworkIsRecognisedByItsWifiDirectName() {
+        assertTrue(isFastNetwork("DIRECT-cx-a1b2"))
+        assertFalse(isFastNetwork("AndroidShare_1234"))
+        assertFalse(isFastNetwork(""))
+    }
+
+    @Test
+    fun theShareHintFollowsWhatIsHappening() {
+        assertEquals(
+            "Create a live network and share it with other ClipX devices",
+            shareHint(sharing = false, expanded = false, ssid = ""),
+        )
+        assertEquals(
+            "5 GHz network is on. Scan this QR code from the other device to join it",
+            shareHint(sharing = true, expanded = true, ssid = "DIRECT-cx-a1b2"),
+        )
+        assertEquals(
+            "Scan this QR code from the other ClipX device to join this network",
+            shareHint(sharing = true, expanded = true, ssid = "AndroidShare_1234"),
+        )
+        assertEquals(
+            "Share the available network for other devices to connect",
+            shareHint(sharing = true, expanded = false, ssid = "DIRECT-cx-a1b2"),
+        )
     }
 }
