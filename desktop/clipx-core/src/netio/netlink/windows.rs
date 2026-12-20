@@ -2354,6 +2354,45 @@ impl NetworkLinkProvider for WindowsLinkProvider {
         blocking(move || teardown(activation, &p2p)).await
     }
 
+    /// Checks whether the hosted network associated with the given activation handle
+    /// is still active.
+    ///
+    /// Returns:
+    /// - `Some(true)` if the hotspot or Wi-Fi Direct group is active.
+    /// - `Some(false)` if the hosted network is no longer active.
+    /// - `None` if the handle is not tracked, does not represent a hosted network,
+    ///   or its operational status cannot be determined.
+    ///
+    /// Hotspots that were already active before the application started tracking
+    /// them are not recorded and therefore return `None`.
+    async fn activation_alive(&self, handle: &str) -> Option<bool> {
+        let inner = self.inner.clone();
+        let handle = handle.to_string();
+        blocking(move || {
+            let active = lock(&inner.active);
+            let alive = match active.get(&handle) {
+                Some(Activation::Hotspot(manager)) => manager
+                    .get()
+                    .TetheringOperationalState()
+                    .ok()
+                    .map(|s| s != TetheringOperationalState::Off),
+                Some(Activation::LegacyGroup(group)) => {
+                    group.publisher.get().Status().ok().map(|s| {
+                        s != WiFiDirectAdvertisementPublisherStatus::Aborted
+                            && s != WiFiDirectAdvertisementPublisherStatus::Stopped
+                    })
+                }
+                // Not recorded (a hotspot that was already on) or not hosting.
+                _ => None,
+            };
+            tracing::trace!(handle = %handle, ?alive, "checked a hosted network");
+            Ok(alive)
+        })
+        .await
+        .ok()
+        .flatten()
+    }
+
     /// Subscribes to Wi-Fi Direct discovery changes (devices found or
     /// lost, requests arriving or leaving). Returns `None` if this PC has
     /// no Wi-Fi Direct support.

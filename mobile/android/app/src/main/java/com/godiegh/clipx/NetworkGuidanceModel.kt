@@ -186,6 +186,7 @@ class NetworkGuidanceModel(
      */
     fun openVpnSettings(context: Context) {
         vpnMemory = vpnMemory.copy(clicked = true)
+        application.holdCore("vpn-settings")
         context.startActivity(
             Intent(Settings.ACTION_VPN_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         )

@@ -172,6 +172,12 @@ pub trait NetworkLinkProvider: Send + Sync {
         false
     }
 
+    /// Whether the activation behind `handle` is still in effect. `None` means
+    /// the provider cannot tell (the default); callers must then assume it is.
+    async fn activation_alive(&self, _handle: &str) -> Option<bool> {
+        None
+    }
+
     /// Returns the optional operations this provider supports.
     ///
     /// Capabilities differ between platforms and OS versions. They say

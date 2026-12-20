@@ -79,6 +79,29 @@ class ClipxApplication : Application() {
 
     suspend fun awaitBridgeService(): BridgeService = _bridge.filterNotNull().first()
 
+    private val holds = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
+    val isCoreHeld: Boolean
+        get() {
+            val now = android.os.SystemClock.elapsedRealtime()
+            holds.entries.removeIf { it.value <= now }
+            return holds.isNotEmpty()
+        }
+
+    /** Call right before opening a screen the app expects to come back from. */
+    fun holdCore(reason: String, maxMs: Long = 5 * 60_000L) {
+        holds[reason] = android.os.SystemClock.elapsedRealtime() + maxMs
+        // Safety net only: if the user never returns, the core can stop.
+        mainHandler.postDelayed(
+            { ClipxCoreForegroundService.stopIfNotNeeded(this) }, maxMs + 1_000
+        )
+    }
+
+    fun clearHolds() {
+        holds.clear()
+    }
+
     override fun onCreate() {
         super.onCreate()
         initLogging()
@@ -103,6 +126,7 @@ class ClipxApplication : Application() {
                  * another window. Keep the existing one-shot clipboard check.
                  */
                 onActiveClipboardCheck?.invoke()
+                if (activity is MainActivity) holds.clear()
             }
 
             override fun onActivityPaused(activity: Activity) = Unit

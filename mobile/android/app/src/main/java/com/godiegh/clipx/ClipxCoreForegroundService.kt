@@ -226,7 +226,8 @@ class ClipxCoreForegroundService : Service() {
             if (
                 !isBackgroundSyncEnabled(context) &&
                 !FloatingButtonPrefs.isActive(context) &&
-                !app.isActivityVisible
+                !app.isActivityVisible &&
+                !app.isCoreHeld
             ) {
                 app.setBridgeService(null)
 
@@ -390,10 +391,18 @@ class ClipxCoreForegroundService : Service() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        // intentionally not stopping — core keeps running after the task
-        // is swiped; user stops it, but this can be overridden by user settings
+        // Keep the core running when the app is removed from Recents.
+        // The core is stopped explicitly by the user, unless overridden by user settings.
         // stopCoreAndSelf()
         super.onTaskRemoved(rootIntent)
+
+        // Clear any active holds when the user leaves the held screen and returns
+        // to the Android Home screen without resuming the app.
+        // This indicates that the user has left the session, so there is no need
+        // to wait for the hold timeout.
+        (application as ClipxApplication).clearHolds()
+        // does nothing while background sync is on
+        stopIfNotNeeded(this)
     }
 
     override fun onDestroy() {

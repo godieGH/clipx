@@ -1,11 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { QRCodeSVG } from "qrcode.react";
-import {
-  ChevronDown,
-  ChevronRight,
-  CircleCheck,
-  Info,
-} from "lucide-react";
+import { ChevronDown, ChevronRight, CircleCheck, Info } from "lucide-react";
 import type { NetworkActionName, NetworkGuidance } from "../types";
 import { QrScanner } from "./QrScanner";
 import { wifiQrPayload } from "./wifiQr";
@@ -79,7 +74,11 @@ function Row({
     </>
   );
   return onClick ? (
-    <button type="button" className="guidance-row guidance-row-button" onClick={onClick}>
+    <button
+      type="button"
+      className="guidance-row guidance-row-button"
+      onClick={onClick}
+    >
       {body}
     </button>
   ) : (
@@ -120,6 +119,18 @@ export function NetworkGuidanceCards({ guidance, onAction }: Props) {
     if (guidance.wifiRadio === "off") setWifiArmed(true);
   }, [guidance.wifiRadio]);
 
+  const wasJoining = useRef(false);
+  useEffect(() => {
+    const joining = guidance.busy === "join";
+    if (wasJoining.current && !joining && !guidance.lastError) {
+      setSsid("");
+      setPassphrase("");
+      setPendingJoin(null);
+      setJoinOpen(false);
+    }
+    wasJoining.current = joining;
+  }, [guidance.busy, guidance.lastError]);
+
   const busy = guidance.busy !== "";
   const run = (action: NetworkActionName, credentials?: Credentials) => {
     // Refusals are shown through the toast by the caller.
@@ -139,7 +150,9 @@ export function NetworkGuidanceCards({ guidance, onAction }: Props) {
   // ---- Wi-Fi card ----
   const flow = guidance.wifiFlow;
   const wifiWorking =
-    guidance.busy === "enable_wifi" || flow === "enabling" || flow === "waiting";
+    guidance.busy === "enable_wifi" ||
+    flow === "enabling" ||
+    flow === "waiting";
   const wifiDone = guidance.wifiRadio === "on" && !wifiWorking;
   const showWifi =
     wifiArmed &&
@@ -222,7 +235,7 @@ export function NetworkGuidanceCards({ guidance, onAction }: Props) {
           <div className="guidance-panel" ref={panelRef}>
             {guidance.groupExists ? (
               <>
-              <p className="guidance-hint">
+                <p className="guidance-hint">
                   On the other device, scan this code. If it asks you to
                   confirm, tap Connect.
                 </p>

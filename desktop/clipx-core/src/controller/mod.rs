@@ -473,6 +473,14 @@ impl ControllerState {
         self.hosting.take().map(|h| h.handle)
     }
 
+    /// The shared network ended without the user asking: forget it and say so.
+    pub fn hosting_lost(&mut self) {
+        self.hosting = None;
+        self.last_error = Some(
+        "The shared network stopped, usually because the connection it was using changed. Create it again."
+            .to_string());
+    }
+
     pub fn hosting_handle(&self) -> Option<&str> {
         self.hosting.as_ref().map(|h| h.handle.as_str())
     }
@@ -689,9 +697,20 @@ async fn run(
         };
         let radio = manager.wifi_radio_state().await;
         state.set_radio(radio);
+        if let Some(handle) = state.hosting_handle().map(str::to_string)
+            && state.busy().is_none()
+            && manager.activation_alive(&handle).await == Some(false)
+        {
+            tracing::debug!("the shared network ended on its own");
+            state.hosting_lost();
+            let manager = manager.clone();
+            tokio::spawn(async move {
+                let _ = manager.deactivate(&handle).await;
+            });
+        }
         let guidance = state.evaluate(now, offers, radio);
 
-        // Automatic behaviour: policies propose, the same authority check as
+        // Automatic behavior: policies propose, the same authority check as
         // for a user decides. No policy is shipped yet, so this is a no-op.
         for policy in policies.iter_mut() {
             for intent in policy.evaluate(&guidance, now) {
@@ -1175,5 +1194,22 @@ mod tests {
         assert_eq!(eval(&state, at(base, 26)).wifi_flow, WifiFlow::NotConnected);
         state.set_busy(Some(ActionKind::EnableWifi));
         assert_eq!(eval(&state, at(base, 27)).wifi_flow, WifiFlow::Enabling);
+    }
+
+    #[test]
+    fn a_shared_network_that_ended_on_its_own_is_dropped_with_a_message() {
+        let base = Instant::now();
+        let mut state = visible(base);
+        state.start_hosting(
+            "h".to_string(),
+            HostedNetwork {
+                ssid: "x".to_string(),
+                passphrase: "y".to_string(),
+            },
+        );
+        state.hosting_lost();
+        let guidance = eval(&state, at(base, 1));
+        assert!(!guidance.group_exists && guidance.hosted.is_none());
+        assert!(guidance.last_error.is_some());
     }
 }

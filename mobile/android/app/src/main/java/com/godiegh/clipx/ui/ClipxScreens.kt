@@ -122,6 +122,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.godiegh.clipx.CardPhase
 import com.godiegh.clipx.ClipType
+import com.godiegh.clipx.ClipxApplication
 import com.godiegh.clipx.ConnectionStatus
 import com.godiegh.clipx.DeviceType
 import com.godiegh.clipx.FloatingButtonPrefs
@@ -1701,7 +1702,7 @@ fun SendScreen(
                     }
                 }
                 if (showOverlayExplainer) {
-                    androidx.compose.material3.AlertDialog(
+                    AlertDialog(
                         onDismissRequest = { showOverlayExplainer = false },
                         title = { Text("Allow display over other apps") },
                         text = {
@@ -1716,6 +1717,7 @@ fun SendScreen(
                             TextButton(onClick = {
                                 showOverlayExplainer = false
                                 FloatingButtonPrefs.markPendingEnable(uiContext, true)
+                                (uiContext.applicationContext as ClipxApplication).holdCore("overlay-settings")
                                 uiContext.startActivity(
                                     FloatingButtonPrefs.overlayPermissionIntent(
                                         uiContext

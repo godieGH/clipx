@@ -49,6 +49,7 @@ fun ClipxApp(viewModel: ClipxCoreViewModel) {
     // A Wi-Fi code carries everything needed, so scanning one joins the network.
     val scanWifiQr: () -> Unit = remember {
         {
+            application.holdCore("qrcode-scan")
             GmsBarcodeScanning.getClient(context).startScan()
                 .addOnSuccessListener { barcode ->
                     viewModel.networkGuidance.joinFromQr(barcode.rawValue)
@@ -214,6 +215,7 @@ fun ClipxApp(viewModel: ClipxCoreViewModel) {
                                 canSendAsLink = viewModel::canSendAsLink,
                                 onSendLink = viewModel::sendLink,
                                 onPickFiles = {
+                                    application.holdCore("file-picker")
                                     pickFiles.launch(arrayOf("*/*"))
                                 },
                                 onRemovePendingFile = viewModel::removePendingFile,

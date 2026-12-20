@@ -952,6 +952,11 @@ impl NetworkLinkManager {
         self.inner.provider.wifi_radio_state().await
     }
 
+    /// Whether an activation is still in effect, if the provider can tell.
+    pub async fn activation_alive(&self, handle: &str) -> Option<bool> {
+        self.inner.provider.activation_alive(handle).await
+    }
+
     /// Describes what `request` needs right now: supported or not, and
     /// whether it needs a permission or the user's involvement first.
     ///

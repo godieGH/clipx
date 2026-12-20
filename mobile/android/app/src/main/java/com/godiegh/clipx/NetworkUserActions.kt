@@ -125,6 +125,7 @@ class NetworkUserActionActivity : ComponentActivity() {
                 try {
                     settingsLauncher.launch(Intent(Settings.Panel.ACTION_WIFI))
                 } catch (_: ActivityNotFoundException) {
+                    (application as ClipxApplication).holdCore("wifi-settings")
                     try {
                         settingsLauncher.launch(Intent(Settings.ACTION_WIFI_SETTINGS))
                     } catch (_: ActivityNotFoundException) {
