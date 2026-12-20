@@ -125,7 +125,8 @@ fn is_sensitive(name: &str) -> bool {
 fn scrub_addresses(text: &str) -> String {
     text.split(' ')
         .map(|word| {
-            let inner = word.trim_matches(|c| matches!(c, ',' | ';' | '.' | '(' | ')' | '"' | '\''));
+            let inner =
+                word.trim_matches(|c| matches!(c, ',' | ';' | '.' | '(' | ')' | '"' | '\''));
             let inner = if inner.ends_with("::") {
                 inner
             } else {
@@ -141,7 +142,11 @@ fn scrub_addresses(text: &str) -> String {
         .join(" ")
 }
 
-fn write_field(out: &mut dyn std_fmt::Write, name: &str, value: &dyn std_fmt::Debug) -> std_fmt::Result {
+fn write_field(
+    out: &mut dyn std_fmt::Write,
+    name: &str,
+    value: &dyn std_fmt::Debug,
+) -> std_fmt::Result {
     if name.starts_with("log.") {
         return Ok(());
     }

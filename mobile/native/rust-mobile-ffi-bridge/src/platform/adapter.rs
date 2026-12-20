@@ -3,13 +3,11 @@
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
 
-use clipx_core::netio::netlink::mobile::{
-    ActivationDone, MobileChangeNotifier, MobileNetwork,
-};
+use clipx_core::netio::netlink::mobile::{ActivationDone, MobileChangeNotifier, MobileNetwork};
 use clipx_core::netio::netlink::platform::{
     ActivationOutcome, ActivationRequest, ActivationSupport, JoinCredentials, NetworkChange,
     P2pPeerId, P2pRequestId, PlatformLink, PlatformNetworkError, ProviderCapabilities,
-    SupportStatus,
+    SupportStatus, WifiRadioState,
 };
 use clipx_core::netio::netlink::{
     LinkAddress, LinkId, LinkKind, LinkMetrics, LinkState, NetworkRole,
@@ -17,9 +15,10 @@ use clipx_core::netio::netlink::{
 
 use super::{
     ClipboardPlatform, ClipxEventListener, MobileActivationFailure, MobileActivationRequest,
-    MobileActivationResult, MobileActivationSupport, MobileLinkKind, MobileLinkState,
-    MobileNetworkChange, MobileNetworkLink, MobileNetworkRole, MobileProviderCapabilities,
-    MobileSupportStatus, NetworkPlatform, NotificationPlatform,
+    MobileActivationResult, MobileActivationSupport, MobileGuidanceLink, MobileLinkKind,
+    MobileLinkState, MobileNetworkChange, MobileNetworkGuidance, MobileNetworkLink,
+    MobileNetworkRole, MobileProviderCapabilities, MobileSupportStatus, MobileWifiFlow,
+    MobileWifiRadio, NetworkGuidanceListener, NetworkPlatform, NotificationPlatform,
 };
 
 #[derive(Clone)]
@@ -84,7 +83,10 @@ impl clipx_core::platform::NotificationPrompter for NotificationAdapter {
 }
 
 #[derive(Clone)]
-pub struct ClipxEventAdapter(pub Arc<dyn ClipxEventListener>);
+pub struct ClipxEventAdapter(
+    pub Arc<dyn ClipxEventListener>,
+    pub Arc<dyn NetworkGuidanceListener>,
+);
 
 impl clipx_core::platform::CoreEventListener for ClipxEventAdapter {
     fn on_clipboard_change(&self) {
@@ -98,6 +100,11 @@ impl clipx_core::platform::CoreEventListener for ClipxEventAdapter {
     fn on_pairing_change(&self, device_id: String, state: u8, message: String) {
         self.0.on_pairing_change(device_id, state, message);
     }
+
+    fn on_network_guidance_change(&self) {
+        self.1.on_guidance_changed();
+    }
+
     fn on_file_transfer(
         &self,
         entry_id: String,
@@ -218,9 +225,20 @@ impl MobileNetwork for NetworkPlatformAdapter {
 
     fn activation_support(&self, request: &ActivationRequest) -> ActivationSupport {
         let Some(request) = request_to_ffi(request) else {
-            return ActivationSupport::unsupported("this request is not supported on this platform");
+            return ActivationSupport::unsupported(
+                "this request is not supported on this platform",
+            );
         };
         support_from_ffi(self.0.activation_support(request))
+    }
+
+    fn wifi_radio_state(&self) -> WifiRadioState {
+        match self.0.wifi_radio_state() {
+            MobileWifiRadio::Unknown => WifiRadioState::Unknown,
+            MobileWifiRadio::On => WifiRadioState::On,
+            MobileWifiRadio::Off => WifiRadioState::Off,
+            MobileWifiRadio::Unavailable => WifiRadioState::Unavailable,
+        }
     }
 
     fn bind_socket_fd(&self, fd: i32, link_id: &LinkId) -> Result<(), PlatformNetworkError> {
@@ -307,10 +325,7 @@ fn link_from_ffi(link: MobileNetworkLink) -> PlatformLink {
                 .metrics
                 .link_speed_bps
                 .and_then(|v| u64::try_from(v).ok()),
-            signal_percent: link
-                .metrics
-                .signal_percent
-                .map(|v| v.clamp(0, 100) as u8),
+            signal_percent: link.metrics.signal_percent.map(|v| v.clamp(0, 100) as u8),
             metered: link.metrics.metered,
         },
     }
@@ -363,7 +378,9 @@ fn support_from_ffi(support: MobileActivationSupport) -> ActivationSupport {
 
 /// Turns the host's final answer into the core's result. A failure keeps
 /// its reason in the message, because the core's error type is a string.
-fn outcome_from_ffi(result: MobileActivationResult) -> Result<ActivationOutcome, PlatformNetworkError> {
+fn outcome_from_ffi(
+    result: MobileActivationResult,
+) -> Result<ActivationOutcome, PlatformNetworkError> {
     match result {
         MobileActivationResult::Success {
             handle,
@@ -399,5 +416,56 @@ fn outcome_from_ffi(result: MobileActivationResult) -> Result<ActivationOutcome,
                 Err(PlatformNetworkError::new(format!("{prefix}: {message}")))
             }
         }
+    }
+}
+
+/// Turns the Controller's facts into the record the host reads.
+pub fn guidance_to_ffi(g: clipx_core::controller::NetworkGuidance) -> MobileNetworkGuidance {
+    use clipx_core::controller::WifiFlow;
+    let (hosted_ssid, hosted_passphrase) = match g.hosted {
+        Some(hosted) => (hosted.ssid, hosted.passphrase),
+        None => (String::new(), String::new()),
+    };
+    MobileNetworkGuidance {
+        wifi_radio: match g.wifi_radio {
+            WifiRadioState::Unknown => MobileWifiRadio::Unknown,
+            WifiRadioState::On => MobileWifiRadio::On,
+            WifiRadioState::Off => MobileWifiRadio::Off,
+            WifiRadioState::Unavailable => MobileWifiRadio::Unavailable,
+        },
+        no_network: g.no_network,
+        quiet_network: g.quiet_network,
+        wifi_flow: match g.wifi_flow {
+            WifiFlow::Idle => MobileWifiFlow::Idle,
+            WifiFlow::Enabling => MobileWifiFlow::Enabling,
+            WifiFlow::Waiting => MobileWifiFlow::Waiting,
+            WifiFlow::Connected => MobileWifiFlow::Connected,
+            WifiFlow::NotConnected => MobileWifiFlow::NotConnected,
+        },
+        join_may_disconnect: g.join_may_disconnect,
+        links: g
+            .links
+            .into_iter()
+            .map(|l| MobileGuidanceLink {
+                name: l.name,
+                kind: match l.kind {
+                    LinkKind::Ethernet => MobileLinkKind::Ethernet,
+                    LinkKind::Wifi => MobileLinkKind::Wifi,
+                    LinkKind::WifiDirect => MobileLinkKind::WifiDirect,
+                    LinkKind::Cellular => MobileLinkKind::Cellular,
+                    LinkKind::Tunnel => MobileLinkKind::Tunnel,
+                    LinkKind::Other => MobileLinkKind::Other,
+                },
+            })
+            .collect(),
+        can_enable_wifi: g.offers.can_enable_wifi,
+        can_start_group: g.offers.can_start_group,
+        can_start_hotspot: g.offers.can_start_hotspot,
+        can_join_network: g.offers.can_join_network,
+        busy: g.busy.map(|b| b.as_str().to_string()).unwrap_or_default(),
+        last_error: g.last_error.unwrap_or_default(),
+        group_exists: g.group_exists,
+        hosted_ssid,
+        hosted_passphrase,
     }
 }

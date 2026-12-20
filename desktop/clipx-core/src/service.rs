@@ -215,6 +215,8 @@ where
         core_events_tx.clone(),
         shutdown_rx.clone(),
         ControllerSettings::default(),
+        // No automatic behaviour is shipped yet; policies plug in here.
+        Vec::new(),
     );
     tasks.push(controller_task);
 
@@ -345,8 +347,9 @@ where
                             Ok(event) => match event {
                                 crate::platform::CoreEvent::DevicesChanged => events.on_device_change(),
                                 crate::platform::CoreEvent::ClipboardChanged => events.on_clipboard_change(),
-                                // Desktop UI only: mobile has no network guidance card yet.
-                                crate::platform::CoreEvent::NetworkGuidanceChanged => {}
+                                crate::platform::CoreEvent::NetworkGuidanceChanged => {
+                                    events.on_network_guidance_change()
+                                }
                                 crate::platform::CoreEvent::PairingChanged { device_id, state, message } => {
                                     let state = match state {
                                         crate::platform::PairingEventState::Started => 0,

@@ -25,6 +25,7 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.filterNotNull
 
 
 /**
@@ -109,7 +110,8 @@ class ClipxCoreViewModel(
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 16)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
-    private var bridge: BridgeService? = null
+    private val bridge: BridgeService?
+        get() = application.bridgeService
     private var scanJob: Job? = null
 
     // Max files being copied/offered at once. Flash storage gets slower with many
@@ -121,10 +123,10 @@ class ClipxCoreViewModel(
             application.coreEvents.collect(::handleEvent)
         }
         viewModelScope.launch {
-            bridge = application.awaitBridgeService()
-            refreshAll()
-            refreshAvailable()
-            refreshAvailable()
+            application.bridgeFlow.filterNotNull().collect {
+                refreshAll()
+                refreshAvailable()
+            }
         }
 
     }
@@ -172,10 +174,28 @@ class ClipxCoreViewModel(
         loading = false
     }
 
+    /**
+     * Refresh failures are reported once per failure, not once per refresh.
+     * The device scan refreshes every couple of seconds, so a failure that
+     * lasts (a core that is not running, say) would otherwise show a message
+     * every time. It is reported again only after a refresh worked in between.
+     */
+    private val failingRefreshes = mutableSetOf<String>()
+
+    private fun refreshSucceeded(key: String) {
+        failingRefreshes.remove(key)
+    }
+
+    private fun refreshFailed(key: String, error: Throwable, fallback: String) {
+        lastError = error.message
+        if (failingRefreshes.add(key)) emitMessage(error.message ?: fallback)
+    }
+
     suspend fun refreshIdentity() {
         bridge?.let { service ->
             runCatching { service.getIdentity() }
                 .onSuccess { value ->
+                    refreshSucceeded("identity")
                     identity = ThisDeviceInfo(
                         id = value.id,
                         name = value.name,
@@ -185,10 +205,7 @@ class ClipxCoreViewModel(
                         wsPort = value.wsPort.toInt(),
                     )
                 }
-                .onFailure {
-                    lastError = it.message
-                    emitMessage(it.message ?: "failed to fetch device identity")
-                }
+                .onFailure { refreshFailed("identity", it, "failed to fetch device identity") }
         }
     }
 
@@ -196,6 +213,7 @@ class ClipxCoreViewModel(
         bridge?.let { service ->
             runCatching { service.getPairedDevices() }
                 .onSuccess { list ->
+                    refreshSucceeded("paired")
                     pairedDevices = list.map {
                         PairedDevice(
                             id = it.id,
@@ -210,10 +228,7 @@ class ClipxCoreViewModel(
                         )
                     }
                 }
-                .onFailure {
-                    lastError = it.message
-                    emitMessage(it.message ?: "failed to refresh paired devices")
-                }
+                .onFailure { refreshFailed("paired", it, "failed to refresh paired devices") }
         }
     }
 
@@ -221,6 +236,7 @@ class ClipxCoreViewModel(
         bridge?.let { service ->
             runCatching { service.getAvailableDevices() }
                 .onSuccess { list ->
+                    refreshSucceeded("available")
                     availableDevices = list
                         .filterNot { candidate -> pairedDevices.any { it.id == candidate.id } }
                         .map {
@@ -232,10 +248,7 @@ class ClipxCoreViewModel(
                             )
                         }
                 }
-                .onFailure {
-                    lastError = it.message
-                    emitMessage(it.message ?: "failed to fetch discovered devices")
-                }
+                .onFailure { refreshFailed("available", it, "failed to fetch discovered devices") }
         }
     }
 
@@ -243,6 +256,7 @@ class ClipxCoreViewModel(
         bridge?.let { service ->
             runCatching { service.getClipboardHistory(0u) }
                 .onSuccess { list ->
+                    refreshSucceeded("history")
                     historyItems = list.map {
                         val type = when (it.kind.lowercase()) {
                             "rich_text", "richtext" -> ClipType.RICH_TEXT
@@ -269,12 +283,14 @@ class ClipxCoreViewModel(
                         )
                     }
                 }
-                .onFailure {
-                    lastError = it.message
-                    emitMessage(it.message ?: "failed to fetch history items")
-                }
+                .onFailure { refreshFailed("history", it, "failed to fetch history items") }
         }
     }
+
+    /** The network guidance cards' facts and what the user did on them. */
+    val networkGuidance = NetworkGuidanceModel(application, viewModelScope, ::emitMessage)
+
+    fun setUiVisible(visible: Boolean) = networkGuidance.setUiVisible(visible)
 
     fun pair(deviceId: String) {
         requestingPairId = deviceId
@@ -386,14 +402,14 @@ class ClipxCoreViewModel(
         writtenText = null
     }
 
-    fun openLink(context: android.content.Context, url: String) {
+    fun openLink(context: Context, url: String) {
         viewModelScope.launch {
             runCatching {
                 val safe = bridge?.normalizeLink(url) ?: error("Clipx core is not ready")
                 context.startActivity(
-                    android.content.Intent(android.content.Intent.ACTION_VIEW, safe.toUri())
-                        .addCategory(android.content.Intent.CATEGORY_BROWSABLE)
-                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    Intent(Intent.ACTION_VIEW, safe.toUri())
+                        .addCategory(Intent.CATEGORY_BROWSABLE)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 )
             }.onFailure { emitMessage(it.message ?: "Could not open the link") }
         }
@@ -405,7 +421,7 @@ class ClipxCoreViewModel(
     }
 
     fun enqueueFiles(context: Context, uris: List<Uri>) {
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO) {
             val known = pendingFiles.toMutableList()
             val accepted = mutableListOf<OutgoingFile>()
             var skipped = 0
@@ -415,7 +431,7 @@ class ClipxCoreViewModel(
                 known += f
                 accepted += f
             }
-            withContext(kotlinx.coroutines.Dispatchers.Main) {
+            withContext(Dispatchers.Main) {
                 pendingFiles = pendingFiles + accepted.filter { a -> pendingFiles.none { it.uri == a.uri } }
                 if (skipped > 0) emitMessage("$skipped duplicate file${if (skipped == 1) "" else "s"} skipped")
             }
@@ -438,8 +454,7 @@ class ClipxCoreViewModel(
     }.getOrNull()
 
     private fun isDuplicate(context: Context, f: OutgoingFile, existing: List<OutgoingFile>): Boolean {
-        if (existing.any { it.uri == f.uri }) return true
-        return existing
+        return existing.any { it.uri == f.uri } || existing
             .filter { it.size == f.size || it.size == 0L || f.size == 0L }
             .any { sameContent(context, it.uri, f.uri) }
     }
@@ -476,8 +491,8 @@ class ClipxCoreViewModel(
             text,
             null,
             listOf("text/plain"),
-            false,
-            true
+            isImage = false,
+            isText = true
         )
 
         sharedSyncRequested = true
@@ -494,15 +509,15 @@ class ClipxCoreViewModel(
         if (item == null) { emitMessage("Select clipboard content to send"); return }
         sendBlockedReason()?.let { emitMessage(it); return }
         val targets = activeTargets()
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 when {
                     item.isFile -> {
-                        val uri = item.fileUri?.let(android.net.Uri::parse) ?: error("Clipboard file is unavailable")
+                        val uri = item.fileUri?.let(Uri::parse) ?: error("Clipboard file is unavailable")
                         sendUriAsFile(context, uri, item.fileName ?: "clipboard-file", item.fileMimeType ?: "application/octet-stream", targets = targets)
                     }
                     item.isImage -> {
-                        val uri = item.fileUri?.let(android.net.Uri::parse)
+                        val uri = item.fileUri?.let(Uri::parse)
                             ?: error("Clipboard image is unavailable")
 
                         val dimensions = AndroidClipboardPlatform.readImageDimensions(context, uri)
@@ -546,8 +561,8 @@ class ClipxCoreViewModel(
                 }
             }.onSuccess {
                 AndroidClipboardPlatform.setLastSyncedMarker(context, AndroidClipboardPlatform.markerFor(item))
-                withContext(kotlinx.coroutines.Dispatchers.Main) { emitMessage("Clipboard sent"); onDone() }
-            }.onFailure { withContext(kotlinx.coroutines.Dispatchers.Main) { emitMessage(it.message ?: "Could not send clipboard") } }
+                withContext(Dispatchers.Main) { emitMessage("Clipboard sent"); onDone() }
+            }.onFailure { withContext(Dispatchers.Main) { emitMessage(it.message ?: "Could not send clipboard") } }
         }
     }
 
@@ -563,16 +578,16 @@ class ClipxCoreViewModel(
         }
 
         val targets = activeTargets()
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 val service = bridge ?: error("Clipx core is not ready")
                 service.sendClipboard(text, targets)
             }.onSuccess {
-                withContext(kotlinx.coroutines.Dispatchers.Main) {
+                withContext(Dispatchers.Main) {
                     emitMessage("Text sent")
                 }
             }.onFailure {
-                withContext(kotlinx.coroutines.Dispatchers.Main) {
+                withContext(Dispatchers.Main) {
                     emitMessage(it.message ?: "Could not send text")
                 }
             }
@@ -591,16 +606,16 @@ class ClipxCoreViewModel(
         }
 
         val targets = activeTargets()
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 val service = bridge ?: error("Clipx core is not ready")
                 service.sendLink(text, targets)
             }.onSuccess {
-                withContext(kotlinx.coroutines.Dispatchers.Main) {
+                withContext(Dispatchers.Main) {
                     emitMessage("Link sent")
                 }
             }.onFailure {
-                withContext(kotlinx.coroutines.Dispatchers.Main) {
+                withContext(Dispatchers.Main) {
                     emitMessage(it.message ?: "Could not send link")
                 }
             }
@@ -728,10 +743,8 @@ class ClipxCoreViewModel(
                 application.setBridgeService(null)
                 context.stopService(Intent(context, ClipxCoreForegroundService::class.java))
                 ClipxCoreForegroundService.start(context)
-                bridge = application.awaitBridgeService()
+                application.awaitBridgeService()
                 refreshSystemClipboard(context)
-                refreshAll()
-                refreshAvailable()
             } catch (t: Throwable) {
                 lastError = t.message ?: "Refresh failed"
             } finally {
@@ -741,8 +754,7 @@ class ClipxCoreViewModel(
     }
 
     private fun isLocalFileAvailable(path: String): Boolean {
-        if (path.isBlank()) return false
-        return runCatching {
+        return path.isNotBlank() && runCatching {
             val uri = path.toUri()
             when (uri.scheme?.lowercase()) {
                 "content" -> application.contentResolver.openFileDescriptor(uri, "r")?.use { true } ?: false
@@ -920,6 +932,7 @@ class ClipxCoreViewModel(
         floatingButtonEnabled = FloatingButtonPrefs.isActive(context)
     }
 
+    @Suppress("UNUSED")
     fun sendClipboardItem(content: String) {
         viewModelScope.launch {
             val service = bridge
@@ -973,6 +986,7 @@ class ClipxCoreViewModel(
         scanJob = null
     }
 
+    @Suppress("UNUSED")
     fun clearError() {
         lastError = null
     }
@@ -982,6 +996,7 @@ class ClipxCoreViewModel(
     }
 
     override fun onCleared() {
+        networkGuidance.release()
         stopActiveScan()
         // no need to call the super.onCleared it is annotated @Empty or has
         // code that shouldn't be run when overridden
@@ -1038,7 +1053,7 @@ data class FileTransferUi(
 
 fun transferKey(deviceId: String, fileId: String): String = "$deviceId|$fileId"
 
-private fun readImage(context: Context, uri: android.net.Uri): Triple<Int, Int, ByteArray>? {
+private fun readImage(context: Context, uri: Uri): Triple<Int, Int, ByteArray>? {
     val bitmap = context.contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it) } ?: return null
     val pixels = IntArray(bitmap.width * bitmap.height)
     bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)

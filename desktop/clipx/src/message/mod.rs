@@ -173,36 +173,44 @@ pub mod types {
         pub kind: String,
     }
 
-    /// What the Core Controller says the user should be told about the network.
+    /// What the Core Controller observed about the network: independent facts
+    /// the UI turns into whatever it shows. It says nothing about layout.
     #[derive(Serialize, Deserialize, Clone)]
     #[serde(rename_all = "camelCase")]
     pub struct NetworkGuidance {
-        /// `none`, `noNetwork`, `quietNetwork` or `hosting`.
-        pub state: String,
-        pub can_enable_wifi: bool,
-        pub can_host_group: bool,
-        pub can_join_network: bool,
+        /// `unknown`, `on`, `off` or `unavailable`.
+        pub wifi_radio: String,
+        /// `idle`, `enabling`, `waiting`, `connected` or `notConnected`.
+        pub wifi_flow: String,
+        pub no_network: bool,
+        pub quiet_network: bool,
+        /// Joining a Wi-Fi network would replace the current connection.
+        pub join_may_disconnect: bool,
         pub links: Vec<GuidanceLink>,
+        pub can_enable_wifi: bool,
+        pub can_start_group: bool,
+        pub can_start_hotspot: bool,
+        pub can_join_network: bool,
         /// The action in progress, or empty.
         pub busy: String,
         pub last_error: String,
-        pub wifi_on_no_network: bool,
-        /// Wi-Fi was just turned on and the core is waiting for a network.
-        pub waiting_for_network: bool,
-        /// ClipX already hosts a group, so its details can be shown again.
+        /// ClipX shares a network of its own.
         pub group_exists: bool,
-        /// The hosted network's join details. Empty unless `state` is `hosting`.
+        /// Its join details, for as long as `group_exists`.
         pub hosted_ssid: String,
         pub hosted_passphrase: String,
     }
 
-    // A derived Debug would put the hosted network's password in the logs.
+    // A derived Debug would put the shared network's password in the logs.
     impl std::fmt::Debug for NetworkGuidance {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.debug_struct("NetworkGuidance")
-                .field("state", &self.state)
-                .field("links", &self.links)
+                .field("wifi_radio", &self.wifi_radio)
+                .field("wifi_flow", &self.wifi_flow)
+                .field("no_network", &self.no_network)
+                .field("quiet_network", &self.quiet_network)
                 .field("busy", &self.busy)
+                .field("group_exists", &self.group_exists)
                 .field("hosted_ssid", &self.hosted_ssid)
                 .field("hosted_passphrase", &"<hidden>")
                 .finish_non_exhaustive()
@@ -211,19 +219,27 @@ pub mod types {
 
     impl From<crate::clipx::NetworkGuidanceResponse> for NetworkGuidance {
         fn from(r: crate::clipx::NetworkGuidanceResponse) -> Self {
-            use crate::clipx::GuidanceState;
-            let state = match GuidanceState::try_from(r.state) {
-                Ok(GuidanceState::GuidanceNoNetwork) => "noNetwork",
-                Ok(GuidanceState::GuidanceQuietNetwork) => "quietNetwork",
-                Ok(GuidanceState::GuidanceHosting) => "hosting",
-                // None, and any state a newer core adds that this UI does not know.
-                _ => "none",
+            use crate::clipx::{WifiFlow, WifiRadio};
+            let wifi_radio = match WifiRadio::try_from(r.wifi_radio) {
+                Ok(WifiRadio::RadioOn) => "on",
+                Ok(WifiRadio::RadioOff) => "off",
+                Ok(WifiRadio::RadioUnavailable) => "unavailable",
+                // Unknown, and any value a newer core adds.
+                _ => "unknown",
+            };
+            let wifi_flow = match WifiFlow::try_from(r.wifi_flow) {
+                Ok(WifiFlow::FlowEnabling) => "enabling",
+                Ok(WifiFlow::FlowWaiting) => "waiting",
+                Ok(WifiFlow::FlowConnected) => "connected",
+                Ok(WifiFlow::FlowNotConnected) => "notConnected",
+                _ => "idle",
             };
             Self {
-                state: state.to_string(),
-                can_enable_wifi: r.can_enable_wifi,
-                can_host_group: r.can_host_group,
-                can_join_network: r.can_join_network,
+                wifi_radio: wifi_radio.to_string(),
+                wifi_flow: wifi_flow.to_string(),
+                no_network: r.no_network,
+                quiet_network: r.quiet_network,
+                join_may_disconnect: r.join_may_disconnect,
                 links: r
                     .links
                     .into_iter()
@@ -232,10 +248,12 @@ pub mod types {
                         kind: l.kind,
                     })
                     .collect(),
+                can_enable_wifi: r.can_enable_wifi,
+                can_start_group: r.can_start_group,
+                can_start_hotspot: r.can_start_hotspot,
+                can_join_network: r.can_join_network,
                 busy: r.busy,
                 last_error: r.last_error,
-                wifi_on_no_network: r.wifi_on_no_network,
-                waiting_for_network: r.waiting_for_network,
                 group_exists: r.group_exists,
                 hosted_ssid: r.hosted_ssid,
                 hosted_passphrase: r.hosted_passphrase,
@@ -379,8 +397,8 @@ pub trait IpcCmdBridge {
         &mut self,
     ) -> impl std::future::Future<Output = Result<types::NetworkGuidance, String>> + Send;
     /// Asks the core to do something about the network on the user's behalf.
-    /// `action` is `enable_wifi`, `start_group`, `stop_group`, `join`,
-    /// `show_group` or `hide_group`. Returns
+    /// `action` is `enable_wifi`, `start_group`, `start_hotspot`, `stop_group`
+    /// or `join`. Returns
     /// once the core accepted or refused it; the outcome arrives as guidance.
     fn network_action(
         &mut self,
@@ -1002,8 +1020,7 @@ impl IpcCmdBridge for crate::ipc::non_blocking::Client {
             "start_group" => Action::StartGroup,
             "stop_group" => Action::StopGroup,
             "join" => Action::Join,
-            "show_group" => Action::ShowGroup,
-            "hide_group" => Action::HideGroup,
+            "start_hotspot" => Action::StartHotspot,
             other => return Err(format!("Unknown network action: {other}")),
         };
         if !self.is_running() {

@@ -256,7 +256,7 @@ async fn listen_for_devices(
                     continue;
                 }
                 tracing::trace!(
-                    %src_addr, 
+                    %src_addr,
                     device_type=?proto::DeviceType::try_from(announce.device_type),
                     device_name=announce.device_name,
                     peer_hello=?announce.hello,

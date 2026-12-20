@@ -171,6 +171,12 @@ pub trait NetworkLinkProvider: Send + Sync {
         ProviderCapabilities::default()
     }
 
+    /// Whether the Wi-Fi radio is on. Defaults to unknown, which callers
+    /// treat as "do not claim anything".
+    async fn wifi_radio_state(&self) -> WifiRadioState {
+        WifiRadioState::Unknown
+    }
+
     /// Describes what `request` needs right now before it can run.
     ///
     /// [`capabilities`](Self::capabilities) answers whether the platform
@@ -341,6 +347,22 @@ impl ProviderCapabilities {
             | ActivationRequest::AcceptWifiDirectRequest(_) => self.can_wifi_direct_p2p,
         }
     }
+}
+
+/// Whether the Wi-Fi radio is on, as reported by
+/// [`NetworkLinkProvider::wifi_radio_state`].
+///
+/// This is an observation, not a request: it says nothing about whether the
+/// radio is connected to a network.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WifiRadioState {
+    /// The platform cannot tell. Callers must not assume either way.
+    #[default]
+    Unknown,
+    On,
+    Off,
+    /// There is no Wi-Fi radio at all.
+    Unavailable,
 }
 
 /// Whether the platform can carry out a request at all, as reported by

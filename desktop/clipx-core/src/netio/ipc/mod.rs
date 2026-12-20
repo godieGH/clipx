@@ -1,6 +1,6 @@
 use crate::{
     clipboard::manager::ClipboardCommand,
-    controller::{ControllerHandle, GuidanceState, NetworkAction, NetworkGuidance},
+    controller::{ControllerHandle, NetworkAction, NetworkGuidance},
     device::manager::{DeviceCommands, SeenMode},
     logging::{self, LogRecord},
     message::proto::clipx,
@@ -1069,11 +1069,8 @@ impl IpcService {
                     Ok(Action::StopGroup) => {
                         controller.request_action(NetworkAction::StopGroup).await
                     }
-                    Ok(Action::ShowGroup) => {
-                        controller.request_action(NetworkAction::ShowGroup).await
-                    }
-                    Ok(Action::HideGroup) => {
-                        controller.request_action(NetworkAction::HideGroup).await
+                    Ok(Action::StartHotspot) => {
+                        controller.request_action(NetworkAction::StartHotspot).await
                     }
                     Ok(Action::Join) => {
                         controller
@@ -1212,22 +1209,17 @@ fn link_kind_name(kind: LinkKind) -> &'static str {
 /// Turns the Controller's guidance into the IPC response. The hosted
 /// network's password is only ever sent here, to a client that asked.
 fn guidance_to_ipc(guidance: NetworkGuidance) -> clipx::NetworkGuidanceResponse {
-    use clipx::GuidanceState as Wire;
-    let state = match guidance.state {
-        GuidanceState::None => Wire::GuidanceNone,
-        GuidanceState::NoNetwork => Wire::GuidanceNoNetwork,
-        GuidanceState::QuietNetwork => Wire::GuidanceQuietNetwork,
-        GuidanceState::Hosting => Wire::GuidanceHosting,
-    };
+    use crate::controller::WifiFlow;
+    use crate::netio::netlink::platform::WifiRadioState;
     let (hosted_ssid, hosted_passphrase) = match guidance.hosted {
         Some(hosted) => (hosted.ssid, hosted.passphrase),
         None => (String::new(), String::new()),
     };
     clipx::NetworkGuidanceResponse {
-        state: state as i32,
-        can_enable_wifi: guidance.can_enable_wifi,
-        can_host_group: guidance.can_host_group,
-        can_join_network: guidance.can_join_network,
+        can_enable_wifi: guidance.offers.can_enable_wifi,
+        can_start_group: guidance.offers.can_start_group,
+        can_start_hotspot: guidance.offers.can_start_hotspot,
+        can_join_network: guidance.offers.can_join_network,
         links: guidance
             .links
             .into_iter()
@@ -1241,11 +1233,25 @@ fn guidance_to_ipc(guidance: NetworkGuidance) -> clipx::NetworkGuidanceResponse 
             .map(|kind| kind.as_str().to_string())
             .unwrap_or_default(),
         last_error: guidance.last_error.unwrap_or_default(),
-        wifi_on_no_network: guidance.wifi_on_no_network,
-        waiting_for_network: guidance.waiting_for_network,
         group_exists: guidance.group_exists,
         hosted_ssid,
         hosted_passphrase,
+        wifi_radio: match guidance.wifi_radio {
+            WifiRadioState::Unknown => clipx::WifiRadio::RadioUnknown,
+            WifiRadioState::On => clipx::WifiRadio::RadioOn,
+            WifiRadioState::Off => clipx::WifiRadio::RadioOff,
+            WifiRadioState::Unavailable => clipx::WifiRadio::RadioUnavailable,
+        } as i32,
+        no_network: guidance.no_network,
+        quiet_network: guidance.quiet_network,
+        wifi_flow: match guidance.wifi_flow {
+            WifiFlow::Idle => clipx::WifiFlow::FlowIdle,
+            WifiFlow::Enabling => clipx::WifiFlow::FlowEnabling,
+            WifiFlow::Waiting => clipx::WifiFlow::FlowWaiting,
+            WifiFlow::Connected => clipx::WifiFlow::FlowConnected,
+            WifiFlow::NotConnected => clipx::WifiFlow::FlowNotConnected,
+        } as i32,
+        join_may_disconnect: guidance.join_may_disconnect,
     }
 }
 
@@ -1705,7 +1711,8 @@ mod socket_tests {
         .await;
         match expect_response(&mut ui).await.response {
             Some(clipx::ipc_response::Response::NetworkGuidance(r)) => {
-                assert_eq!(r.state, clipx::GuidanceState::GuidanceNone as i32);
+                assert_eq!(r.wifi_radio, clipx::WifiRadio::RadioUnknown as i32);
+                assert!(!r.group_exists);
                 assert!(r.hosted_passphrase.is_empty());
             }
             other => panic!("unexpected response: {other:?}"),

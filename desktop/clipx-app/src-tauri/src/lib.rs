@@ -990,13 +990,12 @@ async fn diagnostics_subscribe(
     session_id: u64,
     after_seq: u64,
 ) -> Result<LogFeed, String> {
-    let request = clipx::ipc_request::Request::DiagnosticsSubscribe(
-        clipx::DiagnosticsSubscribeRequest {
+    let request =
+        clipx::ipc_request::Request::DiagnosticsSubscribe(clipx::DiagnosticsSubscribeRequest {
             session_id,
             after_seq,
             stop: false,
-        },
-    );
+        });
     match diagnostics_request(&state, request).await? {
         Some(clipx::ipc_response::Response::DiagnosticsSubscribe(r)) => Ok(LogFeed {
             session_id: r.session_id,
@@ -1008,20 +1007,18 @@ async fn diagnostics_subscribe(
 
 #[tauri::command]
 async fn diagnostics_unsubscribe(state: State<'_, AppState>) -> Result<(), String> {
-    let request = clipx::ipc_request::Request::DiagnosticsSubscribe(
-        clipx::DiagnosticsSubscribeRequest {
+    let request =
+        clipx::ipc_request::Request::DiagnosticsSubscribe(clipx::DiagnosticsSubscribeRequest {
             session_id: 0,
             after_seq: 0,
             stop: true,
-        },
-    );
+        });
     diagnostics_request(&state, request).await.map(|_| ())
 }
 
 #[tauri::command]
 async fn diagnostics_clear(state: State<'_, AppState>) -> Result<u64, String> {
-    let request =
-        clipx::ipc_request::Request::DiagnosticsClear(clipx::DiagnosticsClearRequest {});
+    let request = clipx::ipc_request::Request::DiagnosticsClear(clipx::DiagnosticsClearRequest {});
     match diagnostics_request(&state, request).await? {
         Some(clipx::ipc_response::Response::DiagnosticsClear(r)) => Ok(r.last_seq),
         _ => Err("Unexpected diagnostics response".into()),

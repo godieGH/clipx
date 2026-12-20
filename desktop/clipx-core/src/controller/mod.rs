@@ -1,6 +1,5 @@
-//! The Core Controller: the part of the core that decides when the user
-//! needs to be told something about the network, and what they can do about
-//! it.
+//! The Core Controller: the part of the core that decides what the user
+//! should be told about the network, and what they can do about it.
 //!
 //! See `CORE_CONTROLLER_POLICY.md` for the rules this follows. In short:
 //!
@@ -17,17 +16,38 @@
 //!
 //! # What it reports
 //!
-//! [`NetworkGuidance`] is the one thing the UI needs. Its state is:
+//! [`NetworkGuidance`] is a set of **independent facts**, not one state and
+//! not a layout, because several can be true together (Wi-Fi is off *and* a
+//! network is being shared). The Controller never decides what a screen looks
+//! like: a UI turns the facts into whatever it shows (cards, banners, nothing)
+//! and keeps its own presentation state, such as which card the user already
+//! dealt with.
 //!
-//! * [`GuidanceState::NoNetwork`]: no usable local-network link for a
-//!   settle period. The user can turn Wi-Fi on, host a network, or join one.
-//! * [`GuidanceState::QuietNetwork`]: there are usable links, but no ClipX
-//!   announcement was heard on any of them for a while.
-//! * [`GuidanceState::Hosting`]: ClipX hosts a network and shows the join
-//!   details until a device is heard.
-//! * [`GuidanceState::None`]: nothing to say. This is also the state while
-//!   nobody is looking at the UI, or when silence would mean nothing
-//!   (discovery is not running).
+//! * `wifi_radio`: whether the Wi-Fi radio is on, off, or not known.
+//! * `wifi_flow`: how turning Wi-Fi on went (working, waiting for a network,
+//!   connected, or not connected after a while).
+//! * `no_network`: no usable local-network link for a settle period.
+//! * `quiet_network`: usable links, but no ClipX announcement was heard on
+//!   them for a while.
+//! * `offers`: which actions this platform can do right now.
+//! * `group_exists` / `hosted`: ClipX shares a network of its own. The join
+//!   details are reported for as long as it does.
+//! * `join_may_disconnect`: joining another Wi-Fi network would replace the
+//!   connection the device has now.
+//!
+//! Sharing a network is not a fallback: a user on a router may want a second
+//! network for one device without putting that device on the router.
+//!
+//! # Where automation plugs in
+//!
+//! The Controller is meant to be the one place where user settings meet
+//! automatic behaviour. A feature that wants to act on its own implements
+//! [`AutomationPolicy`]: it reads the guidance and proposes [`Intent`]s. It
+//! cannot run anything itself. Every intent passes the same authority check
+//! as a user's button press ([`authorize`]), and an automated one is refused
+//! unless the user enabled that specific action in
+//! [`AutomationSettings`]. All of them are off by default, and no policy is
+//! shipped yet.
 //!
 //! The decision is a plain state machine ([`ControllerState`]) that takes the
 //! current time as an argument, so it is tested without a runtime or a clock.
@@ -41,7 +61,9 @@ use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 
 use crate::netio::discovery::DiscoveryObservation;
-use crate::netio::netlink::platform::{ActivationRequest, JoinCredentials, SupportStatus};
+use crate::netio::netlink::platform::{
+    ActivationRequest, JoinCredentials, SupportStatus, WifiRadioState,
+};
 use crate::netio::netlink::{LinkId, LinkKind, LinkReadiness, NetworkLink, NetworkLinkManager};
 use crate::platform::CoreEvent;
 
@@ -62,6 +84,68 @@ pub struct ControllerSettings {
     pub wifi_wait: Duration,
     /// How often the Controller re-reads the links and re-evaluates.
     pub tick: Duration,
+    /// What the user allowed ClipX to do on its own. All off by default.
+    pub automation: AutomationSettings,
+}
+
+/// Actions the user allowed ClipX to take without being asked. Each one has
+/// its own switch; a general "automatic" setting would grant too much. All
+/// default to off, and nothing introduced later may change that default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct AutomationSettings {
+    /// Turn Wi-Fi on when it is off and nothing else is connected.
+    pub enable_wifi: bool,
+}
+
+/// What an automatic action relies on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AutomationPermission {
+    EnableWifi,
+}
+
+/// Who asked for an action.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Origin {
+    /// The user pressed a button.
+    User,
+    /// A policy decided on its own, relying on one specific permission.
+    Automation {
+        policy: &'static str,
+        permission: AutomationPermission,
+    },
+}
+
+/// An action a policy wants taken.
+pub struct Intent {
+    pub action: NetworkAction,
+    pub origin: Origin,
+}
+
+/// A feature that acts on its own: a rule, a schedule, later perhaps an
+/// assistant. It reads what the Controller observed and proposes intents. It
+/// cannot run anything itself, so a policy has no more authority than a
+/// button: its intents pass [`authorize`] like everything else.
+pub trait AutomationPolicy: Send {
+    fn name(&self) -> &'static str;
+    fn evaluate(&mut self, guidance: &NetworkGuidance, now: Instant) -> Vec<Intent>;
+}
+
+/// The one authority check. A user's request always passes. An automatic one
+/// passes only if the user enabled that exact action.
+pub fn authorize(origin: &Origin, automation: &AutomationSettings) -> Result<(), String> {
+    match origin {
+        Origin::User => Ok(()),
+        Origin::Automation { permission, .. } => {
+            let allowed = match permission {
+                AutomationPermission::EnableWifi => automation.enable_wifi,
+            };
+            if allowed {
+                Ok(())
+            } else {
+                Err("the user has not allowed this to happen automatically".to_string())
+            }
+        }
+    }
 }
 
 impl Default for ControllerSettings {
@@ -71,22 +155,9 @@ impl Default for ControllerSettings {
             quiet_after: Duration::from_secs(20),
             wifi_wait: Duration::from_secs(15),
             tick: Duration::from_secs(1),
+            automation: AutomationSettings::default(),
         }
     }
-}
-
-/// What the user should currently be told about the network.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum GuidanceState {
-    /// Nothing to tell.
-    #[default]
-    None,
-    /// No usable local-network link.
-    NoNetwork,
-    /// Usable links, but no announcement heard on them.
-    QuietNetwork,
-    /// ClipX hosts a network and waits for a device to join.
-    Hosting,
 }
 
 /// A usable local-network link, as the user is told about it.
@@ -98,7 +169,7 @@ pub struct GuidanceLink {
     pub kind: LinkKind,
 }
 
-/// The network ClipX hosts. Carries a password.
+/// The network ClipX shares. Carries a password.
 #[derive(Clone, PartialEq, Eq)]
 pub struct HostedNetwork {
     pub ssid: String,
@@ -119,11 +190,12 @@ impl fmt::Debug for HostedNetwork {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActionKind {
     EnableWifi,
+    /// Share a legacy Wi-Fi Direct group.
     StartGroup,
+    /// Share a hotspot.
+    StartHotspot,
     StopGroup,
     Join,
-    ShowGroup,
-    HideGroup,
 }
 
 impl ActionKind {
@@ -132,10 +204,9 @@ impl ActionKind {
         match self {
             ActionKind::EnableWifi => "enable_wifi",
             ActionKind::StartGroup => "start_group",
+            ActionKind::StartHotspot => "start_hotspot",
             ActionKind::StopGroup => "stop_group",
             ActionKind::Join => "join",
-            ActionKind::ShowGroup => "show_group",
-            ActionKind::HideGroup => "hide_group",
         }
     }
 }
@@ -145,15 +216,14 @@ impl ActionKind {
 pub enum NetworkAction {
     /// Turn the Wi-Fi radio on. There is deliberately no "turn off".
     EnableWifi,
-    /// Host a legacy Wi-Fi Direct group and show its join details.
+    /// Create a network of ClipX's own as a legacy Wi-Fi Direct group. The
+    /// join details come back in the guidance.
     StartGroup,
-    /// Stop the group ClipX is hosting.
+    /// Share a hotspot. What it needs differs by platform (Windows wants a
+    /// connected network to share), and the provider says so if it cannot.
+    StartHotspot,
+    /// Stop the network ClipX is sharing, whichever kind it is.
     StopGroup,
-    /// Show the join details of the group ClipX already hosts, again. They
-    /// stay up until [`NetworkAction::HideGroup`].
-    ShowGroup,
-    /// Close the join details. The group itself keeps running.
-    HideGroup,
     /// Join a network with the given credentials.
     Join { ssid: String, passphrase: String },
 }
@@ -163,9 +233,8 @@ impl NetworkAction {
         match self {
             NetworkAction::EnableWifi => ActionKind::EnableWifi,
             NetworkAction::StartGroup => ActionKind::StartGroup,
+            NetworkAction::StartHotspot => ActionKind::StartHotspot,
             NetworkAction::StopGroup => ActionKind::StopGroup,
-            NetworkAction::ShowGroup => ActionKind::ShowGroup,
-            NetworkAction::HideGroup => ActionKind::HideGroup,
             NetworkAction::Join { .. } => ActionKind::Join,
         }
     }
@@ -178,30 +247,59 @@ impl fmt::Debug for NetworkAction {
     }
 }
 
-/// Everything the UI needs to show network guidance.
+/// What this platform can do, so only real options are offered. "Supported"
+/// can still need the user (a system prompt) or fail.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Offers {
+    pub can_enable_wifi: bool,
+    /// Create a network of ClipX's own (legacy Wi-Fi Direct group).
+    pub can_start_group: bool,
+    /// Share a hotspot.
+    pub can_start_hotspot: bool,
+    pub can_join_network: bool,
+}
+
+/// How turning Wi-Fi on went. Idle until the user asks for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WifiFlow {
+    #[default]
+    Idle,
+    /// The system is turning the radio on (or asking the user to).
+    Enabling,
+    /// The radio is on; waiting to see if it connects to a network by itself.
+    Waiting,
+    /// A network connected.
+    Connected,
+    /// Nothing connected within the wait.
+    NotConnected,
+}
+
+/// Everything a UI needs to show network guidance: independent conditions,
+/// each of which a UI shows as a card while it holds.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct NetworkGuidance {
-    pub state: GuidanceState,
-    /// What this platform can do, so only real options are offered. These say
-    /// "supported", which can still need the user (a system prompt) or fail.
-    pub can_enable_wifi: bool,
-    pub can_host_group: bool,
-    pub can_join_network: bool,
-    /// The usable links. Empty when there are none.
+    /// Whether the Wi-Fi radio is on.
+    pub wifi_radio: WifiRadioState,
+    /// No usable local-network link, for longer than the settle window.
+    pub no_network: bool,
+    /// Usable links, but no announcement heard on any of them for a while.
+    /// Only reported while the UI can be seen.
+    pub quiet_network: bool,
+    /// How turning Wi-Fi on went.
+    pub wifi_flow: WifiFlow,
+    /// Joining a Wi-Fi network would replace the connection the device has
+    /// now, so the user should be asked first.
+    pub join_may_disconnect: bool,
+    /// The usable links.
     pub links: Vec<GuidanceLink>,
+    pub offers: Offers,
     /// The action in progress.
     pub busy: Option<ActionKind>,
     /// Why the last action did not work.
     pub last_error: Option<String>,
-    /// Wi-Fi was turned on, but no network appeared in time.
-    pub wifi_on_no_network: bool,
-    /// Wi-Fi was just turned on and the core is waiting for it to connect to
-    /// a network, so the UI can show that something is happening.
-    pub waiting_for_network: bool,
-    /// ClipX already hosts a group. Its join details can be shown again, so
-    /// the UI offers that instead of creating another.
+    /// ClipX shares a network of its own.
     pub group_exists: bool,
-    /// Set only while the state is [`GuidanceState::Hosting`].
+    /// Its join details, for as long as `group_exists`.
     pub hosted: Option<HostedNetwork>,
 }
 
@@ -249,12 +347,6 @@ enum DiscoveryHealth {
 struct Hosting {
     handle: String,
     network: HostedNetwork,
-    /// A device was heard after hosting began: the join worked, so the join
-    /// details close by themselves.
-    heard: bool,
-    /// The user asked to see the details again, so they stay up until the
-    /// user closes them, however many announcements arrive.
-    pinned: bool,
 }
 
 /// The decision logic, without any runtime. Feed it facts and the time, and
@@ -276,6 +368,8 @@ pub struct ControllerState {
     busy: Option<ActionKind>,
     last_error: Option<String>,
     wifi_enabled_at: Option<Instant>,
+    /// A network connected after Wi-Fi was turned on.
+    wifi_connected_after_enable: bool,
 }
 
 impl ControllerState {
@@ -295,6 +389,7 @@ impl ControllerState {
             busy: None,
             last_error: None,
             wifi_enabled_at: None,
+            wifi_connected_after_enable: false,
         }
     }
 
@@ -314,7 +409,9 @@ impl ControllerState {
         } else {
             self.no_link_since = None;
             // A network appeared, so Wi-Fi did what it was turned on for.
-            self.wifi_enabled_at = None;
+            if self.wifi_enabled_at.is_some() {
+                self.wifi_connected_after_enable = true;
+            }
         }
         self.usable = usable;
     }
@@ -324,17 +421,12 @@ impl ControllerState {
         match observation {
             DiscoveryObservation::Started => self.discovery = DiscoveryHealth::Started(now),
             DiscoveryObservation::Unavailable => self.discovery = DiscoveryHealth::Unavailable,
-            DiscoveryObservation::Heard { link } => {
-                match link {
-                    Some(id) => {
-                        self.last_heard.insert(id, now);
-                    }
-                    None => self.last_heard_unattributed = Some(now),
+            DiscoveryObservation::Heard { link } => match link {
+                Some(id) => {
+                    self.last_heard.insert(id, now);
                 }
-                if let Some(hosting) = &mut self.hosting {
-                    hosting.heard = true;
-                }
-            }
+                None => self.last_heard_unattributed = Some(now),
+            },
         }
     }
 
@@ -360,15 +452,20 @@ impl ControllerState {
     /// Wi-Fi was turned on at `now`.
     pub fn wifi_enabled(&mut self, now: Instant) {
         self.wifi_enabled_at = Some(now);
+        self.wifi_connected_after_enable = !self.usable.is_empty();
+    }
+
+    /// Records what the radio is doing. When it goes off again, the earlier
+    /// turn-on is history.
+    pub fn set_radio(&mut self, radio: WifiRadioState) {
+        if radio == WifiRadioState::Off {
+            self.wifi_enabled_at = None;
+            self.wifi_connected_after_enable = false;
+        }
     }
 
     pub fn start_hosting(&mut self, handle: String, network: HostedNetwork) {
-        self.hosting = Some(Hosting {
-            handle,
-            network,
-            heard: false,
-            pinned: false,
-        });
+        self.hosting = Some(Hosting { handle, network });
     }
 
     /// Stops hosting and returns the handle that was used to start it.
@@ -378,25 +475,6 @@ impl ControllerState {
 
     pub fn hosting_handle(&self) -> Option<&str> {
         self.hosting.as_ref().map(|h| h.handle.as_str())
-    }
-
-    /// Pins the join details open. Returns `false` if there is no group.
-    pub fn show_group(&mut self) -> bool {
-        match &mut self.hosting {
-            Some(hosting) => {
-                hosting.pinned = true;
-                true
-            }
-            None => false,
-        }
-    }
-
-    /// Closes the join details. The group itself is left alone.
-    pub fn hide_group(&mut self) {
-        if let Some(hosting) = &mut self.hosting {
-            hosting.pinned = false;
-            hosting.heard = true;
-        }
     }
 
     /// Every usable link has been silent for the quiet period, and discovery
@@ -423,71 +501,50 @@ impl ControllerState {
         })
     }
 
-    /// Decides what to tell the user. `can_*` come from the provider.
-    pub fn evaluate(
-        &self,
-        now: Instant,
-        can_enable_wifi: bool,
-        can_host_group: bool,
-        can_join_network: bool,
-    ) -> NetworkGuidance {
+    /// Works out what holds right now. `offers` and `radio` come from the
+    /// provider.
+    pub fn evaluate(&self, now: Instant, offers: Offers, radio: WifiRadioState) -> NetworkGuidance {
         let no_network = self.usable.is_empty()
             && self
                 .no_link_since
                 .is_some_and(|since| now.saturating_duration_since(since) >= self.settings.settle);
-        let hosting_visible = self.hosting.as_ref().is_some_and(|h| !h.heard || h.pinned);
 
-        let state = if !self.ui_visible {
-            // Nobody is looking: stay quiet.
-            GuidanceState::None
-        } else if hosting_visible {
-            GuidanceState::Hosting
-        } else if no_network {
-            GuidanceState::NoNetwork
-        } else if self.all_links_quiet(now) {
-            GuidanceState::QuietNetwork
+        // How turning Wi-Fi on went. A network that appears later still
+        // counts as connected, so the outcome does not flip back.
+        let wifi_flow = if self.busy == Some(ActionKind::EnableWifi) {
+            WifiFlow::Enabling
+        } else if let Some(at) = self.wifi_enabled_at {
+            if self.wifi_connected_after_enable {
+                WifiFlow::Connected
+            } else if now.saturating_duration_since(at) < self.settings.wifi_wait {
+                WifiFlow::Waiting
+            } else {
+                WifiFlow::NotConnected
+            }
         } else {
-            GuidanceState::None
-        };
-
-        // After Wi-Fi was turned on, there are two phases while no network
-        // shows up: first waiting (the phone or PC may still auto-connect),
-        // then giving up and saying so.
-        let since_wifi_on = self
-            .wifi_enabled_at
-            .map(|at| now.saturating_duration_since(at));
-        let wifi_on_no_network = state == GuidanceState::NoNetwork
-            && since_wifi_on.is_some_and(|d| d >= self.settings.wifi_wait);
-        let waiting_for_network = state == GuidanceState::NoNetwork
-            && since_wifi_on.is_some_and(|d| d < self.settings.wifi_wait);
-
-        let hosted = match (state, &self.hosting) {
-            (GuidanceState::Hosting, Some(h)) => Some(h.network.clone()),
-            _ => None,
+            WifiFlow::Idle
         };
 
         NetworkGuidance {
-            state,
-            can_enable_wifi,
-            can_host_group,
-            can_join_network,
-            links: if state == GuidanceState::None {
-                Vec::new()
-            } else {
-                self.usable
-                    .iter()
-                    .map(|l| GuidanceLink {
-                        name: l.name.clone(),
-                        kind: l.kind,
-                    })
-                    .collect()
-            },
+            wifi_radio: radio,
+            no_network,
+            // Nobody is looking: stay quiet rather than nag.
+            quiet_network: self.ui_visible && self.all_links_quiet(now),
+            wifi_flow,
+            join_may_disconnect: self.usable.iter().any(|l| l.kind == LinkKind::Wifi),
+            links: self
+                .usable
+                .iter()
+                .map(|l| GuidanceLink {
+                    name: l.name.clone(),
+                    kind: l.kind,
+                })
+                .collect(),
+            offers,
             busy: self.busy,
             last_error: self.last_error.clone(),
-            wifi_on_no_network,
-            waiting_for_network,
             group_exists: self.hosting.is_some(),
-            hosted,
+            hosted: self.hosting.as_ref().map(|h| h.network.clone()),
         }
     }
 }
@@ -561,6 +618,7 @@ impl CoreController {
         core_events: broadcast::Sender<CoreEvent>,
         shutdown_rx: watch::Receiver<bool>,
         settings: ControllerSettings,
+        policies: Vec<Box<dyn AutomationPolicy>>,
     ) -> (JoinHandle<()>, ControllerHandle) {
         let (commands_tx, commands_rx) = mpsc::unbounded_channel();
         let (guidance_tx, guidance_rx) = watch::channel(NetworkGuidance::default());
@@ -576,6 +634,7 @@ impl CoreController {
             core_events,
             shutdown_rx,
             settings,
+            policies,
         ));
         (task, handle)
     }
@@ -589,6 +648,7 @@ async fn run(
     core_events: broadcast::Sender<CoreEvent>,
     mut shutdown_rx: watch::Receiver<bool>,
     settings: ControllerSettings,
+    mut policies: Vec<Box<dyn AutomationPolicy>>,
 ) {
     tracing::debug!("network controller started");
     let mut state = ControllerState::new(settings, Instant::now());
@@ -621,13 +681,36 @@ async fn run(
         let now = Instant::now();
         state.set_links(now, usable_links(&manager.links()));
         let capabilities = manager.capabilities();
-        let next = state.evaluate(
-            now,
-            capabilities.can_enable_wifi,
-            capabilities.can_host_wifi_direct_group,
-            capabilities.can_join_network,
-        );
-        publish(&guidance_tx, &core_events, next);
+        let offers = Offers {
+            can_enable_wifi: capabilities.can_enable_wifi,
+            can_start_group: capabilities.can_host_wifi_direct_group,
+            can_start_hotspot: capabilities.can_host_hotspot,
+            can_join_network: capabilities.can_join_network,
+        };
+        let radio = manager.wifi_radio_state().await;
+        state.set_radio(radio);
+        let guidance = state.evaluate(now, offers, radio);
+
+        // Automatic behaviour: policies propose, the same authority check as
+        // for a user decides. No policy is shipped yet, so this is a no-op.
+        for policy in policies.iter_mut() {
+            for intent in policy.evaluate(&guidance, now) {
+                match authorize(&intent.origin, &settings.automation) {
+                    Ok(()) => {
+                        if let Err(reason) =
+                            start_action(intent.action, &manager, &mut state, &results_tx)
+                        {
+                            tracing::debug!(policy = policy.name(), %reason, "automatic action not started");
+                        }
+                    }
+                    Err(reason) => {
+                        tracing::debug!(policy = policy.name(), %reason, "automatic action refused");
+                    }
+                }
+            }
+        }
+
+        publish(&guidance_tx, &core_events, guidance);
     }
     tracing::debug!("network controller stopped");
 }
@@ -641,7 +724,14 @@ fn publish(
     if *guidance_tx.borrow() == next {
         return;
     }
-    tracing::debug!(state = ?next.state, busy = ?next.busy, "network guidance changed");
+    tracing::debug!(
+        radio = ?next.wifi_radio,
+        no_network = next.no_network,
+        quiet = next.quiet_network,
+        sharing = next.group_exists,
+        busy = ?next.busy,
+        "network guidance changed"
+    );
     let _ = guidance_tx.send_replace(next);
     // No receivers is fine: nobody is listening yet.
     let _ = core_events.send(CoreEvent::NetworkGuidanceChanged);
@@ -672,22 +762,6 @@ fn start_action(
     state: &mut ControllerState,
     results_tx: &mpsc::UnboundedSender<ActionResult>,
 ) -> Result<(), String> {
-    // Showing or hiding the join details of the group is instant and local.
-    match action {
-        NetworkAction::ShowGroup => {
-            return if state.show_group() {
-                Ok(())
-            } else {
-                Err("ClipX is not hosting a network.".to_string())
-            };
-        }
-        NetworkAction::HideGroup => {
-            state.hide_group();
-            return Ok(());
-        }
-        _ => {}
-    }
-
     if let Some(running) = state.busy() {
         return Err(format!(
             "Another network action ({}) is still running.",
@@ -721,16 +795,23 @@ fn start_action(
 
     let request = match action {
         NetworkAction::EnableWifi => ActivationRequest::EnableWifi,
-        NetworkAction::StartGroup => ActivationRequest::StartWifiDirectGroup,
+        NetworkAction::StartGroup | NetworkAction::StartHotspot => {
+            if state.hosting_handle().is_some() {
+                return Err("Clipx is already sharing a network.".to_string());
+            }
+            if matches!(action, NetworkAction::StartGroup) {
+                ActivationRequest::StartWifiDirectGroup
+            } else {
+                ActivationRequest::StartHotspot
+            }
+        }
         NetworkAction::Join { ssid, passphrase } => {
             if ssid.trim().is_empty() {
                 return Err("Enter the network name.".to_string());
             }
             ActivationRequest::JoinNetwork(JoinCredentials { ssid, passphrase })
         }
-        NetworkAction::StopGroup | NetworkAction::ShowGroup | NetworkAction::HideGroup => {
-            unreachable!("handled above")
-        }
+        NetworkAction::StopGroup => unreachable!("handled above"),
     };
 
     // Ask the provider what this needs right now. Supported requests that
@@ -772,34 +853,34 @@ fn handle_result(done: ActionResult, manager: &NetworkLinkManager, state: &mut C
             tracing::debug!(changed = outcome.changed_system, "Wi-Fi enable finished");
             state.wifi_enabled(now);
         }
-        (ActionKind::StartGroup, Ok(outcome)) => match outcome.credentials {
-            Some(credentials) => {
-                state.start_hosting(
-                    outcome.handle,
-                    HostedNetwork {
-                        ssid: credentials.ssid,
-                        passphrase: credentials.passphrase,
-                    },
-                );
+        (ActionKind::StartGroup | ActionKind::StartHotspot, Ok(outcome)) => {
+            match outcome.credentials {
+                Some(credentials) => {
+                    state.start_hosting(
+                        outcome.handle,
+                        HostedNetwork {
+                            ssid: credentials.ssid,
+                            passphrase: credentials.passphrase,
+                        },
+                    );
+                }
+                None => {
+                    // A group nobody can join is no use: take it down again.
+                    state.set_error("The group started but gave no join details.");
+                    let manager = manager.clone();
+                    let handle = outcome.handle;
+                    tokio::spawn(async move {
+                        let _ = manager.deactivate(&handle).await;
+                    });
+                }
             }
-            None => {
-                // A group nobody can join is no use: take it down again.
-                state.set_error("The group started but gave no join details.");
-                let manager = manager.clone();
-                let handle = outcome.handle;
-                tokio::spawn(async move {
-                    let _ = manager.deactivate(&handle).await;
-                });
-            }
-        },
+        }
         (ActionKind::StopGroup, Ok(_)) => {
             state.stop_hosting();
         }
         (ActionKind::Join, Ok(_)) => {
             // The joined network shows up as a link on the next read.
         }
-        // These are handled instantly and never run as a background action.
-        (ActionKind::ShowGroup | ActionKind::HideGroup, Ok(_)) => {}
     }
 }
 
@@ -813,6 +894,7 @@ mod tests {
             quiet_after: Duration::from_secs(20),
             wifi_wait: Duration::from_secs(20),
             tick: Duration::from_secs(1),
+            automation: AutomationSettings::default(),
         }
     }
 
@@ -828,8 +910,15 @@ mod tests {
         base + Duration::from_secs(secs)
     }
 
-    fn eval(state: &ControllerState, now: Instant) -> GuidanceState {
-        state.evaluate(now, true, true, true).state
+    const OFFERS: Offers = Offers {
+        can_enable_wifi: true,
+        can_start_group: true,
+        can_start_hotspot: true,
+        can_join_network: true,
+    };
+
+    fn eval(state: &ControllerState, now: Instant) -> NetworkGuidance {
+        state.evaluate(now, OFFERS, WifiRadioState::On)
     }
 
     fn visible(base: Instant) -> ControllerState {
@@ -842,8 +931,8 @@ mod tests {
     fn no_network_is_reported_only_after_the_settle_window() {
         let base = Instant::now();
         let state = visible(base);
-        assert_eq!(eval(&state, at(base, 1)), GuidanceState::None);
-        assert_eq!(eval(&state, at(base, 3)), GuidanceState::NoNetwork);
+        assert!(!eval(&state, at(base, 1)).no_network);
+        assert!(eval(&state, at(base, 3)).no_network);
     }
 
     #[test]
@@ -852,15 +941,14 @@ mod tests {
         let mut state = visible(base);
         state.set_links(at(base, 0), vec![link("wifi", LinkKind::Wifi)]);
         state.set_links(at(base, 10), vec![]);
-        assert_eq!(eval(&state, at(base, 11)), GuidanceState::None);
+        assert!(!eval(&state, at(base, 11)).no_network);
         state.set_links(at(base, 12), vec![link("wifi", LinkKind::Wifi)]);
-        assert_eq!(eval(&state, at(base, 14)), GuidanceState::None);
+        assert!(!eval(&state, at(base, 14)).no_network);
     }
 
     #[test]
     fn only_a_tunnel_or_cellular_link_does_not_count_as_a_network() {
-        let kinds = [LinkKind::Tunnel, LinkKind::Cellular];
-        for kind in kinds {
+        for kind in [LinkKind::Tunnel, LinkKind::Cellular] {
             assert!(cannot_carry_local_peers(kind));
         }
         for kind in [
@@ -880,11 +968,11 @@ mod tests {
         state.set_links(at(base, 0), vec![link("wifi", LinkKind::Wifi)]);
 
         // Discovery has not started: silence means nothing.
-        assert_eq!(eval(&state, at(base, 60)), GuidanceState::None);
+        assert!(!eval(&state, at(base, 60)).quiet_network);
 
         state.observe(at(base, 60), DiscoveryObservation::Started);
-        assert_eq!(eval(&state, at(base, 70)), GuidanceState::None);
-        assert_eq!(eval(&state, at(base, 80)), GuidanceState::QuietNetwork);
+        assert!(!eval(&state, at(base, 70)).quiet_network);
+        assert!(eval(&state, at(base, 80)).quiet_network);
     }
 
     #[test]
@@ -899,8 +987,8 @@ mod tests {
                 link: Some(LinkId("wifi".to_string())),
             },
         );
-        assert_eq!(eval(&state, at(base, 25)), GuidanceState::None);
-        assert_eq!(eval(&state, at(base, 35)), GuidanceState::QuietNetwork);
+        assert!(!eval(&state, at(base, 25)).quiet_network);
+        assert!(eval(&state, at(base, 35)).quiet_network);
     }
 
     #[test]
@@ -922,7 +1010,7 @@ mod tests {
             },
         );
         // Ethernet has been silent for 30 seconds, but Wi-Fi has a device.
-        assert_eq!(eval(&state, at(base, 30)), GuidanceState::None);
+        assert!(!eval(&state, at(base, 30)).quiet_network);
     }
 
     #[test]
@@ -932,7 +1020,7 @@ mod tests {
         state.set_links(at(base, 0), vec![link("wifi", LinkKind::Wifi)]);
         state.observe(at(base, 0), DiscoveryObservation::Started);
         state.observe(at(base, 25), DiscoveryObservation::Heard { link: None });
-        assert_eq!(eval(&state, at(base, 30)), GuidanceState::None);
+        assert!(!eval(&state, at(base, 30)).quiet_network);
     }
 
     #[test]
@@ -941,31 +1029,36 @@ mod tests {
         let mut state = visible(base);
         state.set_links(at(base, 0), vec![link("wifi", LinkKind::Wifi)]);
         state.observe(at(base, 0), DiscoveryObservation::Unavailable);
-        assert_eq!(eval(&state, at(base, 600)), GuidanceState::None);
+        assert!(!eval(&state, at(base, 600)).quiet_network);
     }
 
     #[test]
-    fn nothing_is_said_while_the_ui_is_not_visible() {
+    fn quiet_is_not_reported_while_the_ui_is_not_visible_but_facts_still_are() {
         let base = Instant::now();
         let mut state = ControllerState::new(settings(), base);
-        assert_eq!(eval(&state, at(base, 60)), GuidanceState::None);
+        // Not visible: the condition itself is still reported.
+        assert!(eval(&state, at(base, 60)).no_network);
+
+        state.set_links(at(base, 61), vec![link("wifi", LinkKind::Wifi)]);
+        state.observe(at(base, 61), DiscoveryObservation::Started);
+        assert!(!eval(&state, at(base, 100)).quiet_network);
         state.set_ui_visible(true);
-        assert_eq!(eval(&state, at(base, 60)), GuidanceState::NoNetwork);
+        assert!(eval(&state, at(base, 100)).quiet_network);
         state.set_ui_visible(false);
-        assert_eq!(eval(&state, at(base, 61)), GuidanceState::None);
+        assert!(!eval(&state, at(base, 101)).quiet_network);
     }
 
     #[test]
     fn a_link_appearing_ends_no_network() {
         let base = Instant::now();
         let mut state = visible(base);
-        assert_eq!(eval(&state, at(base, 10)), GuidanceState::NoNetwork);
+        assert!(eval(&state, at(base, 10)).no_network);
         state.set_links(at(base, 11), vec![link("wifi", LinkKind::Wifi)]);
-        assert_eq!(eval(&state, at(base, 12)), GuidanceState::None);
+        assert!(!eval(&state, at(base, 12)).no_network);
     }
 
     #[test]
-    fn hosting_shows_the_join_details_until_a_device_is_heard() {
+    fn the_shared_network_and_its_details_stay_reported_while_it_exists() {
         let base = Instant::now();
         let mut state = visible(base);
         state.set_links(at(base, 0), vec![link("p2p", LinkKind::WifiDirect)]);
@@ -976,43 +1069,20 @@ mod tests {
                 passphrase: "secret123".to_string(),
             },
         );
-        let guidance = state.evaluate(at(base, 2), true, true, true);
-        assert_eq!(guidance.state, GuidanceState::Hosting);
+        state.observe(at(base, 2), DiscoveryObservation::Heard { link: None });
+
+        // A device joined, and the details are still there to show again.
+        let guidance = eval(&state, at(base, 3));
+        assert!(guidance.group_exists);
         assert_eq!(
             guidance.hosted.as_ref().map(|h| h.ssid.as_str()),
             Some("DIRECT-x")
         );
 
-        state.observe(at(base, 5), DiscoveryObservation::Heard { link: None });
-        let guidance = state.evaluate(at(base, 6), true, true, true);
-        assert_eq!(guidance.state, GuidanceState::None);
+        assert_eq!(state.stop_hosting().as_deref(), Some("handle"));
+        let guidance = eval(&state, at(base, 4));
+        assert!(!guidance.group_exists);
         assert!(guidance.hosted.is_none());
-        // The group itself stays up so the connection keeps working.
-        assert_eq!(state.hosting_handle(), Some("handle"));
-    }
-
-    #[test]
-    fn wifi_on_with_no_network_is_noticed_after_the_wait() {
-        let base = Instant::now();
-        let mut state = visible(base);
-        state.wifi_enabled(at(base, 5));
-        assert!(
-            !state
-                .evaluate(at(base, 20), true, true, true)
-                .wifi_on_no_network
-        );
-        assert!(
-            state
-                .evaluate(at(base, 26), true, true, true)
-                .wifi_on_no_network
-        );
-        // A network appearing clears it.
-        state.set_links(at(base, 27), vec![link("wifi", LinkKind::Wifi)]);
-        assert!(
-            !state
-                .evaluate(at(base, 40), true, true, true)
-                .wifi_on_no_network
-        );
     }
 
     #[test]
@@ -1020,14 +1090,9 @@ mod tests {
         let base = Instant::now();
         let mut state = visible(base);
         state.set_error("declined by the user");
-        assert!(
-            state
-                .evaluate(at(base, 10), true, true, true)
-                .last_error
-                .is_some()
-        );
+        assert!(eval(&state, at(base, 10)).last_error.is_some());
         state.set_busy(Some(ActionKind::EnableWifi));
-        let guidance = state.evaluate(at(base, 10), true, true, true);
+        let guidance = eval(&state, at(base, 10));
         assert!(guidance.last_error.is_none());
         assert_eq!(guidance.busy, Some(ActionKind::EnableWifi));
     }
@@ -1045,60 +1110,70 @@ mod tests {
         };
         assert!(!format!("{action:?}").contains("hunter2"));
     }
+    #[test]
+    fn the_radio_state_is_passed_through() {
+        let base = Instant::now();
+        let state = visible(base);
+        let guidance = state.evaluate(at(base, 10), OFFERS, WifiRadioState::Off);
+        assert_eq!(guidance.wifi_radio, WifiRadioState::Off);
+        assert!(guidance.no_network);
+    }
 
     #[test]
-    fn showing_the_group_again_survives_announcements_until_hidden() {
+    fn a_users_request_is_always_authorized_but_an_automatic_one_needs_its_own_switch() {
+        let off = AutomationSettings::default();
+        let on = AutomationSettings { enable_wifi: true };
+        let automatic = Origin::Automation {
+            policy: "test",
+            permission: AutomationPermission::EnableWifi,
+        };
+        assert!(authorize(&Origin::User, &off).is_ok());
+        assert!(authorize(&automatic, &off).is_err());
+        assert!(authorize(&automatic, &on).is_ok());
+    }
+
+    #[test]
+    fn nothing_is_allowed_automatically_by_default() {
+        assert_eq!(
+            ControllerSettings::default().automation,
+            AutomationSettings::default()
+        );
+        assert!(!AutomationSettings::default().enable_wifi);
+    }
+
+    #[test]
+    fn sharing_with_a_router_connection_warns_that_joining_would_replace_it() {
         let base = Instant::now();
         let mut state = visible(base);
-        state.set_links(at(base, 0), vec![link("p2p", LinkKind::WifiDirect)]);
-        state.start_hosting(
-            "h".to_string(),
-            HostedNetwork {
-                ssid: "DIRECT-x".to_string(),
-                passphrase: "secret123".to_string(),
-            },
-        );
-        state.observe(at(base, 2), DiscoveryObservation::Heard { link: None });
-
-        // The join worked, so the details closed. The group still exists.
-        let guidance = state.evaluate(at(base, 3), true, true, true);
-        assert_eq!(guidance.state, GuidanceState::None);
-        assert!(guidance.group_exists);
-
-        // Asking for them again keeps them up, even as announcements arrive.
-        assert!(state.show_group());
-        state.observe(at(base, 4), DiscoveryObservation::Heard { link: None });
-        let guidance = state.evaluate(at(base, 5), true, true, true);
-        assert_eq!(guidance.state, GuidanceState::Hosting);
-        assert_eq!(
-            guidance.hosted.as_ref().map(|h| h.ssid.as_str()),
-            Some("DIRECT-x")
-        );
-
-        state.hide_group();
-        let guidance = state.evaluate(at(base, 6), true, true, true);
-        assert_eq!(guidance.state, GuidanceState::None);
-        assert!(guidance.group_exists);
+        assert!(!eval(&state, at(base, 5)).join_may_disconnect);
+        state.set_links(at(base, 6), vec![link("wifi", LinkKind::Wifi)]);
+        assert!(eval(&state, at(base, 7)).join_may_disconnect);
+        // An Ethernet connection is not replaced by joining a Wi-Fi network.
+        state.set_links(at(base, 8), vec![link("eth", LinkKind::Ethernet)]);
+        assert!(!eval(&state, at(base, 9)).join_may_disconnect);
     }
 
     #[test]
-    fn showing_a_group_that_does_not_exist_is_refused() {
-        let mut state = ControllerState::new(settings(), Instant::now());
-        assert!(!state.show_group());
-    }
-
-    #[test]
-    fn after_wifi_is_turned_on_the_core_waits_before_giving_up() {
+    fn turning_wifi_on_is_remembered_as_connected_even_after_the_link_settles() {
         let base = Instant::now();
         let mut state = visible(base);
         state.wifi_enabled(at(base, 5));
+        assert_eq!(eval(&state, at(base, 6)).wifi_flow, WifiFlow::Waiting);
+        state.set_links(at(base, 8), vec![link("wifi", LinkKind::Wifi)]);
+        assert_eq!(eval(&state, at(base, 9)).wifi_flow, WifiFlow::Connected);
+        assert_eq!(eval(&state, at(base, 90)).wifi_flow, WifiFlow::Connected);
+        // The radio going off again ends the story.
+        state.set_radio(WifiRadioState::Off);
+        assert_eq!(eval(&state, at(base, 91)).wifi_flow, WifiFlow::Idle);
+    }
 
-        let guidance = state.evaluate(at(base, 10), true, true, true);
-        assert!(guidance.waiting_for_network);
-        assert!(!guidance.wifi_on_no_network);
-
-        let guidance = state.evaluate(at(base, 26), true, true, true);
-        assert!(!guidance.waiting_for_network);
-        assert!(guidance.wifi_on_no_network);
+    #[test]
+    fn nothing_connecting_after_the_wait_is_reported() {
+        let base = Instant::now();
+        let mut state = visible(base);
+        state.wifi_enabled(at(base, 5));
+        assert_eq!(eval(&state, at(base, 26)).wifi_flow, WifiFlow::NotConnected);
+        state.set_busy(Some(ActionKind::EnableWifi));
+        assert_eq!(eval(&state, at(base, 27)).wifi_flow, WifiFlow::Enabling);
     }
 }

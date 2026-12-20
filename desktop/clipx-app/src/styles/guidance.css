@@ -308,3 +308,56 @@ ul {
   border-color: transparent;
   text-decoration-thickness: 2px;
 }
+/* ---- stacked cards below the nearby devices ---- */
+
+.guidance-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.guidance-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  background: color-mix(in srgb, currentColor 5%, transparent);
+  color: inherit;
+  text-align: left;
+  box-shadow: none;
+}
+
+button.guidance-row-button:hover {
+  border-color: var(--accent);
+}
+
+/* A row inside the share card is part of it, not a card of its own. */
+.guidance-card > .guidance-row {
+  padding: 0;
+  border: none;
+  background: transparent;
+}
+
+.guidance-row-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.guidance-row-text .guidance-hint {
+  margin-top: 2px;
+}
+
+.guidance-trailing {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  opacity: 0.85;
+}
+
+.guidance-done {
+  color: var(--accent);
+}

@@ -9,8 +9,9 @@ use tokio::task::JoinHandle;
 use clipx_core::netio::netlink::mobile::{self as mobile_netlink, MobileLinkProvider};
 
 use crate::platform::{
-    ClipboardPlatform, ClipboardSinkAdapter, ClipxEventListener, NetworkPlatform,
-    NetworkPlatformAdapter, NotificationAdapter, NotificationPlatform, NotifierDecision,
+    ClipboardPlatform, ClipboardSinkAdapter, ClipxEventListener, NetworkGuidanceListener,
+    NetworkPlatform, NetworkPlatformAdapter, NotificationAdapter, NotificationPlatform,
+    NotifierDecision,
 };
 
 fn incoming_clipboard_decision_from_ffi(
@@ -164,6 +165,8 @@ struct Inner {
     /// the host and unregister exactly this one.
     network_provider: Option<Arc<MobileLinkProvider>>,
     network_link_manager: Option<clipx_core::netio::netlink::NetworkLinkManager>,
+    /// The Controller of the current run, for network guidance.
+    controller: Option<clipx_core::controller::ControllerHandle>,
 }
 
 #[uniffi::export(async_runtime = "tokio")]
@@ -187,6 +190,7 @@ impl BridgeService {
         clipboard: Arc<dyn ClipboardPlatform>,
         notifier: Arc<dyn NotificationPlatform>,
         network: Arc<dyn NetworkPlatform>,
+        guidance: Arc<dyn NetworkGuidanceListener>,
         event: Arc<dyn ClipxEventListener>,
     ) {
         let mut inner = self.inner.lock().await;
@@ -201,7 +205,7 @@ impl BridgeService {
         let notifier_adapter = NotificationAdapter(notifier);
         let notification_engine = PlatformNotificationEngine::new(Arc::new(notifier_adapter));
         let core_event_listener: Arc<dyn clipx_core::platform::CoreEventListener> =
-            Arc::new(crate::platform::ClipxEventAdapter(event));
+            Arc::new(crate::platform::ClipxEventAdapter(event, guidance));
 
         // The host's network provider must be registered before the core
         // starts: the core asks `default_provider` for it while starting.
@@ -219,8 +223,7 @@ impl BridgeService {
             device_tx,
             _core_events_tx,
             network_link_manager,
-            // TODO: The mobile UI has no network guidance card yet.
-            _controller,
+            controller,
         ) = clipx_core::service::spawn_core_tasks(
             clipboard_adapter,
             notification_engine,
@@ -234,6 +237,7 @@ impl BridgeService {
         inner.device_tx = Some(device_tx);
         inner.network_provider = Some(network_provider);
         inner.network_link_manager = Some(network_link_manager);
+        inner.controller = Some(controller);
     }
 
     pub fn resolve_prompt(&self, prompt_id: String, result: NotifierDecision) {
@@ -904,6 +908,56 @@ impl BridgeService {
             .map_err(BridgeError::from)
     }
 
+    /// The network guidance the core has now, or `None` while it is not
+    /// running. Facts, not layout: see `clipx_core::controller`.
+    pub async fn network_guidance(&self) -> Option<crate::platform::MobileNetworkGuidance> {
+        let controller = self.inner.lock().await.controller.clone()?;
+        Some(crate::platform::guidance_to_ffi(controller.guidance()))
+    }
+
+    /// Asks the core to do something about the network for the user.
+    /// `action` is `enable_wifi`, `start_group`, `start_hotspot`,
+    /// `stop_group` or `join`. Returns once the core accepted or refused it;
+    /// the outcome arrives as guidance.
+    pub async fn network_action(
+        &self,
+        action: String,
+        ssid: Option<String>,
+        passphrase: Option<String>,
+    ) -> Result<(), BridgeError> {
+        use clipx_core::controller::NetworkAction;
+        let controller = self
+            .inner
+            .lock()
+            .await
+            .controller
+            .clone()
+            .ok_or("Clipx core is not ready")?;
+        let action = match action.as_str() {
+            "enable_wifi" => NetworkAction::EnableWifi,
+            "start_group" => NetworkAction::StartGroup,
+            "start_hotspot" => NetworkAction::StartHotspot,
+            "stop_group" => NetworkAction::StopGroup,
+            "join" => NetworkAction::Join {
+                ssid: ssid.unwrap_or_default(),
+                passphrase: passphrase.unwrap_or_default(),
+            },
+            other => return Err(format!("Unknown network action: {other}").into()),
+        };
+        controller
+            .request_action(action)
+            .await
+            .map_err(BridgeError::from)
+    }
+
+    /// Tells the core whether the user can see the app.
+    pub async fn set_ui_visible(&self, visible: bool) {
+        let controller = self.inner.lock().await.controller.clone();
+        if let Some(controller) = controller {
+            controller.set_ui_visible(visible);
+        }
+    }
+
     pub async fn stop(&self) {
         let (shutdown_tx, tasks, network_provider) = {
             let mut inner = self.inner.lock().await;
@@ -911,6 +965,7 @@ impl BridgeService {
             inner.clipboard_cmd_tx = None;
             inner.device_tx = None;
             inner.network_link_manager = None;
+            inner.controller = None;
             (
                 shutdown_tx,
                 std::mem::take(&mut inner.tasks),

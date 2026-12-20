@@ -294,6 +294,8 @@ pub trait CoreEventListener: Send + Sync {
     fn on_device_change(&self);
     fn on_clipboard_change(&self);
     fn on_pairing_change(&self, _device_id: String, _state: u8, _message: String) {}
+    /// The network guidance changed. Fetch it from the Controller.
+    fn on_network_guidance_change(&self) {}
     fn on_file_transfer(
         &self,
         _entry_id: String,

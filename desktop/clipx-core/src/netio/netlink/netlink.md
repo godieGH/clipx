@@ -318,6 +318,8 @@ A link is ready when it is not known to be down and has at least one usable IPv4
 
 13.11 An activation that the platform cannot undo, such as turning Wi-Fi on where the app may not turn it off, still reports `changed_system = true` because the system did change. Its `deactivate` leaves the setting alone and succeeds. This matches the Controller policy that turning the radio on is a persistent setting and is not reverted at shutdown.
 
+13.12 Radio state is an observation. `wifi_radio_state` reports whether the Wi-Fi radio is on, off, absent, or not known. It never guesses: a provider that cannot tell returns `Unknown`, and callers must then make no claim about it. It is cheap to call, because the Controller asks about once a second.
+
 ## 14. Startup State
 
 14.1 The status is `Starting` until the first snapshot is read, then `NoReadyLink` or `HasReadyLink`.

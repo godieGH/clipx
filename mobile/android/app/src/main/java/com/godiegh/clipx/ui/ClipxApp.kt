@@ -46,6 +46,18 @@ fun ClipxApp(viewModel: ClipxCoreViewModel) {
     val context = LocalContext.current
     val application = context.applicationContext as ClipxApplication
     val clipxSheetController = application.sheetController
+    // A Wi-Fi code carries everything needed, so scanning one joins the network.
+    val scanWifiQr: () -> Unit = remember {
+        {
+            GmsBarcodeScanning.getClient(context).startScan()
+                .addOnSuccessListener { barcode ->
+                    viewModel.networkGuidance.joinFromQr(barcode.rawValue)
+                }
+                .addOnFailureListener { e ->
+                    android.util.Log.d("ClipxQr", "scan failed: ${e.message}")
+                }
+        }
+    }
     val pickFiles =
         rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
             if (uris.isNotEmpty()) viewModel.enqueueFiles(context, uris)
@@ -129,6 +141,11 @@ fun ClipxApp(viewModel: ClipxCoreViewModel) {
                                 },
                                 onPair = viewModel::pair,
                                 onConnect = viewModel::connect,
+                                networkGuidance = viewModel.networkGuidance,
+                                onOpenVpnSettings = {
+                                    viewModel.networkGuidance.openVpnSettings(context)
+                                },
+                                onScanQrCode = scanWifiQr,
                             )
 
                             AppRoute.DEVICE_DETAILS -> {
@@ -167,20 +184,7 @@ fun ClipxApp(viewModel: ClipxCoreViewModel) {
                                 requestId = viewModel.requestingPairId,
                                 onPair = viewModel::pair,
                                 onCantSeeDevice = { route = AppRoute.CANT_SEE_DEVICE },
-                                onScanQrCode = {
-
-                                    val scanner = GmsBarcodeScanning.getClient(context)
-
-                                    scanner.startScan().addOnSuccessListener { barcode ->
-                                        val scannedValue = barcode.rawValue
-                                        println("Scanned: $scannedValue")
-                                    }.addOnCanceledListener {
-                                         println("Scanning cancelled")
-                                    }.addOnFailureListener { e ->
-                                        println("scan failed: ${e.message}")
-                                    }
-
-                                }
+                                onScanQrCode = scanWifiQr,
                             )
 
                             AppRoute.THIS_DEVICE -> ThisDeviceScreen(

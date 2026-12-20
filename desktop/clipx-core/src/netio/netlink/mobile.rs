@@ -46,7 +46,7 @@ use tokio::sync::{oneshot, watch};
 use super::LinkId;
 use super::platform::{
     ActivationOutcome, ActivationRequest, ActivationSupport, NetworkChange, NetworkLinkProvider,
-    PlatformLink, PlatformNetworkError, ProviderCapabilities,
+    PlatformLink, PlatformNetworkError, ProviderCapabilities, WifiRadioState,
 };
 
 /// How long the core waits for the host to finish an activation.
@@ -104,6 +104,12 @@ pub trait MobileNetwork: Send + Sync {
     /// Describes what `request` needs right now. See
     /// [`NetworkLinkProvider::activation_support`].
     fn activation_support(&self, request: &ActivationRequest) -> ActivationSupport;
+
+    /// Whether the Wi-Fi radio is on. Cheap and non-blocking: the Controller
+    /// asks every second.
+    fn wifi_radio_state(&self) -> WifiRadioState {
+        WifiRadioState::Unknown
+    }
 
     /// Binds the socket with file descriptor `fd` to the link `link_id`.
     ///
@@ -200,6 +206,10 @@ impl NetworkLinkProvider for MobileLinkProvider {
 
     fn activation_support(&self, request: &ActivationRequest) -> ActivationSupport {
         self.native.activation_support(request)
+    }
+
+    async fn wifi_radio_state(&self) -> WifiRadioState {
+        self.native.wifi_radio_state()
     }
 
     async fn activate(

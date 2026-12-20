@@ -49,7 +49,7 @@ import {
   PairedRow,
 } from "./components/DeviceParts";
 import { ClipRow, CollapsibleList } from "./components/ClipParts";
-import { NetworkGuidanceCard } from "./components/NetworkGuidanceCard";
+import { NetworkGuidanceCards } from "./components/NetworkGuidanceCards";
 import { OWN_IDENTITY, PAIRING_STATE } from "./types";
 import type {
   AvailableDevice,
@@ -80,7 +80,6 @@ function App() {
   const [detailFingerprint, setDetailFingerprint] = useState<string | null>(
     null,
   );
-  const [showHelpCard, setShowHelpCard] = useState(false);
   const [sendContent, setSendContent] = useState<SendContent | null>(null);
   // "Send as link": the receiving device shows the text as a link with an Open
   // action instead of copying it. Only available when the text is a valid web link.
@@ -1132,46 +1131,11 @@ function App() {
             <div className="section-header">
               <h2 className="section-title">Nearby Devices</h2>
             </div>
-            {guidance &&
-            guidance.state !== "none" &&
-            // A quiet network is only worth mentioning while nothing is listed.
-            (guidance.state !== "quietNetwork" || available.length === 0) ? (
-              <NetworkGuidanceCard
-                guidance={guidance}
-                onAction={handleNetworkAction}
+            {available.length === 0 ? (
+              <EmptyState
+                title="No nearby devices yet"
+                hint={"Discovered devices will appear here automatically."}
               />
-            ) : available.length === 0 ? (
-              showHelpCard && guidance ? (
-                <>
-                  <NetworkGuidanceCard
-                    guidance={guidance}
-                    onAction={handleNetworkAction}
-                  />
-                  <button
-                    type="button"
-                    className="link-button"
-                    onClick={() => setShowHelpCard(false)}
-                  >
-                    Skip
-                  </button>
-                </>
-              ) : (
-                <>
-                  <EmptyState
-                    title="No nearby devices yet"
-                    hint={"Discovered devices will appear here automatically."}
-                  />
-                  {guidance && (
-                    <button
-                      type="button"
-                      className="link-button"
-                      onClick={() => setShowHelpCard(true)}
-                    >
-                      Can't see your device?
-                    </button>
-                  )}
-                </>
-              )
             ) : (
               <ScrollFade className="devices-scroll">
                 <div className="device-list">
@@ -1184,6 +1148,14 @@ function App() {
                   ))}
                 </div>
               </ScrollFade>
+            )}
+            {/* Below the list, never instead of it: sharing a network is useful
+                even when devices are already listed. */}
+            {guidance && (
+              <NetworkGuidanceCards
+                guidance={guidance}
+                onAction={handleNetworkAction}
+              />
             )}
           </section>
         </div>

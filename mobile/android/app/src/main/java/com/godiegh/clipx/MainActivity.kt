@@ -54,6 +54,17 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        // The core only says things about the network while someone can see them.
+        coreViewModel.setUiVisible(true)
+    }
+
+    override fun onStop() {
+        coreViewModel.setUiVisible(false)
+        super.onStop()
+    }
+
     override fun onPostResume() {
         super.onPostResume()
 

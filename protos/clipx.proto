@@ -352,43 +352,55 @@ message IpcServerMessage { oneof payload { IpcResponse response = 1; IpcEvent ev
 message ShutdownRequest {}
 message ShutdownResponse {}
 // ---- Network guidance (the Core Controller) --------------------------------
-// The Controller watches the local network and discovery and tells the UI when
-// the user has something to act on: there is no usable network, or there is one
-// but nobody has been heard on it. The event only says "the guidance changed,
-// fetch it": the snapshot (which can carry hosted-network credentials) is only
-// returned to a client that asks, never pushed.
-enum GuidanceState {
-  GUIDANCE_NONE = 0;          // nothing to tell the user
-  GUIDANCE_NO_NETWORK = 1;    // no local network link is usable
-  GUIDANCE_QUIET_NETWORK = 2; // a link is usable but no announcement was heard
-  GUIDANCE_HOSTING = 3;       // ClipX hosts a network and waits for a device
+// The Controller observes the local network and discovery and reports FACTS:
+// whether Wi-Fi is on, how turning it on went, whether there is a usable
+// network, whether anyone was heard on it, and the network ClipX shares. It
+// says nothing about how a screen should look: each UI turns the facts into
+// whatever it shows. The event only says "the guidance changed, fetch it": the
+// snapshot (which carries the shared network's password) is returned only to
+// a client that asks, never pushed.
+enum WifiRadio {
+  RADIO_UNKNOWN = 0;
+  RADIO_ON = 1;
+  RADIO_OFF = 2;
+  RADIO_UNAVAILABLE = 3;  // no Wi-Fi radio at all
+}
+enum WifiFlow {
+  FLOW_IDLE = 0;
+  FLOW_ENABLING = 1;       // the system is turning it on / asking the user
+  FLOW_WAITING = 2;        // on; waiting to see if it connects by itself
+  FLOW_CONNECTED = 3;      // a network connected
+  FLOW_NOT_CONNECTED = 4;  // nothing connected within the wait
 }
 message GuidanceLink { string name = 1; string kind = 2; }
 message NetworkGuidanceRequest {}
 message NetworkGuidanceResponse {
-  GuidanceState state = 1;
+  reserved 1;  // was a single `state`: the facts below can hold together
   // What this platform can do, so the UI only offers real options.
   bool can_enable_wifi = 2;
-  bool can_host_group = 3;
+  bool can_start_group = 3;     // create a network of its own (Wi-Fi Direct group)
   bool can_join_network = 4;
   // The usable local links (empty when there are none).
   repeated GuidanceLink links = 5;
-  // The action in progress, or empty: "enable_wifi", "start_group", "stop_group", "join".
+  // The action in progress, or empty: "enable_wifi", "start_group",
+  // "start_hotspot", "stop_group", "join".
   string busy = 6;
   // Why the last action did not work, or empty.
   string last_error = 7;
-  // Set after Wi-Fi was turned on while still no network appeared.
-  bool wifi_on_no_network = 8;
-  // Credentials of the network ClipX hosts. Empty unless state is HOSTING.
+  reserved 8, 12;
+  // The network ClipX shares, for as long as it does. Empty otherwise.
   string hosted_ssid = 9;
   string hosted_passphrase = 10;
-  // ClipX already hosts a group: its join details can be shown again.
   bool group_exists = 11;
-  // Wi-Fi was just turned on and the core is waiting for a network to appear.
-  bool waiting_for_network = 12;
+  WifiRadio wifi_radio = 13;
+  bool no_network = 14;       // no usable link for longer than the settle window
+  bool quiet_network = 15;    // usable links, nobody heard (only while the UI is visible)
+  WifiFlow wifi_flow = 16;
+  bool join_may_disconnect = 17;  // joining would replace the current Wi-Fi connection
+  bool can_start_hotspot = 18;
 }
 message NetworkActionRequest {
-  enum Action { ENABLE_WIFI = 0; START_GROUP = 1; STOP_GROUP = 2; JOIN = 3; SHOW_GROUP = 4; HIDE_GROUP = 5; }
+  enum Action { ENABLE_WIFI = 0; START_GROUP = 1; STOP_GROUP = 2; JOIN = 3; START_HOTSPOT = 4; }
   Action action = 1;
   string ssid = 2;        // JOIN only
   string passphrase = 3;  // JOIN only

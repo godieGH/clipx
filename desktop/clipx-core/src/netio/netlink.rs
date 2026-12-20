@@ -94,7 +94,7 @@ pub mod windows_provider;
 
 use platform::{
     ActivationOutcome, ActivationRequest, ActivationSupport, NetworkLinkProvider, P2pSnapshot,
-    PlatformLink, PlatformNetworkError, ProviderCapabilities, SupportStatus,
+    PlatformLink, PlatformNetworkError, ProviderCapabilities, SupportStatus, WifiRadioState,
 };
 use tokio::sync::{broadcast, watch};
 use tokio::task::JoinHandle;
@@ -943,6 +943,12 @@ impl NetworkLinkManager {
     /// Returns the optional operations the underlying provider supports.
     pub fn capabilities(&self) -> ProviderCapabilities {
         self.inner.provider.capabilities()
+    }
+
+    /// Whether the Wi-Fi radio is on. [`WifiRadioState::Unknown`] where the
+    /// platform cannot tell.
+    pub async fn wifi_radio_state(&self) -> WifiRadioState {
+        self.inner.provider.wifi_radio_state().await
     }
 
     /// Describes what `request` needs right now: supported or not, and

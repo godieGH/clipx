@@ -159,7 +159,7 @@ use super::{
     platform::{
         ActivationOutcome, ActivationRequest, JoinCredentials, NetworkChange, NetworkLinkProvider,
         P2pIncomingRequest, P2pPeer, P2pPeerId, P2pRequestId, P2pSnapshot, PlatformLink,
-        PlatformNetworkError, ProviderCapabilities,
+        PlatformNetworkError, ProviderCapabilities, WifiRadioState,
     },
 };
 
@@ -2268,6 +2268,18 @@ impl NetworkLinkProvider for WindowsLinkProvider {
     ///   Wi-Fi driver supports it.
     ///
     /// The flags are updated by every [`get_links`](Self::get_links) call.
+    async fn wifi_radio_state(&self) -> WifiRadioState {
+        match self.wifi_radios().await {
+            Ok(radios) if radios.is_empty() => WifiRadioState::Unavailable,
+            Ok(radios) if radios.iter().any(|(_, on)| *on) => WifiRadioState::On,
+            Ok(_) => WifiRadioState::Off,
+            Err(error) => {
+                tracing::debug!(%error, "could not read the Wi-Fi radio state");
+                WifiRadioState::Unknown
+            }
+        }
+    }
+
     fn capabilities(&self) -> ProviderCapabilities {
         let wifi = self.inner.hardware.wifi.load(Ordering::Relaxed);
         let wifi_direct = self.inner.hardware.wifi_direct.load(Ordering::Relaxed);

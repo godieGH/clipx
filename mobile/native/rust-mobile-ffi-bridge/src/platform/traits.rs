@@ -269,17 +269,73 @@ pub trait NetworkPlatform: Send + Sync {
 
     fn activation_support(&self, request: MobileActivationRequest) -> MobileActivationSupport;
 
+    /// Whether the Wi-Fi radio is on. Cheap: the core asks every second.
+    fn wifi_radio_state(&self) -> MobileWifiRadio;
+
     /// Binds the socket with descriptor `fd` to the link. The descriptor
     /// belongs to the core: do not close or keep it.
     fn bind_socket(&self, fd: i32, link_id: String) -> MobileOperationResult;
 
     /// Starts the request and returns at once. Call `completion.complete`
     /// exactly once, from any thread, when it has finished.
-    fn activate(
-        &self,
-        request: MobileActivationRequest,
-        completion: Arc<ActivationCompletion>,
-    );
+    fn activate(&self, request: MobileActivationRequest, completion: Arc<ActivationCompletion>);
 
     fn deactivate(&self, handle: String) -> MobileOperationResult;
+}
+
+/// Whether the Wi-Fi radio is on.
+#[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MobileWifiRadio {
+    Unknown,
+    On,
+    Off,
+    Unavailable,
+}
+
+/// How turning Wi-Fi on went.
+#[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MobileWifiFlow {
+    Idle,
+    Enabling,
+    Waiting,
+    Connected,
+    NotConnected,
+}
+
+#[derive(uniffi::Record, Clone, Debug)]
+pub struct MobileGuidanceLink {
+    pub name: String,
+    pub kind: MobileLinkKind,
+}
+
+/// What the core's Controller observed about the network: independent facts
+/// the UI turns into whatever it shows. It says nothing about layout.
+///
+/// Deliberately has no `Debug`: it carries the shared network's password.
+#[derive(uniffi::Record, Clone)]
+pub struct MobileNetworkGuidance {
+    pub wifi_radio: MobileWifiRadio,
+    pub no_network: bool,
+    pub quiet_network: bool,
+    pub wifi_flow: MobileWifiFlow,
+    pub join_may_disconnect: bool,
+    pub links: Vec<MobileGuidanceLink>,
+    pub can_enable_wifi: bool,
+    pub can_start_group: bool,
+    pub can_start_hotspot: bool,
+    pub can_join_network: bool,
+    /// The action in progress, or empty.
+    pub busy: String,
+    /// Why the last action did not work, or empty.
+    pub last_error: String,
+    pub group_exists: bool,
+    /// Empty unless `group_exists`.
+    pub hosted_ssid: String,
+    pub hosted_passphrase: String,
+}
+
+/// Tells the host that the guidance changed. The host fetches it again.
+#[uniffi::export(with_foreign)]
+pub trait NetworkGuidanceListener: Send + Sync {
+    fn on_guidance_changed(&self);
 }

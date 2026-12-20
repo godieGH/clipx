@@ -9,7 +9,9 @@ import com.godiegh.clipx.ui.ClipxSheetController
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 
@@ -39,11 +41,14 @@ class ClipxApplication : Application() {
         unreadClipboardPromptIds.remove(promptId)
         return unreadClipboardPromptIds.size
     }
+
     @Volatile
     var bridgeService: BridgeService? = null
         private set
 
     private val _bridge = MutableStateFlow<BridgeService?>(null)
+
+    val bridgeFlow: StateFlow<BridgeService?> = _bridge.asStateFlow()
 
     @Volatile
     var isActivityVisible: Boolean = false
@@ -141,6 +146,20 @@ class ClipxApplication : Application() {
 sealed interface CoreUiEvent {
     data object DevicesChanged : CoreUiEvent
     data object ClipboardChanged : CoreUiEvent
-    data class PairingChanged(val deviceId: String, val state: Int, val message: String) : CoreUiEvent
-    data class FileTransferChanged(val entryId: String, val fileId: String, val fileName: String, val direction: String, val done: Long, val total: Long, val state: String, val message: String, val deviceId: String = "", val deviceName: String = "", val canPause: Boolean = false) : CoreUiEvent
+    data class PairingChanged(val deviceId: String, val state: Int, val message: String) :
+        CoreUiEvent
+
+    data class FileTransferChanged(
+        val entryId: String,
+        val fileId: String,
+        val fileName: String,
+        val direction: String,
+        val done: Long,
+        val total: Long,
+        val state: String,
+        val message: String,
+        val deviceId: String = "",
+        val deviceName: String = "",
+        val canPause: Boolean = false
+    ) : CoreUiEvent
 }

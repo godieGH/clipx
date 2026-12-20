@@ -34,6 +34,7 @@ import com.godiegh.clipx.ffi.MobileNetworkRole
 import com.godiegh.clipx.ffi.MobileOperationResult
 import com.godiegh.clipx.ffi.MobileProviderCapabilities
 import com.godiegh.clipx.ffi.MobileSupportStatus
+import com.godiegh.clipx.ffi.MobileWifiRadio
 import com.godiegh.clipx.ffi.NetworkChangeSink
 import com.godiegh.clipx.ffi.NetworkPlatform
 import java.net.NetworkInterface
@@ -319,6 +320,13 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
         canJoinNetwork = hasWifiHardware,
         canWifiDirectP2p = false,
     )
+
+    /** Whether the Wi-Fi radio is on. Cheap: the core asks every second. */
+    override fun wifiRadioState(): MobileWifiRadio = when {
+        !hasWifiHardware -> MobileWifiRadio.UNAVAILABLE
+        wifi?.isWifiEnabled == true -> MobileWifiRadio.ON
+        else -> MobileWifiRadio.OFF
+    }
 
     private fun hotspotPermissions(): List<String> =
         if (Build.VERSION.SDK_INT >= 33) listOf(Manifest.permission.NEARBY_WIFI_DEVICES)

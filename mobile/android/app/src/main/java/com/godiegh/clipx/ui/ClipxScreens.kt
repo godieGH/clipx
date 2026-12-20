@@ -108,6 +108,14 @@ import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import com.godiegh.clipx.CardPhase
+import com.godiegh.clipx.NetworkGuidanceModel
+import com.godiegh.clipx.qrBitmap
+import com.godiegh.clipx.wifiQrPayload
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.QrCodeScanner
@@ -135,6 +143,9 @@ fun DevicesScreen(
     activeTransfers: Int = 0,
     onOpenTransfers: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
+    networkGuidance: NetworkGuidanceModel,
+    onOpenVpnSettings: () -> Unit,
+    onScanQrCode: () -> Unit,
 ) {
     val listState = rememberLazyListState()
     val elevated by remember { derivedStateOf { listState.canScrollBackward } }
@@ -339,7 +350,11 @@ fun DevicesScreen(
                 * Someone can suggest otherwise, and provide the better approach that
                 * might achieve the intended behavior
                 */
-                GuidancePanel(scrollToBottom = suspend {
+                GuidancePanel(
+                    model = networkGuidance,
+                    onOpenVpnSettings = onOpenVpnSettings,
+                    onScanQrCode = onScanQrCode,
+                    scrollToBottom = suspend {
                     // scroll to the end of the lazy-list, which scroll height might not be known
                     // I tried to guard this so it happens when there is scrollableForward but
                     // the value `listState.canScrollForeward` is false until delayed(100.milliseconds)
@@ -351,191 +366,207 @@ fun DevicesScreen(
     }
 }
 
-@Suppress("UNUSED")
+@Composable
+private fun GuidanceSpinner() {
+    androidx.compose.material3.CircularProgressIndicator(
+        modifier = Modifier.size(20.dp),
+        strokeWidth = 2.dp,
+    )
+}
+
+/** Something that was asked for happened. */
+@Composable
+private fun CheckedDot() {
+    Icon(
+        Icons.Filled.CheckCircle,
+        contentDescription = "Done",
+        tint = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.size(22.dp),
+    )
+}
+
+/**
+ * The network guidance cards. What each one shows comes from the facts the
+ * core reports and from what the user already did here, both held by
+ * [NetworkGuidanceModel], so nothing is lost when the screen changes.
+ *
+ *  - Turn Wi-Fi On: only if Wi-Fi was found off. A button, a spinner while it
+ *    happens, then a checked dot saying how it went.
+ *  - Turn Vpn Off (Android only): a chevron that opens the VPN settings. It
+ *    becomes a checked dot only after the user used it and the VPN is off.
+ *  - Share a network: always there. Create one, or show the one that exists,
+ *    or join another device's by scanning its code.
+ */
 @Composable
 private fun GuidancePanel(
-    isWifiOn: Boolean = false,
-    isVpnOn: Boolean = true,
-    shareANetwork: Boolean = true,
-    alreadyCreatedNetwork: Boolean = true,
-    onWifiOnAction: () -> Unit = {},
-    onVpnOffAction: () -> Unit = {},
-    onCreateNetwork: () -> Unit = {},
-    onJoinNetwork: () -> Unit = {},
-    onScanQrCode: () -> Unit = {},
-    onStopSharing: () -> Unit = {},
-    scrollToBottom: suspend () -> Float = {0f}
+    model: NetworkGuidanceModel,
+    onOpenVpnSettings: () -> Unit,
+    onScanQrCode: () -> Unit,
+    scrollToBottom: suspend () -> Float = { 0f },
 ) {
     val palette = LocalClipxPalette.current
-    var expand by remember { mutableStateOf(false) }
-    var turningWifiOn by remember { mutableStateOf(false) }
-    var turningVpnOff by remember { mutableStateOf(false) }
-    var stopSharing by remember { mutableStateOf(false) }
+    val g = model.guidance
+    val wifi = model.wifiCard
+    val vpn = model.vpnCard
+    val creating = model.busy == "start_group" || model.busy == "start_hotspot"
+    val stopping = model.busy == "stop_group"
+    val joining = model.busy == "join"
+    val sharing = g?.groupExists == true
 
-    LaunchedEffect(expand) {
-        // do this only for shareNetwork panel
-        if (shareANetwork && expand) {
-            scrollToBottom()
-        }
+    LaunchedEffect(model.shareOpen) {
+        if (model.shareOpen) scrollToBottom()
+    }
+
+    // A join that would replace the Wi-Fi connection the phone has now.
+    model.pendingJoin?.let { (ssid, _) ->
+        AlertDialog(
+            onDismissRequest = model::cancelJoin,
+            title = { Text("Leave your current network?") },
+            text = {
+                Text("Joining \"$ssid\" can disconnect this phone from the Wi-Fi network it is on now.")
+            },
+            confirmButton = { TextButton(onClick = model::confirmJoin) { Text("Join anyway") } },
+            dismissButton = { TextButton(onClick = model::cancelJoin) { Text("Cancel") } },
+        )
     }
 
     Column {
-        if (!isWifiOn) {
-            GuidanceCard(
-                "Turn Wi-Fi On",
-                "Clipx use your WiFi network to connect with other devices",
-                {
-                    if (turningWifiOn) {
-                        androidx.compose.material3.CircularProgressIndicator(
-                            modifier = Modifier.size(
-                                20.dp
-                            ),
-                            strokeWidth = 2.dp
-                        )
-                    } else {
-                        ActionButton(
-                            "Turn On",
-                            onClick = {
-                                turningWifiOn = true
-                            },
-                        )
-                    }
-                })
+        if (wifi.phase != CardPhase.HIDDEN) {
+            GuidanceCard("Turn Wi-Fi On", wifi.hint, {
+                when (wifi.phase) {
+                    CardPhase.WORKING -> GuidanceSpinner()
+                    CardPhase.DONE -> CheckedDot()
+                    else -> ActionButton("Turn On", onClick = model::enableWifi)
+                }
+            })
         }
 
-        if (isVpnOn) {
-            GuidanceCard(title = "Turn Vpn Off", hint = "Clipx works better with Vpn off", {
-                if (turningVpnOff) {
-                    androidx.compose.material3.CircularProgressIndicator(
-                        modifier = Modifier.size(
-                            20.dp
-                        ),
-                        strokeWidth = 2.dp
-                    )
+        if (vpn.phase != CardPhase.HIDDEN) {
+            GuidanceCard(title = "Turn Vpn Off", hint = vpn.hint, {
+                if (vpn.phase == CardPhase.DONE) {
+                    CheckedDot()
                 } else {
                     Icon(
                         Icons.Filled.ChevronRight,
-                        "turning vpn off",
+                        "open the VPN settings",
                         tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.clickable(onClick = {
-                            turningVpnOff = true
-                        })
+                        modifier = Modifier.clickable(onClick = onOpenVpnSettings),
                     )
                 }
             })
         }
 
-        if (shareANetwork) {
-            val hint = if (!alreadyCreatedNetwork) {
-                "Create a live network and share it with other clipx devices"
-            } else {
-                if (expand) {
-                    "Scan this QR code from other clipx device to join this network"
-                } else {
-                    "Share available network for others devices to connect"
-                }
+        if (g != null && (model.canShare || sharing)) {
+            val expand = model.shareOpen
+            val hint = when {
+                !sharing -> "Create a live network and share it with other clipx devices"
+                expand -> "Scan this QR code from other clipx device to join this network"
+                else -> "Share available network for others devices to connect"
             }
             GuidanceCard(
                 title = "Share a network",
                 hint = hint,
                 action = {
-                    var isCreatingNetwork by remember { mutableStateOf(false) }
-                    if (isCreatingNetwork) {
-                        androidx.compose.material3.CircularProgressIndicator(
-                            modifier = Modifier.size(
-                                20.dp
-                            ),
-                            strokeWidth = 2.dp
+                    when {
+                        creating -> GuidanceSpinner()
+                        sharing -> if (!expand) {
+                            ActionButton("Show Credentials", onClick = { model.shareOpen = true })
+                        }
+                        else -> ActionButton(
+                            "Create",
+                            onClick = {
+                                // Opening it makes room, and shows the code once it exists.
+                                model.shareOpen = true
+                                model.startSharing()
+                            },
                         )
-                    } else {
-                        if (alreadyCreatedNetwork) {
-                            if (!expand) {
-                                ActionButton(
-                                    "Show Credentials",
-                                    onClick = {
-                                        expand = true
-                                    },
+                    }
+                },
+                // Joining by scanning is always on offer while nothing is shared.
+                expand = expand || (!sharing && model.canJoin),
+            ) {
+                if (!sharing) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Scan QR Code", color = MaterialTheme.colorScheme.onSurface)
+                            Text(
+                                "Join another device's network",
+                                color = palette.mutedText,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                        if (joining) {
+                            GuidanceSpinner()
+                        } else {
+                            IconButton(onClick = onScanQrCode) {
+                                Icon(
+                                    imageVector = Icons.Filled.QrCodeScanner,
+                                    contentDescription = "Scan Qr Code",
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(22.dp),
                                 )
                             }
-                        } else {
-                            ActionButton(
-                                "Create",
-                                onClick = {
-                                    isCreatingNetwork = true
-                                },
-                            )
                         }
                     }
-                }, expand
-            ) {
-
-                if (!alreadyCreatedNetwork) {
-                    expand = true
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(
-                            Modifier.weight(1f)
-                        ) {
-                            Text("Scan QR Code", color = MaterialTheme.colorScheme.onSurface)
-                        }
-                        IconButton(onClick = {}) {
-                            Icon(
-                                imageVector = Icons.Filled.QrCodeScanner,
-                                contentDescription = "Scan Qr Code",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
+                    if (g.lastError.isNotEmpty()) {
+                        Text(
+                            g.lastError,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
                     }
                 } else {
+                    val payload = remember(g.hostedSsid, g.hostedPassphrase) {
+                        wifiQrPayload(g.hostedSsid, g.hostedPassphrase)
+                    }
+                    val qr = remember(payload) { qrBitmap(payload, 600).asImageBitmap() }
                     Row(
                         horizontalArrangement = Arrangement.Center,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Box(
-                            Modifier
-                                .size(200.dp, 200.dp)
-                                .background(Color.DarkGray)
+                        Image(
+                            bitmap = qr,
+                            contentDescription = "QR code to join ${g.hostedSsid}",
+                            modifier = Modifier
+                                .size(200.dp)
+                                .background(Color.White)
+                                .padding(6.dp),
                         )
                     }
-                    Spacer(
-                        Modifier.height(5.dp)
-                    )
+                    Spacer(Modifier.height(5.dp))
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(
-                            "Wifi-cw-23: passphrase",
+                            "${g.hostedSsid}: ${g.hostedPassphrase}",
                             color = MaterialTheme.colorScheme.onSurface,
-                            fontSize = 13.sp
+                            fontSize = 13.sp,
                         )
-
+                    }
+                    if (g.lastError.isNotEmpty()) {
+                        Text(
+                            g.lastError,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
                     }
                     HorizontalDivider(
                         modifier = Modifier.padding(vertical = 10.dp),
                         thickness = DividerDefaults.Thickness,
-                        color = palette.divider
+                        color = palette.divider,
                     )
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        if (!stopSharing) {
-                            ActionButton("Stop Sharing", onClick = {
-                                stopSharing = true
-                            })
+                        if (stopping) {
+                            GuidanceSpinner()
                         } else {
-                            androidx.compose.material3.CircularProgressIndicator(
-                                modifier = Modifier.size(
-                                    20.dp
-                                ),
-                                strokeWidth = 2.dp
-                            )
+                            ActionButton("Stop Sharing", onClick = model::stopSharing)
                         }
                         Spacer(Modifier.weight(1f))
-                        ActionButton("Skip", onClick = {
-                            expand = false
-                        })
+                        ActionButton("Skip", onClick = { model.shareOpen = false })
                     }
                 }
             }

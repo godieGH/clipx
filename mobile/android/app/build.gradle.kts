@@ -116,6 +116,7 @@ dependencies {
     }
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.play.services.code.scanner)
+    implementation(libs.zxing.core)
 
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)

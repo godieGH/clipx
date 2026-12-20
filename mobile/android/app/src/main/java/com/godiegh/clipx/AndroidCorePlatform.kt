@@ -24,10 +24,12 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import androidx.core.content.edit
 import kotlinx.coroutines.sync.withLock
+import androidx.core.net.toUri
+import androidx.core.graphics.createBitmap
 
 /** Intent used after the Rust core has normalized the received link. */
 internal fun receivedLinkViewIntent(normalizedUrl: String): Intent =
-    Intent(Intent.ACTION_VIEW, android.net.Uri.parse(normalizedUrl))
+    Intent(Intent.ACTION_VIEW, normalizedUrl.toUri())
         .addCategory(Intent.CATEGORY_BROWSABLE)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
@@ -44,7 +46,8 @@ class AndroidClipboardPlatform(
     private val bridgeService: BridgeService,
 ) : ClipboardPlatform {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val clipboardManager = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+    private val clipboardManager =
+        context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
 
     private val listener = ClipboardManager.OnPrimaryClipChangedListener {
         val app = context.applicationContext as ClipxApplication
@@ -75,15 +78,24 @@ class AndroidClipboardPlatform(
         when {
             item.isFile -> {
                 val uri = item.fileUri?.let(android.net.Uri::parse) ?: return
-                val staged = java.io.File(context.cacheDir, "clipx-auto-${java.util.UUID.randomUUID()}")
-                context.contentResolver.openInputStream(uri)?.use { input -> staged.outputStream().use { output -> input.copyTo(output, 256 * 1024) } }
+                val staged =
+                    java.io.File(context.cacheDir, "clipx-auto-${java.util.UUID.randomUUID()}")
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    staged.outputStream().use { output -> input.copyTo(output, 256 * 1024) }
+                }
                     ?: throw IllegalStateException("Unable to read clipboard file")
                 try {
-                    sendTempFile(manual, item.fileName ?: "clipboard-file", item.fileMimeType ?: "application/octet-stream", staged.absolutePath)
+                    sendTempFile(
+                        manual,
+                        item.fileName ?: "clipboard-file",
+                        item.fileMimeType ?: "application/octet-stream",
+                        staged.absolutePath
+                    )
                 } finally {
                     staged.delete()
                 }
             }
+
             item.isImage -> {
                 val uri = item.fileUri?.let(android.net.Uri::parse)
                     ?: throw IllegalStateException("Unable to read clipboard image")
@@ -101,29 +113,52 @@ class AndroidClipboardPlatform(
                     // Too large for an inline RGBA clipboard message.
                     // Send the original image as a normal file instead.
                     sendImageAsFile(item, uri, manual)
-                    android.util.Log.d("ClipxImage", "image ${width}x$height over inline cap, sending as file")
+                    android.util.Log.d(
+                        "ClipxImage",
+                        "image ${width}x$height over inline cap, sending as file"
+                    )
                     showError("Image is over the ${inlineCapBytes / (1024 * 1024)} MB inline limit, sending as file")
                 } else {
                     val image = decodeImage(context, uri)
                         ?: throw IllegalStateException("Unable to decode clipboard image")
 
                     if (manual) {
-                        bridgeService.sendImage(image.first.toUInt(), image.second.toUInt(), image.third, emptyList())
+                        bridgeService.sendImage(
+                            image.first.toUInt(),
+                            image.second.toUInt(),
+                            image.third,
+                            emptyList()
+                        )
                     } else {
-                        bridgeService.autoSyncImage(image.first.toUInt(), image.second.toUInt(), image.third)
+                        bridgeService.autoSyncImage(
+                            image.first.toUInt(),
+                            image.second.toUInt(),
+                            image.third
+                        )
                     }
                 }
             }
+
             item.isRichText ->
-                if (manual) bridgeService.sendRichText(item.text.orEmpty(), item.htmlText.orEmpty(), emptyList())
+                if (manual) bridgeService.sendRichText(
+                    item.text.orEmpty(),
+                    item.htmlText.orEmpty(),
+                    emptyList()
+                )
                 else bridgeService.autoSyncRichText(item.text.orEmpty(), item.htmlText.orEmpty())
+
             item.isText ->
                 if (manual) bridgeService.sendClipboard(item.text.orEmpty(), emptyList())
                 else bridgeService.autoSyncText(item.text.orEmpty())
         }
     }
 
-    private suspend fun sendTempFile(manual: Boolean, name: String, mimeType: String, path: String) {
+    private suspend fun sendTempFile(
+        manual: Boolean,
+        name: String,
+        mimeType: String,
+        path: String
+    ) {
         if (manual) bridgeService.sendTempFilePath(name, mimeType, path, emptyList())
         else bridgeService.autoSyncTempFilePath(name, mimeType, path)
     }
@@ -198,23 +233,24 @@ class AndroidClipboardPlatform(
     }
 
     /** Sends items the caller already read (the read must happen while the overlay has focus). */
-    suspend fun sendItemsOnce(items: List<SystemClipboardItem>): OneShotResult = syncMutex.withLock {
-        val sendable = items.filter { it.canSend }
-        if (sendable.isEmpty()) return@withLock OneShotResult.Unsupported
-        var sent = 0
-        for (item in sendable) {
-            val marker = markerFor(item)
-            if (marker == getLastSyncedMarker(context)) continue
-            try {
-                sendItem(item, manual = true)
-                setLastSyncedMarker(context, marker)
-                sent++
-            } catch (t: Throwable) {
-                return@withLock OneShotResult.Failed(t.message ?: "Could not send clipboard")
+    suspend fun sendItemsOnce(items: List<SystemClipboardItem>): OneShotResult =
+        syncMutex.withLock {
+            val sendable = items.filter { it.canSend }
+            if (sendable.isEmpty()) return@withLock OneShotResult.Unsupported
+            var sent = 0
+            for (item in sendable) {
+                val marker = markerFor(item)
+                if (marker == getLastSyncedMarker(context)) continue
+                try {
+                    sendItem(item, manual = true)
+                    setLastSyncedMarker(context, marker)
+                    sent++
+                } catch (t: Throwable) {
+                    return@withLock OneShotResult.Failed(t.message ?: "Could not send clipboard")
+                }
             }
+            if (sent > 0) OneShotResult.Sent else OneShotResult.AlreadySent
         }
-        if (sent > 0) OneShotResult.Sent else OneShotResult.AlreadySent
-    }
 
     override fun writeClipboard(content: String) {
         // Record what we are about to write so neither the change listener nor
@@ -222,7 +258,8 @@ class AndroidClipboardPlatform(
         setLastSyncedMarker(context, "text:$content")
         clipboardManager.setPrimaryClip(ClipData.newPlainText("Clipx", content))
         Handler(Looper.getMainLooper()).post {
-            Toast.makeText(context.applicationContext, "Copied to clipboard", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context.applicationContext, "Copied to clipboard", Toast.LENGTH_SHORT)
+                .show()
         }
     }
 
@@ -234,7 +271,7 @@ class AndroidClipboardPlatform(
     override fun writeImage(width: UInt, height: UInt, rgba: ByteArray) {
         val widthPx = width.toInt()
         val heightPx = height.toInt()
-        val bitmap = android.graphics.Bitmap.createBitmap(widthPx, heightPx, android.graphics.Bitmap.Config.ARGB_8888)
+        val bitmap = createBitmap(widthPx, heightPx)
         val pixels = IntArray(widthPx * heightPx)
         var offset = 0
         for (i in pixels.indices) {
@@ -248,9 +285,14 @@ class AndroidClipboardPlatform(
         bitmap.setPixels(pixels, 0, widthPx, 0, 0, widthPx, heightPx)
         val dir = java.io.File(context.cacheDir, "clipboard-images").apply { mkdirs() }
         val imageFile = java.io.File(dir, "incoming-${System.currentTimeMillis()}.png")
-        imageFile.outputStream().use { out -> bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out) }
+        imageFile.outputStream()
+            .use { out -> bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out) }
         bitmap.recycle()
-        val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", imageFile)
+        val uri = androidx.core.content.FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            imageFile
+        )
         setLastSyncedMarker(context, "image:$uri:${imageFile.length()}")
         clipboardManager.setPrimaryClip(ClipData.newUri(context.contentResolver, "Clipx", uri))
         context.grantUriPermission(context.packageName, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -275,11 +317,19 @@ class AndroidClipboardPlatform(
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
             val values = android.content.ContentValues().apply {
                 put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, safeName)
-                put(android.provider.MediaStore.MediaColumns.MIME_TYPE, mimeType.ifBlank { "application/octet-stream" })
-                put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, "${android.os.Environment.DIRECTORY_DOWNLOADS}/Clipx")
+                put(
+                    android.provider.MediaStore.MediaColumns.MIME_TYPE,
+                    mimeType.ifBlank { "application/octet-stream" })
+                put(
+                    android.provider.MediaStore.MediaColumns.RELATIVE_PATH,
+                    "${android.os.Environment.DIRECTORY_DOWNLOADS}/Clipx"
+                )
                 put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
             }
-            val uri = context.contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            val uri = context.contentResolver.insert(
+                android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                values
+            )
                 ?: throw IllegalStateException("Unable to create download")
             try {
                 context.contentResolver.openOutputStream(uri)?.use { it.write(data) }
@@ -293,7 +343,10 @@ class AndroidClipboardPlatform(
                 throw t
             }
         }
-        val dir = java.io.File(context.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS), "Clipx").apply { mkdirs() }
+        val dir = java.io.File(
+            context.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS),
+            "Clipx"
+        ).apply { mkdirs() }
         val file = java.io.File(dir, safeName)
         file.outputStream().use { it.write(data) }
         return file.absolutePath
@@ -306,11 +359,19 @@ class AndroidClipboardPlatform(
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
             val values = android.content.ContentValues().apply {
                 put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, safeName)
-                put(android.provider.MediaStore.MediaColumns.MIME_TYPE, mimeType.ifBlank { "application/octet-stream" })
-                put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, "${android.os.Environment.DIRECTORY_DOWNLOADS}/Clipx")
+                put(
+                    android.provider.MediaStore.MediaColumns.MIME_TYPE,
+                    mimeType.ifBlank { "application/octet-stream" })
+                put(
+                    android.provider.MediaStore.MediaColumns.RELATIVE_PATH,
+                    "${android.os.Environment.DIRECTORY_DOWNLOADS}/Clipx"
+                )
                 put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
             }
-            val uri = context.contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            val uri = context.contentResolver.insert(
+                android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                values
+            )
                 ?: throw IllegalStateException("Unable to create download")
             try {
                 context.contentResolver.openOutputStream(uri)?.use { output ->
@@ -324,7 +385,10 @@ class AndroidClipboardPlatform(
                 throw t
             }
         }
-        val dir = java.io.File(context.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS), "Clipx").apply { mkdirs() }
+        val dir = java.io.File(
+            context.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS),
+            "Clipx"
+        ).apply { mkdirs() }
         val file = java.io.File(dir, safeName)
         source.copyTo(file, overwrite = false)
         return file.absolutePath
@@ -355,7 +419,13 @@ class AndroidClipboardPlatform(
                 }
                 val isImage = mimeTypes.any { it.startsWith("image/", ignoreCase = true) }
                 val uri = item.uri
-                val isFile = uri != null && (mimeTypes.any { it == "text/uri-list" } || uri.scheme != null && mimeTypes.none { it.startsWith("text/", ignoreCase = true) })
+                val isFile =
+                    uri != null && (mimeTypes.any { it == "text/uri-list" } || uri.scheme != null && mimeTypes.none {
+                        it.startsWith(
+                            "text/",
+                            ignoreCase = true
+                        )
+                    })
                 val text = when {
                     item.text != null -> item.text.toString()
                     isImage || isFile -> null
@@ -377,7 +447,10 @@ class AndroidClipboardPlatform(
             }
         }
 
-        private fun fileMetadata(context: Context, uri: android.net.Uri): Triple<String, String, Long>? {
+        private fun fileMetadata(
+            context: Context,
+            uri: android.net.Uri
+        ): Triple<String, String, Long>? {
             var name = "clipboard-file"
             var mime = context.contentResolver.getType(uri) ?: "application/octet-stream"
             var size = 0L
@@ -418,7 +491,10 @@ class AndroidClipboardPlatform(
             return options.outWidth to options.outHeight
         }
 
-        private fun decodeImage(context: Context, uri: android.net.Uri): Triple<Int, Int, ByteArray>? {
+        private fun decodeImage(
+            context: Context,
+            uri: android.net.Uri
+        ): Triple<Int, Int, ByteArray>? {
             val bitmap = context.contentResolver.openInputStream(uri)?.use {
                 android.graphics.BitmapFactory.decodeStream(it)
             } ?: return null
@@ -438,7 +514,8 @@ class AndroidClipboardPlatform(
         }
 
         fun isAutoSyncOnResumeEnabled(context: Context): Boolean =
-            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getBoolean(KEY_AUTO_SYNC_ON_RESUME, true)
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getBoolean(KEY_AUTO_SYNC_ON_RESUME, true)
 
         fun setAutoSyncOnResumeEnabled(context: Context, enabled: Boolean) {
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit {
@@ -521,7 +598,10 @@ class AndroidNotificationPlatform(
         val intent = Intent(context, ClipxNotificationActionReceiver::class.java).apply {
             putExtra(ClipxNotificationActionReceiver.EXTRA_PROMPT_ID, promptId)
         }
-        val builder = androidx.core.app.NotificationCompat.Builder(context, ClipxCoreForegroundService.PROMPT_CHANNEL_ID)
+        val builder = androidx.core.app.NotificationCompat.Builder(
+            context,
+            ClipxCoreForegroundService.PROMPT_CHANNEL_ID
+        )
             .setSmallIcon(R.drawable.ic_notification_clipx)
             .setContentTitle(title)
             .setContentText(message)
@@ -532,7 +612,7 @@ class AndroidNotificationPlatform(
         actions.forEachIndexed { index, (action, decisionKind) ->
             val requestCode = (promptId + index).hashCode()
             val flags = android.app.PendingIntent.FLAG_UPDATE_CURRENT or
-                android.app.PendingIntent.FLAG_IMMUTABLE
+                    android.app.PendingIntent.FLAG_IMMUTABLE
             val pending = if (decisionKind == 4 && linkUrl != null) {
                 // Opening a link must start from an Activity PendingIntent. Since
                 // Android 12 the system blocks an activity that a notification
@@ -597,7 +677,7 @@ class AndroidNotificationPlatform(
     }
 
     override fun showPairRequest(promptId: String, deviceName: String) {
-        
+
         present(
             promptId,
             ClipxSheetRequest(
@@ -622,7 +702,7 @@ class AndroidNotificationPlatform(
     }
 
     override fun showPairCode(promptId: String, deviceName: String, code: String) {
-        
+
         present(
             promptId,
             ClipxSheetRequest(
@@ -671,12 +751,16 @@ class AndroidNotificationPlatform(
                 backgroundLinkUrl = content,
                 onDecision = { result ->
                     val value = when {
-                        result.type != ClipxSheetResultType.ACTION -> incomingClipboardDecisionValue(null)
+                        result.type != ClipxSheetResultType.ACTION -> incomingClipboardDecisionValue(
+                            null
+                        )
+
                         result.actionId == "open" -> if (openReceivedLink(content)) {
                             incomingClipboardDecisionValue("open")
                         } else {
                             incomingClipboardDecisionValue(null)
                         }
+
                         else -> incomingClipboardDecisionValue(result.actionId)
                     }
                     NotifierDecision.IncomingClipboardDecision(value)
@@ -728,9 +812,46 @@ class AndroidCoreEventListener(
         application.publishCoreEvent(CoreUiEvent.PairingChanged(deviceId, state.toInt(), message))
     }
 
-    override fun onFileTransfer(entryId: String, fileId: String, fileName: String, direction: String, done: ULong, total: ULong, state: String, message: String, deviceId: String, deviceName: String, canPause: Boolean) {
-        application.publishCoreEvent(CoreUiEvent.FileTransferChanged(entryId, fileId, fileName, direction, done.toLong(), total.toLong(), state, message, deviceId, deviceName, canPause))
-        application.transferNotifications.update(deviceId, deviceName, canPause, fileId, fileName, direction, done.toLong(), total.toLong(), state, message)
+    override fun onFileTransfer(
+        entryId: String,
+        fileId: String,
+        fileName: String,
+        direction: String,
+        done: ULong,
+        total: ULong,
+        state: String,
+        message: String,
+        deviceId: String,
+        deviceName: String,
+        canPause: Boolean
+    ) {
+        application.publishCoreEvent(
+            CoreUiEvent.FileTransferChanged(
+                entryId,
+                fileId,
+                fileName,
+                direction,
+                done.toLong(),
+                total.toLong(),
+                state,
+                message,
+                deviceId,
+                deviceName,
+                canPause
+            )
+        )
+        application.transferNotifications.update(
+            deviceId,
+            deviceName,
+            canPause,
+            fileId,
+            fileName,
+            direction,
+            done.toLong(),
+            total.toLong(),
+            state,
+            message
+        )
     }
 }
 
@@ -757,7 +878,8 @@ class ClipxNotificationActionReceiver : android.content.BroadcastReceiver() {
         service.resolvePrompt(promptId, decision)
         val app = context.applicationContext as ClipxApplication
         app.clearClipboardPrompt(promptId)
-        val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val notificationManager =
+            context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         notificationManager.cancel(promptId.hashCode())
     }
 }

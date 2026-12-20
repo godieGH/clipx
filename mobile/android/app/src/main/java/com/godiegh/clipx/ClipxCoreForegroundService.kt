@@ -22,6 +22,13 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import androidx.core.net.toUri
 
+/**
+ * The old automatic Wi-Fi Direct link is switched off. Joining and sharing a
+ * network now go through the network provider, and two mechanisms must not
+ * manage the same Wi-Fi connection. The class stays for the real P2P feature.
+ */
+private const val LEGACY_WIFI_DIRECT_LINK_ENABLED = false
+
 class ClipxCoreForegroundService : Service() {
     companion object {
         private const val CHANNEL_ID = "clipx_core"
@@ -334,6 +341,7 @@ class ClipxCoreForegroundService : Service() {
                 clipboard = clipboardPlatform,
                 notifier = notificationPlatform,
                 network = networkPlatform,
+                guidance = AndroidNetworkGuidanceListener(),
                 event = eventListener,
             )
             // Only now are the Rust command channels actually wired. If the
@@ -342,16 +350,18 @@ class ClipxCoreForegroundService : Service() {
             // ready so that clipboard changes made in another app are not lost.
             val app = application as ClipxApplication
             app.setBridgeService(bridgeService)
-            runCatching { bridgeService.getIdentity() }.onSuccess { id ->
-                wifiDirect = WifiDirectLink(
-                    applicationContext, id.fingerprint, id.name, id.wsPort.toInt(),
-                    hasPeers = {
-                        runCatching {
-                            bridgeService.getAvailableDevices().isNotEmpty() ||
-                                bridgeService.getPairedDevices().any { it.connection != "unavailable" }
-                        }.getOrDefault(true)
-                    },
-                ).also { it.start() }
+            if (LEGACY_WIFI_DIRECT_LINK_ENABLED) {
+                runCatching { bridgeService.getIdentity() }.onSuccess { id ->
+                    wifiDirect = WifiDirectLink(
+                        applicationContext, id.fingerprint, id.name, id.wsPort.toInt(),
+                        hasPeers = {
+                            runCatching {
+                                bridgeService.getAvailableDevices().isNotEmpty() ||
+                                        bridgeService.getPairedDevices().any { it.connection != "unavailable" }
+                            }.getOrDefault(true)
+                        },
+                    ).also { it.start() }
+                }
             }
             if (app.isActivityVisible && AndroidClipboardPlatform.isAutoSyncOnResumeEnabled(this@ClipxCoreForegroundService)) {
                 clipboardPlatform.checkClipboardNow()
@@ -361,12 +371,12 @@ class ClipxCoreForegroundService : Service() {
         return START_STICKY
     }
 
-//    override fun onTaskRemoved(rootIntent: Intent?) {
-//        // intentionally not stopping — core keeps running after the task
-//        // is swiped; user stops it
-//        // stopCoreAndSelf()
-//        super.onTaskRemoved(rootIntent)
-//    }
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // intentionally not stopping — core keeps running after the task
+        // is swiped; user stops it, but this can be overridden by user settings
+        // stopCoreAndSelf()
+        super.onTaskRemoved(rootIntent)
+    }
 
     override fun onDestroy() {
         floatingButton?.hide()
