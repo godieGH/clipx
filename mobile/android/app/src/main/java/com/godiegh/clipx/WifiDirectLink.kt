@@ -72,7 +72,9 @@ class WifiDirectLink(
             val ch = channel ?: return
             m.requestGroupInfo(ch) { group ->
                 inGroup = group != null
-                if (inGroup) { busy = false; attempts = 0 }
+                if (inGroup) {
+                    busy = false; attempts = 0
+                }
             }
         }
     }
@@ -90,7 +92,9 @@ class WifiDirectLink(
     fun start(): Boolean {
         if (running) return true
         val m = manager ?: return false
-        if (!hasPermission()) { Log.w(TAG, "start: permission missing"); return false }
+        if (!hasPermission()) {
+            Log.w(TAG, "start: permission missing"); return false
+        }
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         channel = m.initialize(ctx, Looper.getMainLooper(), null) ?: return false
         running = true
@@ -144,7 +148,8 @@ class WifiDirectLink(
     private fun advertise() {
         val m = manager ?: return
         val ch = channel ?: return
-        val txt = mapOf("fp" to fingerprint, "port" to wsPort.toString(), "name" to deviceName.take(32))
+        val txt =
+            mapOf("fp" to fingerprint, "port" to wsPort.toString(), "name" to deviceName.take(32))
         val info = WifiP2pDnsSdServiceInfo.newInstance("clipx", SERVICE_TYPE, txt)
         m.clearLocalServices(ch, object : WifiP2pManager.ActionListener {
             override fun onSuccess() = m.addLocalService(ch, info, null)
@@ -166,13 +171,21 @@ class WifiDirectLink(
         )
         val req = WifiP2pDnsSdServiceRequest.newInstance()
         m.clearServiceRequests(ch, object : WifiP2pManager.ActionListener {
-            private fun next() = m.addServiceRequest(ch, req, object : WifiP2pManager.ActionListener {
-                override fun onSuccess() = m.discoverPeers(ch, object : WifiP2pManager.ActionListener {
-                    override fun onSuccess() = m.discoverServices(ch, null)
-                    override fun onFailure(reason: Int) { Log.w(TAG, "discoverPeers failed: $reason") }
+            private fun next() =
+                m.addServiceRequest(ch, req, object : WifiP2pManager.ActionListener {
+                    override fun onSuccess() =
+                        m.discoverPeers(ch, object : WifiP2pManager.ActionListener {
+                            override fun onSuccess() = m.discoverServices(ch, null)
+                            override fun onFailure(reason: Int) {
+                                Log.w(TAG, "discoverPeers failed: $reason")
+                            }
+                        })
+
+                    override fun onFailure(reason: Int) {
+                        Log.w(TAG, "addServiceRequest failed: $reason")
+                    }
                 })
-                override fun onFailure(reason: Int) { Log.w(TAG, "addServiceRequest failed: $reason") }
-            })
+
             override fun onSuccess() = next()
             override fun onFailure(reason: Int) = next()
         })
@@ -222,13 +235,17 @@ class WifiDirectLink(
                 acquireMulticast()
                 cm.bindProcessToNetwork(network)
             }
+
             override fun onLost(network: Network) {
                 nextWindowsJoinAt = System.currentTimeMillis() + 10_000L
                 releaseMulticast()
                 cm.bindProcessToNetwork(null)
                 specifierCallback = null
             }
-            override fun onUnavailable() { specifierCallback = null }
+
+            override fun onUnavailable() {
+                specifierCallback = null
+            }
         }
         specifierCallback = cb
         cm.requestNetwork(req, cb, 30_000)
@@ -261,6 +278,7 @@ class WifiDirectLink(
                 // inGroup flips via stateReceiver; if nothing happens, unblock later.
                 handler.postDelayed({ busy = false }, RETRY_MS)
             }
+
             override fun onFailure(reason: Int) {
                 Log.w(TAG, "p2p group op failed: $reason")
                 handler.postDelayed({ busy = false }, RETRY_MS)
@@ -277,6 +295,7 @@ class WifiDirectLink(
             setReferenceCounted(false); acquire()
         }
     }
+
     private fun releaseMulticast() {
         runCatching { multicastLock?.takeIf { it.isHeld }?.release() }
         multicastLock = null

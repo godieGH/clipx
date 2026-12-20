@@ -3,29 +3,29 @@ package com.godiegh.clipx
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import androidx.lifecycle.ViewModel
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import androidx.core.net.toUri
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.godiegh.clipx.ffi.BridgeService
 import com.godiegh.clipx.ffi.clearLogEntries
 import com.godiegh.clipx.ffi.recentLogEntries
 import com.godiegh.clipx.ui.ClipxHistoryItem
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlin.time.Duration.Companion.milliseconds
-import androidx.core.net.toUri
-import kotlinx.coroutines.sync.withPermit
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.filterNotNull
 
 
 /**
@@ -47,7 +47,8 @@ class ClipxCoreViewModel(
         private set
 
     fun toggleSendTarget(deviceId: String) {
-        sendTargets = if (deviceId in sendTargets) sendTargets - deviceId else sendTargets + deviceId
+        sendTargets =
+            if (deviceId in sendTargets) sendTargets - deviceId else sendTargets + deviceId
     }
 
     fun clearSendTargets() {
@@ -64,6 +65,7 @@ class ClipxCoreViewModel(
         sendTargets.isNotEmpty() && activeTargets().isEmpty() -> "The selected device is not connected"
         else -> null
     }
+
     var historyItems by androidx.compose.runtime.mutableStateOf<List<ClipxHistoryItem>>(emptyList())
         private set
     var systemClipboardItem by androidx.compose.runtime.mutableStateOf<SystemClipboardItem?>(null)
@@ -94,8 +96,11 @@ class ClipxCoreViewModel(
         private set
     var sharedSyncRequested by androidx.compose.runtime.mutableStateOf(false)
         private set
-    var fileTransfers by androidx.compose.runtime.mutableStateOf<Map<String, FileTransferUi>>(emptyMap())
+    var fileTransfers by androidx.compose.runtime.mutableStateOf<Map<String, FileTransferUi>>(
+        emptyMap()
+    )
         private set
+
     /**
      * Every transfer, one entry per file *and device* (key "deviceId|fileId"):
      * an offer sent to two devices is two transfers. Feeds the Transfers screen.
@@ -137,6 +142,7 @@ class ClipxCoreViewModel(
                 refreshPaired()
                 refreshAvailable()
             }
+
             CoreUiEvent.ClipboardChanged -> refreshHistory()
             is CoreUiEvent.PairingChanged -> {
                 refreshPaired()
@@ -148,10 +154,27 @@ class ClipxCoreViewModel(
                     }
                 }
             }
+
             is CoreUiEvent.FileTransferChanged -> {
-                val ui = FileTransferUi(event.fileId, event.fileName, event.direction, event.done, event.total, event.state, event.message, event.deviceId, event.deviceName, event.canPause)
+                val ui = FileTransferUi(
+                    event.fileId,
+                    event.fileName,
+                    event.direction,
+                    event.done,
+                    event.total,
+                    event.state,
+                    event.message,
+                    event.deviceId,
+                    event.deviceName,
+                    event.canPause
+                )
                 fileTransfers = fileTransfers + (event.entryId to ui) + (event.fileId to ui)
-                transfers = trimFinishedTransfers(transfers + (transferKey(event.deviceId, event.fileId) to ui))
+                transfers = trimFinishedTransfers(
+                    transfers + (transferKey(
+                        event.deviceId,
+                        event.fileId
+                    ) to ui)
+                )
             }
         }
     }
@@ -160,10 +183,14 @@ class ClipxCoreViewModel(
         diagnosticLogs = runCatching { recentLogEntries() }
             .getOrElse { error -> listOf("[error] Unable to read ClipX diagnostics: ${error.message ?: "unknown error"}") }
     }
+
     fun clearDiagnosticLogs() {
         runCatching { clearLogEntries() }
             .onSuccess { diagnosticLogs = emptyList() }
-            .onFailure { error -> diagnosticLogs = listOf("[error] Unable to clear diagnostics: ${error.message ?: "unknown error"}") }
+            .onFailure { error ->
+                diagnosticLogs =
+                    listOf("[error] Unable to clear diagnostics: ${error.message ?: "unknown error"}")
+            }
     }
 
     suspend fun refreshAll() {
@@ -349,11 +376,16 @@ class ClipxCoreViewModel(
         }
     }
 
-    fun setAutoSend(deviceId: String, enabled: Boolean) = updateSendPrefs(deviceId, autoSend = enabled)
+    fun setAutoSend(deviceId: String, enabled: Boolean) =
+        updateSendPrefs(deviceId, autoSend = enabled)
 
     fun setSendKinds(deviceId: String, mask: Int) = updateSendPrefs(deviceId, sendKinds = mask)
 
-    private fun updateSendPrefs(deviceId: String, autoSend: Boolean? = null, sendKinds: Int? = null) {
+    private fun updateSendPrefs(
+        deviceId: String,
+        autoSend: Boolean? = null,
+        sendKinds: Int? = null
+    ) {
         viewModelScope.launch {
             bridge?.let { service ->
                 runCatching { service.setSendPrefs(deviceId, autoSend, sendKinds?.toUInt()) }
@@ -427,12 +459,15 @@ class ClipxCoreViewModel(
             var skipped = 0
             for (uri in uris) {
                 val f = readOutgoingFile(context, uri) ?: continue
-                if (isDuplicate(context, f, known)) { skipped++; continue }
+                if (isDuplicate(context, f, known)) {
+                    skipped++; continue
+                }
                 known += f
                 accepted += f
             }
             withContext(Dispatchers.Main) {
-                pendingFiles = pendingFiles + accepted.filter { a -> pendingFiles.none { it.uri == a.uri } }
+                pendingFiles =
+                    pendingFiles + accepted.filter { a -> pendingFiles.none { it.uri == a.uri } }
                 if (skipped > 0) emitMessage("$skipped duplicate file${if (skipped == 1) "" else "s"} skipped")
             }
         }
@@ -453,7 +488,11 @@ class ClipxCoreViewModel(
         OutgoingFile(uri, name, mime, size)
     }.getOrNull()
 
-    private fun isDuplicate(context: Context, f: OutgoingFile, existing: List<OutgoingFile>): Boolean {
+    private fun isDuplicate(
+        context: Context,
+        f: OutgoingFile,
+        existing: List<OutgoingFile>
+    ): Boolean {
         return existing.any { it.uri == f.uri } || existing
             .filter { it.size == f.size || it.size == 0L || f.size == 0L }
             .any { sameContent(context, it.uri, f.uri) }
@@ -471,7 +510,9 @@ class ClipxCoreViewModel(
                     if (na != nb) {
                         same = false
                     } else {
-                        for (i in 0 until na) if (ba[i] != bb[i]) { same = false; break }
+                        for (i in 0 until na) if (ba[i] != bb[i]) {
+                            same = false; break
+                        }
                         if (na == 0) break
                     }
                 }
@@ -498,24 +539,45 @@ class ClipxCoreViewModel(
         sharedSyncRequested = true
     }
 
-    fun openSharedSync() { sharedSyncRequested = true }
-    fun consumeSharedSyncRequest() { sharedSyncRequested = false }
+    fun openSharedSync() {
+        sharedSyncRequested = true
+    }
 
-    fun connectedDeviceCount(): Int = pairedDevices.count { it.status == ConnectionStatus.CONNECTED }
+    fun consumeSharedSyncRequest() {
+        sharedSyncRequested = false
+    }
 
-    fun connectedDevices(): List<PairedDevice> = pairedDevices.filter { it.status == ConnectionStatus.CONNECTED }
+    fun connectedDeviceCount(): Int =
+        pairedDevices.count { it.status == ConnectionStatus.CONNECTED }
 
-    fun sendSelectedClipboardItem(item: SystemClipboardItem?, context: Context, onDone: () -> Unit = {}) {
-        if (item == null) { emitMessage("Select clipboard content to send"); return }
+    fun connectedDevices(): List<PairedDevice> =
+        pairedDevices.filter { it.status == ConnectionStatus.CONNECTED }
+
+    fun sendSelectedClipboardItem(
+        item: SystemClipboardItem?,
+        context: Context,
+        onDone: () -> Unit = {}
+    ) {
+        if (item == null) {
+            emitMessage("Select clipboard content to send"); return
+        }
         sendBlockedReason()?.let { emitMessage(it); return }
         val targets = activeTargets()
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 when {
                     item.isFile -> {
-                        val uri = item.fileUri?.let(Uri::parse) ?: error("Clipboard file is unavailable")
-                        sendUriAsFile(context, uri, item.fileName ?: "clipboard-file", item.fileMimeType ?: "application/octet-stream", targets = targets)
+                        val uri =
+                            item.fileUri?.let(Uri::parse) ?: error("Clipboard file is unavailable")
+                        sendUriAsFile(
+                            context,
+                            uri,
+                            item.fileName ?: "clipboard-file",
+                            item.fileMimeType ?: "application/octet-stream",
+                            targets = targets
+                        )
                     }
+
                     item.isImage -> {
                         val uri = item.fileUri?.let(Uri::parse)
                             ?: error("Clipboard image is unavailable")
@@ -555,14 +617,31 @@ class ClipxCoreViewModel(
                             ) ?: error("Clipx core is not ready")
                         }
                     }
-                    item.isRichText -> bridge?.sendRichText(item.text.orEmpty(), item.htmlText.orEmpty(), targets) ?: error("Clipx core is not ready")
-                    item.isText -> bridge?.sendClipboard(item.text.orEmpty(), targets) ?: error("Clipx core is not ready")
+
+                    item.isRichText -> bridge?.sendRichText(
+                        item.text.orEmpty(),
+                        item.htmlText.orEmpty(),
+                        targets
+                    ) ?: error("Clipx core is not ready")
+
+                    item.isText -> bridge?.sendClipboard(item.text.orEmpty(), targets)
+                        ?: error("Clipx core is not ready")
+
                     else -> error("Clipboard content is not supported")
                 }
             }.onSuccess {
-                AndroidClipboardPlatform.setLastSyncedMarker(context, AndroidClipboardPlatform.markerFor(item))
+                AndroidClipboardPlatform.setLastSyncedMarker(
+                    context,
+                    AndroidClipboardPlatform.markerFor(item)
+                )
                 withContext(Dispatchers.Main) { emitMessage("Clipboard sent"); onDone() }
-            }.onFailure { withContext(Dispatchers.Main) { emitMessage(it.message ?: "Could not send clipboard") } }
+            }.onFailure {
+                withContext(Dispatchers.Main) {
+                    emitMessage(
+                        it.message ?: "Could not send clipboard"
+                    )
+                }
+            }
         }
     }
 
@@ -631,14 +710,17 @@ class ClipxCoreViewModel(
 
     // By uri, not index: rows now leave the list in any order.
     fun removePendingFile(uri: Uri) {
-        sendJobs.remove(uri)?.cancel()   // stops the copy mid-way, the finally in sendUriAsFile deletes the partial
+        sendJobs.remove(uri)
+            ?.cancel()   // stops the copy mid-way, the finally in sendUriAsFile deletes the partial
         pendingFiles = pendingFiles.filterNot { it.uri == uri }
     }
 
     fun sendPendingFiles(context: Context, onDone: () -> Unit = {}) {
         sendBlockedReason()?.let { emitMessage(it); return }
         val todo = pendingFiles.filter { it.phase == null || it.phase == SendPhase.FAILED }
-        if (todo.isEmpty()) { emitMessage("Select at least one file"); return }
+        if (todo.isEmpty()) {
+            emitMessage("Select at least one file"); return
+        }
         todo.forEach { startSend(context, it.uri, onDone) }
     }
 
@@ -660,18 +742,40 @@ class ClipxCoreViewModel(
                         sendUriAsFile(
                             context, file.uri, file.name, file.mimeType, file.size,
                             targets = targets,
-                            onProgress = { p -> withContext(Dispatchers.Main) { updateFile(uri) { it.copy(progress = p) } } },
-                            onOffering = { withContext(Dispatchers.Main) { updateFile(uri) { it.copy(phase = SendPhase.OFFERING) } } },
+                            onProgress = { p ->
+                                withContext(Dispatchers.Main) {
+                                    updateFile(uri) {
+                                        it.copy(
+                                            progress = p
+                                        )
+                                    }
+                                }
+                            },
+                            onOffering = {
+                                withContext(Dispatchers.Main) {
+                                    updateFile(uri) {
+                                        it.copy(
+                                            phase = SendPhase.OFFERING
+                                        )
+                                    }
+                                }
+                            },
                         )
                     }
                 }
-                pendingFiles = pendingFiles.filterNot { it.uri == uri }   // offered: leaves the panel now
+                pendingFiles =
+                    pendingFiles.filterNot { it.uri == uri }   // offered: leaves the panel now
                 batchOffered++
                 onFileSettled(onDone)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                updateFile(uri) { it.copy(phase = SendPhase.FAILED, error = e.message ?: "Couldn't prepare this file") }
+                updateFile(uri) {
+                    it.copy(
+                        phase = SendPhase.FAILED,
+                        error = e.message ?: "Couldn't prepare this file"
+                    )
+                }
                 onFileSettled(onDone)
             } finally {
                 sendJobs.remove(uri)
@@ -720,7 +824,9 @@ class ClipxCoreViewModel(
                             done += n
                             if (size > 0) {
                                 val pct = (done * 100 / size).toInt()
-                                if (pct != lastPct) { lastPct = pct; onProgress(pct / 100f) }
+                                if (pct != lastPct) {
+                                    lastPct = pct; onProgress(pct / 100f)
+                                }
                             }
                         }
                     }
@@ -728,7 +834,14 @@ class ClipxCoreViewModel(
             }
             android.util.Log.d("elapsed-time", "copy to cache: $copyTime ($name, $size bytes)")
             onOffering()
-            val elapsed = kotlin.time.measureTime { service.sendTempFilePath(name, mimeType, staged.absolutePath, targets) }
+            val elapsed = kotlin.time.measureTime {
+                service.sendTempFilePath(
+                    name,
+                    mimeType,
+                    staged.absolutePath,
+                    targets
+                )
+            }
             android.util.Log.d("elapsed-time", "time elapsed: $elapsed")
         } finally {
             staged.delete()   // canceled or failed: the partial copy goes away
@@ -757,7 +870,9 @@ class ClipxCoreViewModel(
         return path.isNotBlank() && runCatching {
             val uri = path.toUri()
             when (uri.scheme?.lowercase()) {
-                "content" -> application.contentResolver.openFileDescriptor(uri, "r")?.use { true } ?: false
+                "content" -> application.contentResolver.openFileDescriptor(uri, "r")?.use { true }
+                    ?: false
+
                 "file", null -> java.io.File(uri.path ?: path).isFile
                 else -> false
             }
@@ -767,7 +882,13 @@ class ClipxCoreViewModel(
     fun downloadHistoryFile(item: ClipxHistoryItem) {
         if (item.type != ClipType.FILE || item.fileDownloaded) return
         val transfer = fileTransfers[item.id] ?: item.fileId?.let { fileTransfers[it] }
-        if (transfer != null && transfer.state in setOf("requesting", "receiving", "sending", "saving")) return
+        if (transfer != null && transfer.state in setOf(
+                "requesting",
+                "receiving",
+                "sending",
+                "saving"
+            )
+        ) return
         viewModelScope.launch {
             bridge?.let { service ->
                 runCatching { service.downloadClipboardFile(item.id) }
@@ -849,13 +970,25 @@ class ClipxCoreViewModel(
                     emitMessage("${row.deviceName.ifBlank { "That device" }} runs an older ClipX that can't pause or resume transfers. You can still cancel.")
                     return
                 }
-                runTransferAction("Could not pause transfer") { it.pauseTransfer(row.fileId, device) }
+                runTransferAction("Could not pause transfer") {
+                    it.pauseTransfer(
+                        row.fileId,
+                        device
+                    )
+                }
             }
+
             "paused" ->
                 // A paused upload asks the receiver to continue; a paused
                 // download is asked for again and continues from its kept offset.
-                if (row.direction == "send") runTransferAction("Could not resume transfer") { it.resumeTransfer(row.fileId, device) }
+                if (row.direction == "send") runTransferAction("Could not resume transfer") {
+                    it.resumeTransfer(
+                        row.fileId,
+                        device
+                    )
+                }
                 else runTransferAction("Could not resume transfer") { it.downloadClipboardFile(row.fileId) }
+
             "interrupted" ->
                 if (row.direction == "send") emitMessage("${row.deviceName.ifBlank { "The receiving device" }} continues an interrupted transfer when it is ready.")
                 else runTransferAction("Could not resume transfer") { it.downloadClipboardFile(row.fileId) }
@@ -864,7 +997,11 @@ class ClipxCoreViewModel(
 
     /** Transfers screen: cancels this one transfer (not the same offer going to other devices). */
     fun cancelTransferRow(row: FileTransferUi) {
-        runTransferAction("Could not cancel transfer") { it.cancelTransfer(row.fileId, row.deviceId.ifBlank { null }) }
+        runTransferAction("Could not cancel transfer") {
+            it.cancelTransfer(
+                row.fileId,
+                row.deviceId.ifBlank { null })
+        }
     }
 
     /** Removes a finished row from the list. It does not touch history or the file. */
@@ -885,7 +1022,18 @@ class ClipxCoreViewModel(
                 rows.forEach { t ->
                     val key = transferKey(t.deviceId, t.fileId)
                     if (key !in merged) {
-                        merged[key] = FileTransferUi(t.fileId, t.fileName, t.direction, t.done.toLong(), t.total.toLong(), t.state, "", t.deviceId, t.deviceName, t.canPause)
+                        merged[key] = FileTransferUi(
+                            t.fileId,
+                            t.fileName,
+                            t.direction,
+                            t.done.toLong(),
+                            t.total.toLong(),
+                            t.state,
+                            "",
+                            t.deviceId,
+                            t.deviceName,
+                            t.canPause
+                        )
                     }
                 }
                 transfers = merged
@@ -916,7 +1064,10 @@ class ClipxCoreViewModel(
     /** Returns false when the overlay permission is still missing. */
     fun setFloatingButtonEnabled(context: Context, enabled: Boolean): Boolean {
         if (enabled) {
-            val ok = runCatching { ClipxCoreForegroundService.enableFloatingButton(context) }.getOrDefault(false)
+            val ok =
+                runCatching { ClipxCoreForegroundService.enableFloatingButton(context) }.getOrDefault(
+                    false
+                )
             floatingButtonEnabled = ok
             return ok
         }
@@ -926,7 +1077,10 @@ class ClipxCoreViewModel(
     }
 
     fun refreshFloatingButtonState(context: Context) {
-        if (FloatingButtonPrefs.consumePendingEnable(context) && FloatingButtonPrefs.canDrawOverlays(context)) {
+        if (FloatingButtonPrefs.consumePendingEnable(context) && FloatingButtonPrefs.canDrawOverlays(
+                context
+            )
+        ) {
             runCatching { ClipxCoreForegroundService.enableFloatingButton(context) }
         }
         floatingButtonEnabled = FloatingButtonPrefs.isActive(context)
@@ -1045,16 +1199,19 @@ data class FileTransferUi(
     /** False when the peer is an older build that cannot pause or resume. */
     val canPause: Boolean = false,
 ) {
-    fun isActive(): Boolean = state == "requesting" || state == "receiving" || state == "sending" || state == "saving"
+    fun isActive(): Boolean =
+        state == "requesting" || state == "receiving" || state == "sending" || state == "saving"
 
     /** Nothing more will happen to this row on its own, and it needs no action. */
-    fun isFinished(): Boolean = state == "complete" || state == "failed" || state == "expired" || state == "cancelled"
+    fun isFinished(): Boolean =
+        state == "complete" || state == "failed" || state == "expired" || state == "cancelled"
 }
 
 fun transferKey(deviceId: String, fileId: String): String = "$deviceId|$fileId"
 
 private fun readImage(context: Context, uri: Uri): Triple<Int, Int, ByteArray>? {
-    val bitmap = context.contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it) } ?: return null
+    val bitmap = context.contentResolver.openInputStream(uri)
+        ?.use { android.graphics.BitmapFactory.decodeStream(it) } ?: return null
     val pixels = IntArray(bitmap.width * bitmap.height)
     bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
     val rgba = ByteArray(pixels.size * 4)

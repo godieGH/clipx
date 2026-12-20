@@ -1,10 +1,10 @@
 package com.godiegh.clipx
 
-import android.os.Bundle
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -79,15 +79,17 @@ class MainActivity : ComponentActivity() {
         coreViewModel.refreshFloatingButtonState(this)
     }
 
-    @Deprecated("This method has been deprecated in favor of using the Activity Result API\n" +
-            "      which brings increased type safety via an {@link ActivityResultContract} and the prebuilt\n" +
-            "      contracts for common intents available in\n" +
-            "      {@link androidx.activity.result.contract.ActivityResultContracts}, provides hooks for\n" +
-            "      testing, and allow receiving results in separate, testable classes independent from your\n" +
-            "      activity. Use\n" +
-            "      {@link #registerForActivityResult(ActivityResultContract, ActivityResultCallback)} passing\n" +
-            "      in a {@link RequestMultiplePermissions} object for the {@link ActivityResultContract} and\n" +
-            "      handling the result in the {@link ActivityResultCallback#onActivityResult(Object) callback}.")
+    @Deprecated(
+        "This method has been deprecated in favor of using the Activity Result API\n" +
+                "      which brings increased type safety via an {@link ActivityResultContract} and the prebuilt\n" +
+                "      contracts for common intents available in\n" +
+                "      {@link androidx.activity.result.contract.ActivityResultContracts}, provides hooks for\n" +
+                "      testing, and allow receiving results in separate, testable classes independent from your\n" +
+                "      activity. Use\n" +
+                "      {@link #registerForActivityResult(ActivityResultContract, ActivityResultCallback)} passing\n" +
+                "      in a {@link RequestMultiplePermissions} object for the {@link ActivityResultContract} and\n" +
+                "      handling the result in the {@link ActivityResultCallback#onActivityResult(Object) callback}."
+    )
     override fun onRequestPermissionsResult(
         requestCode: Int,
         permissions: Array<String>,
@@ -120,7 +122,11 @@ class MainActivity : ComponentActivity() {
             intent.getParcelableExtra<android.net.Uri>(Intent.EXTRA_STREAM)?.let(::add)
             intent.getParcelableArrayListExtra<android.net.Uri>(Intent.EXTRA_STREAM)
                 ?.let { addAll(it) }
-            intent.clipData?.let { clip -> for (i in 0 until clip.itemCount) clip.getItemAt(i).uri?.let(::add) }
+            intent.clipData?.let { clip ->
+                for (i in 0 until clip.itemCount) clip.getItemAt(i).uri?.let(
+                    ::add
+                )
+            }
         }.distinct()
         if (uris.isNotEmpty()) coreViewModel.enqueueFiles(this, uris)
         else intent.getStringExtra(Intent.EXTRA_TEXT)?.let(coreViewModel::enqueueSharedText)

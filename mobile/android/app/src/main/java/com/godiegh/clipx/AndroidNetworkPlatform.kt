@@ -37,11 +37,6 @@ import com.godiegh.clipx.ffi.MobileSupportStatus
 import com.godiegh.clipx.ffi.MobileWifiRadio
 import com.godiegh.clipx.ffi.NetworkChangeSink
 import com.godiegh.clipx.ffi.NetworkPlatform
-import java.net.NetworkInterface
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicInteger
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -55,8 +50,12 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
+import java.net.NetworkInterface
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
@@ -85,10 +84,17 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(
         SupervisorJob() + Dispatchers.Default +
-                CoroutineExceptionHandler { _, e -> Log.e(TAG, "unhandled error in network provider", e) },
+                CoroutineExceptionHandler { _, e ->
+                    Log.e(
+                        TAG,
+                        "unhandled error in network provider",
+                        e
+                    )
+                },
     )
 
-    @Volatile private var sink: NetworkChangeSink? = null
+    @Volatile
+    private var sink: NetworkChangeSink? = null
     private var pollJob: Job? = null
     private var defaultCallback: ConnectivityManager.NetworkCallback? = null
 
@@ -104,7 +110,11 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
 
     private sealed interface Active {
         data object WifiEnabled : Active
-        class Hotspot(val reservation: WifiManager.LocalOnlyHotspotReservation, val credentials: MobileJoinCredentials) : Active
+        class Hotspot(
+            val reservation: WifiManager.LocalOnlyHotspotReservation,
+            val credentials: MobileJoinCredentials
+        ) : Active
+
         class Join(val callback: ConnectivityManager.NetworkCallback) : Active
     }
 
@@ -177,7 +187,10 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
     override fun getLinks(): MobileLinksResult = try {
         MobileLinksResult(links = snapshot(), error = null)
     } catch (e: Exception) {
-        MobileLinksResult(links = emptyList(), error = "Could not read network interfaces: ${e.message}")
+        MobileLinksResult(
+            links = emptyList(),
+            error = "Could not read network interfaces: ${e.message}"
+        )
     }
 
     private fun networkByInterface(): Map<String, Network> {
@@ -223,10 +236,11 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
         // If enumeration was restricted, fall back to what Android Networks tell us.
         for ((name, network) in backed) {
             if (!seen.add(name)) continue
-            val addresses = connectivity.getLinkProperties(network)?.linkAddresses.orEmpty().mapNotNull { la ->
-                val host = la.address?.hostAddress ?: return@mapNotNull null
-                MobileLinkAddress(stripScope(host), la.prefixLength)
-            }
+            val addresses =
+                connectivity.getLinkProperties(network)?.linkAddresses.orEmpty().mapNotNull { la ->
+                    val host = la.address?.hostAddress ?: return@mapNotNull null
+                    MobileLinkAddress(stripScope(host), la.prefixLength)
+                }
             links += buildLink(name, MobileLinkState.UP, addresses, network)
         }
         return links
@@ -255,6 +269,7 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
         val role = when {
             kind == MobileLinkKind.WIFI && caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true ->
                 MobileNetworkRole.INFRASTRUCTURE
+
             byName.role == InterfaceRole.HOTSPOT -> MobileNetworkRole.HOTSPOT
             else -> MobileNetworkRole.UNKNOWN
         }
@@ -263,7 +278,8 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
         } else {
             val signal = caps.signalStrength
             MobileLinkMetrics(
-                linkSpeedBps = caps.linkDownstreamBandwidthKbps.takeIf { it > 0 }?.let { it * 1000L },
+                linkSpeedBps = caps.linkDownstreamBandwidthKbps.takeIf { it > 0 }
+                    ?.let { it * 1000L },
                 signalPercent = if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
                     signal != NetworkCapabilities.SIGNAL_STRENGTH_UNSPECIFIED
                 ) rssiToPercent(signal) else null,
@@ -296,7 +312,7 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
         val network = networkByInterface()[linkId]
             ?: return MobileOperationResult(
                 "Link $linkId is not an Android network, so a socket cannot be bound to it. " +
-                    "Use the link's local address instead.",
+                        "Use the link's local address instead.",
             )
         return try {
             // fromFd duplicates the descriptor; the core keeps ownership of its own.
@@ -348,9 +364,14 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
         val wm = wifi
         return when (request) {
             is MobileActivationRequest.EnableWifi -> when {
-                !hasWifiHardware -> support(MobileSupportStatus.UNSUPPORTED, detail = "This device has no Wi-Fi.")
+                !hasWifiHardware -> support(
+                    MobileSupportStatus.UNSUPPORTED,
+                    detail = "This device has no Wi-Fi."
+                )
+
                 wm != null && wm.isWifiEnabled ->
                     support(MobileSupportStatus.SUPPORTED, limited = true, detail = WIFI_LIMIT)
+
                 else -> support(
                     MobileSupportStatus.SUPPORTED,
                     interaction = true,
@@ -360,39 +381,49 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
             }
 
             is MobileActivationRequest.StartHotspot -> when {
-                !hasWifiHardware -> support(MobileSupportStatus.UNSUPPORTED, detail = "This device has no Wi-Fi.")
+                !hasWifiHardware -> support(
+                    MobileSupportStatus.UNSUPPORTED,
+                    detail = "This device has no Wi-Fi."
+                )
+
                 Build.VERSION.SDK_INT < 33 && !locationEnabled() -> support(
                     MobileSupportStatus.TEMPORARILY_UNAVAILABLE,
                     detail = "Turn on Location in Android settings. Android 12 and older need it to start a hotspot.",
                 )
+
                 else -> support(
                     MobileSupportStatus.SUPPORTED,
                     permission = missingHotspotPermissions().isNotEmpty(),
                     limited = true,
                     detail = "Local-only hotspot: it has no Internet sharing, and Android chooses the name and " +
-                        "password. It may be refused while this device is connected to some Wi-Fi networks.",
+                            "password. It may be refused while this device is connected to some Wi-Fi networks.",
                 )
             }
 
             is MobileActivationRequest.JoinNetwork -> when {
-                !hasWifiHardware -> support(MobileSupportStatus.UNSUPPORTED, detail = "This device has no Wi-Fi.")
+                !hasWifiHardware -> support(
+                    MobileSupportStatus.UNSUPPORTED,
+                    detail = "This device has no Wi-Fi."
+                )
+
                 wm == null || !wm.isWifiEnabled -> support(
                     MobileSupportStatus.TEMPORARILY_UNAVAILABLE,
                     detail = "Wi-Fi is off. Turn it on first.",
                 )
+
                 else -> support(
                     MobileSupportStatus.SUPPORTED,
                     interaction = true,
                     limited = true,
                     detail = "Android asks you to approve the connection. The connection belongs to ClipX " +
-                        "and ends when ClipX releases it; it supports WPA2 passwords only.",
+                            "and ends when ClipX releases it; it supports WPA2 passwords only.",
                 )
             }
 
             else -> support(
                 MobileSupportStatus.UNSUPPORTED,
                 detail = "Wi-Fi Direct is still handled by ClipX's legacy Wi-Fi Direct link on Android " +
-                    "and is not available through the network provider yet.",
+                        "and is not available through the network provider yet.",
             )
         }
     }
@@ -410,21 +441,32 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
                     when (support.status) {
                         MobileSupportStatus.UNSUPPORTED ->
                             failure(MobileActivationFailure.UNSUPPORTED, support.detail)
+
                         MobileSupportStatus.TEMPORARILY_UNAVAILABLE ->
                             failure(MobileActivationFailure.UNAVAILABLE, support.detail)
+
                         MobileSupportStatus.SUPPORTED -> when (request) {
                             is MobileActivationRequest.EnableWifi -> exclusive { enableWifi() }
                             is MobileActivationRequest.StartHotspot -> exclusive { startHotspot() }
                             is MobileActivationRequest.JoinNetwork ->
                                 exclusive { joinNetwork(request.ssid, request.passphrase) }
-                            else -> failure(MobileActivationFailure.UNSUPPORTED, "Not supported on Android.")
+
+                            else -> failure(
+                                MobileActivationFailure.UNSUPPORTED,
+                                "Not supported on Android."
+                            )
                         }
                     }
                 }
             } catch (_: TimeoutCancellationException) {
                 failure(MobileActivationFailure.TIMED_OUT, "Nothing happened in time.")
             } catch (e: CancellationException) {
-                completion.complete(failure(MobileActivationFailure.UNAVAILABLE, "ClipX is shutting down."))
+                completion.complete(
+                    failure(
+                        MobileActivationFailure.UNAVAILABLE,
+                        "ClipX is shutting down."
+                    )
+                )
                 throw e
             } catch (e: Exception) {
                 failure(MobileActivationFailure.FAILED, e.message)
@@ -456,13 +498,26 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
 
     /** Asks the user to turn Wi-Fi on through the system panel, then checks what really happened. */
     private suspend fun enableWifi(): MobileActivationResult {
-        val wm = wifi ?: return failure(MobileActivationFailure.UNSUPPORTED, "This device has no Wi-Fi.")
+        val wm =
+            wifi ?: return failure(MobileActivationFailure.UNSUPPORTED, "This device has no Wi-Fi.")
         if (wm.isWifiEnabled) {
-            return MobileActivationResult.Success("wifi-already-on", changedSystem = false, credentials = null)
+            return MobileActivationResult.Success(
+                "wifi-already-on",
+                changedSystem = false,
+                credentials = null
+            )
         }
         when (val r = NetworkUserActionBroker.request(appContext, UserAction.EnableWifi)) {
-            is UserActionResult.Unavailable -> return failure(MobileActivationFailure.UNAVAILABLE, r.message)
-            is UserActionResult.Denied -> return failure(MobileActivationFailure.USER_DECLINED, r.message)
+            is UserActionResult.Unavailable -> return failure(
+                MobileActivationFailure.UNAVAILABLE,
+                r.message
+            )
+
+            is UserActionResult.Denied -> return failure(
+                MobileActivationFailure.USER_DECLINED,
+                r.message
+            )
+
             UserActionResult.Completed -> Unit
         }
         // The radio can take a moment to switch after the panel closes.
@@ -471,7 +526,11 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
                 val handle = newHandle("wifi")
                 active[handle] = Active.WifiEnabled
                 notify(MobileNetworkChange.STATE_CHANGED)
-                return MobileActivationResult.Success(handle, changedSystem = true, credentials = null)
+                return MobileActivationResult.Success(
+                    handle,
+                    changedSystem = true,
+                    credentials = null
+                )
             }
             delay(250.milliseconds)
         }
@@ -479,20 +538,37 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
     }
 
     private suspend fun startHotspot(): MobileActivationResult {
-        val wm = wifi ?: return failure(MobileActivationFailure.UNSUPPORTED, "This device has no Wi-Fi.")
+        val wm =
+            wifi ?: return failure(MobileActivationFailure.UNSUPPORTED, "This device has no Wi-Fi.")
         // Already running from an earlier request: hand back its credentials.
         active.entries.firstOrNull { it.value is Active.Hotspot }?.let { (handle, a) ->
-            return MobileActivationResult.Success(handle, changedSystem = false, credentials = (a as Active.Hotspot).credentials)
+            return MobileActivationResult.Success(
+                handle,
+                changedSystem = false,
+                credentials = (a as Active.Hotspot).credentials
+            )
         }
         val missing = missingHotspotPermissions()
         if (missing.isNotEmpty()) {
-            when (val r = NetworkUserActionBroker.request(appContext, UserAction.Permissions(missing))) {
-                is UserActionResult.Unavailable -> return failure(MobileActivationFailure.UNAVAILABLE, r.message)
-                is UserActionResult.Denied -> return failure(MobileActivationFailure.PERMISSION_DENIED, r.message)
+            when (val r =
+                NetworkUserActionBroker.request(appContext, UserAction.Permissions(missing))) {
+                is UserActionResult.Unavailable -> return failure(
+                    MobileActivationFailure.UNAVAILABLE,
+                    r.message
+                )
+
+                is UserActionResult.Denied -> return failure(
+                    MobileActivationFailure.PERMISSION_DENIED,
+                    r.message
+                )
+
                 UserActionResult.Completed -> Unit
             }
             if (missingHotspotPermissions().isNotEmpty()) {
-                return failure(MobileActivationFailure.PERMISSION_DENIED, "The permission is needed to start a hotspot.")
+                return failure(
+                    MobileActivationFailure.PERMISSION_DENIED,
+                    "The permission is needed to start a hotspot."
+                )
             }
         }
         val reservation = try {
@@ -505,12 +581,19 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
         val credentials = credentialsOf(reservation)
         if (credentials == null) {
             reservation.close()
-            return failure(MobileActivationFailure.FAILED, "Android did not report the hotspot's name and password.")
+            return failure(
+                MobileActivationFailure.FAILED,
+                "Android did not report the hotspot's name and password."
+            )
         }
         val handle = newHandle("hotspot")
         active[handle] = Active.Hotspot(reservation, credentials)
         announceInterfaceChange()
-        return MobileActivationResult.Success(handle, changedSystem = true, credentials = credentials)
+        return MobileActivationResult.Success(
+            handle,
+            changedSystem = true,
+            credentials = credentials
+        )
     }
 
     private class HotspotStartException(val reason: Int) : Exception()
@@ -561,7 +644,10 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
         val specifier = try {
             WifiNetworkSpecifier.Builder().setSsid(ssid).setWpa2Passphrase(passphrase).build()
         } catch (_: IllegalArgumentException) {
-            return failure(MobileActivationFailure.FAILED, "The network name or password is not valid for WPA2.")
+            return failure(
+                MobileActivationFailure.FAILED,
+                "The network name or password is not valid for WPA2."
+            )
         }
         // Local-only: no Internet capability, so Android does not treat it as the default network.
         val request = NetworkRequest.Builder()
@@ -589,7 +675,13 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
                 }
             }
             callbackRef = callback
-            cont.invokeOnCancellation { runCatching { connectivity.unregisterNetworkCallback(callback) } }
+            cont.invokeOnCancellation {
+                runCatching {
+                    connectivity.unregisterNetworkCallback(
+                        callback
+                    )
+                }
+            }
             try {
                 connectivity.requestNetwork(request, callback, mainHandler, JOIN_TIMEOUT_MS)
             } catch (e: Exception) {
@@ -632,6 +724,7 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
                 runCatching { entry.reservation.close() }
                 announceInterfaceChange()
             }
+
             is Active.Join -> runCatching { connectivity.unregisterNetworkCallback(entry.callback) }
         }
         return true
@@ -642,6 +735,7 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
         const val POLL_MS = 3_000L
         const val ACTIVATION_TIMEOUT_MS = 90_000L
         const val JOIN_TIMEOUT_MS = 60_000
-        const val WIFI_LIMIT = "ClipX can turn Wi-Fi on only with your approval and cannot turn it off again."
+        const val WIFI_LIMIT =
+            "ClipX can turn Wi-Fi on only with your approval and cannot turn it off again."
     }
 }

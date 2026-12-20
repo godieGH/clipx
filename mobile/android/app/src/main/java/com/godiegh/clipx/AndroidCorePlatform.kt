@@ -8,9 +8,12 @@ import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
+import androidx.core.content.edit
+import androidx.core.graphics.createBitmap
+import androidx.core.net.toUri
 import com.godiegh.clipx.ffi.BridgeService
-import com.godiegh.clipx.ffi.ClipxEventListener
 import com.godiegh.clipx.ffi.ClipboardPlatform
+import com.godiegh.clipx.ffi.ClipxEventListener
 import com.godiegh.clipx.ffi.NotificationPlatform
 import com.godiegh.clipx.ffi.NotifierDecision
 import com.godiegh.clipx.ui.ClipxSheetAction
@@ -22,10 +25,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import androidx.core.content.edit
 import kotlinx.coroutines.sync.withLock
-import androidx.core.net.toUri
-import androidx.core.graphics.createBitmap
 
 /** Intent used after the Rust core has normalized the received link. */
 internal fun receivedLinkViewIntent(normalizedUrl: String): Intent =

@@ -52,12 +52,22 @@ fun SettingsScreen(onBack: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
         ScreenHeader(title = "Settings", onBack = onBack, elevated = isScrolled)
         Column(
-            modifier = Modifier.weight(1f).verticalScroll(scroll).padding(bottom = 28.dp),
+            modifier = Modifier
+                .weight(1f)
+                .verticalScroll(scroll)
+                .padding(bottom = 28.dp),
         ) {
 
             SettingsSection("General") {
-                SettingRow("Start on boot", "Start the core after a restart", first = true) { SoonSwitch(true) }
-                SettingRow("Keep running in background", "Needed to receive while closed") { SoonSwitch(true) }
+                SettingRow(
+                    "Start on boot",
+                    "Start the core after a restart",
+                    first = true
+                ) { SoonSwitch(true) }
+                SettingRow(
+                    "Keep running in background",
+                    "Needed to receive while closed"
+                ) { SoonSwitch(true) }
                 SettingRow("Battery optimization", "Set to unrestricted") { SoonValue("Open") }
             }
             SettingsSection("Appearance") {
@@ -75,11 +85,19 @@ fun SettingsScreen(onBack: () -> Unit) {
                 SettingRow("Notification permission") { SoonValue("Open") }
             }
             SettingsSection("Clipboard") {
-                SettingRow("Automatic sharing", "Pause or resume for all devices", first = true) { SoonSwitch(true) }
+                SettingRow(
+                    "Automatic sharing",
+                    "Pause or resume for all devices",
+                    first = true
+                ) { SoonSwitch(true) }
                 SettingRow("Sync when Clipx opens", "Android reads the clipboard only in front") {
                     SoonSwitch(false)
                 }
-                SettingRow("Floating clip button", "Tap to send what you just copied") { SoonSwitch(false) }
+                SettingRow("Floating clip button", "Tap to send what you just copied") {
+                    SoonSwitch(
+                        false
+                    )
+                }
                 SettingRow("Quick Settings tile") { SoonValue("Add") }
                 SettingRow("Send images as file offers") { SoonSwitch(false) }
                 SettingRow("Inline image limit", "Larger images become file offers") {
@@ -97,15 +115,26 @@ fun SettingsScreen(onBack: () -> Unit) {
                 }
             }
             SettingsSection("Network") {
-                SettingRow("Network links", "Status of detected links", first = true) { SoonValue("View") }
-                SettingRow("Wi-Fi Direct group", "Connect without a router") { SoonAction("Create") }
+                SettingRow(
+                    "Network links",
+                    "Status of detected links",
+                    first = true
+                ) { SoonValue("View") }
+                SettingRow(
+                    "Wi-Fi Direct group",
+                    "Connect without a router"
+                ) { SoonAction("Create") }
                 SettingRow("Join another network") { SoonAction("Join") }
                 SettingRow(title = "Enable p2p") {
                     SoonSwitch(true)
                 }
             }
             SettingsSection("Privacy & Security") {
-                SettingRow("Require screen lock", "Fingerprint, face or PIN", first = true) { SoonSwitch(false) }
+                SettingRow(
+                    "Require screen lock",
+                    "Fingerprint, face or PIN",
+                    first = true
+                ) { SoonSwitch(false) }
                 SettingRow("Hide in recent apps", "Also blocks screenshots") { SoonSwitch(false) }
                 SettingRow("Reset device identity", "All devices will need to pair again") {
                     SoonAction("Reset", critical = true)
@@ -172,7 +201,9 @@ private fun SettingRow(
             .padding(horizontal = 14.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f).alpha(.75f)) {
+        Column(Modifier
+            .weight(1f)
+            .alpha(.75f)) {
             Text(
                 title,
                 style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
@@ -202,7 +233,9 @@ private fun SoonSwitch(on: Boolean) {
             checked = on,
             onCheckedChange = null,
             enabled = false,
-            modifier = Modifier.wrapContentSize(unbounded = true).scale(.75f),
+            modifier = Modifier
+                .wrapContentSize(unbounded = true)
+                .scale(.75f),
         )
     }
 }

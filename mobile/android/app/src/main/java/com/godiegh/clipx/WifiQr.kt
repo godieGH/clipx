@@ -42,6 +42,7 @@ internal fun parseWifiQr(text: String): Pair<String, String>? {
                 (if (inKey) key else value).append(ch)
                 escaped = false
             }
+
             ch == '\\' -> escaped = true
             ch == ';' -> commit()
             ch == ':' && inKey -> inKey = false

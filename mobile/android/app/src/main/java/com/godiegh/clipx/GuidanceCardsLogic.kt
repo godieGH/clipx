@@ -58,12 +58,16 @@ internal fun wifiCard(
             FlowFact.CONNECTED -> "Wi-Fi is on and connected to a network."
             FlowFact.NOT_CONNECTED ->
                 "Wi-Fi is on, but no network connected. Connect to one in your Wi-Fi settings."
+
             else -> "Wi-Fi is on."
         }
         return CardState(CardPhase.DONE, hint)
     }
 
-    return CardState(CardPhase.ACTION, "Clipx uses your Wi-Fi network to connect with other devices")
+    return CardState(
+        CardPhase.ACTION,
+        "Clipx uses your Wi-Fi network to connect with other devices"
+    )
 }
 
 /** Wi-Fi was found off, so the card is worth showing. */

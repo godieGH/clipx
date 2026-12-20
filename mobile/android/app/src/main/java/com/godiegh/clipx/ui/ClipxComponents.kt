@@ -36,17 +36,16 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Android
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.DevicesOther
-import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.FileCopy
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FontDownload
@@ -71,10 +70,10 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -84,6 +83,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
@@ -101,6 +101,7 @@ import com.godiegh.clipx.R
 import com.godiegh.clipx.ui.theme.ClipxBlue
 import com.godiegh.clipx.ui.theme.ClipxError
 import com.godiegh.clipx.ui.theme.LocalClipxPalette
+
 val LocalClipxSheetController = staticCompositionLocalOf<ClipxSheetController> {
     error("Clipx sheet controller is not provided")
 }
@@ -232,13 +233,17 @@ private fun ClipxBottomBar(
 ) {
     val palette = LocalClipxPalette.current
     Surface(
-        modifier = Modifier.fillMaxWidth().windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.navigationBars),
+        modifier = Modifier
+            .fillMaxWidth()
+            .windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.navigationBars),
         color = palette.navigationSurface,
         tonalElevation = 0.dp,
         border = BorderStroke(1.dp, palette.cardBorder),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().height(64.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(64.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
         ) {
             BottomTab(currentTab == RootTab.DEVICES, Icons.Filled.Devices, "Devices", onDevices)
@@ -251,19 +256,29 @@ private fun ClipxBottomBar(
 private fun BottomTab(selected: Boolean, icon: ImageVector, label: String, onClick: () -> Unit) {
     val color = if (selected) ClipxBlue else MaterialTheme.colorScheme.onSurfaceVariant
     Column(
-        modifier = Modifier.fillMaxHeight().width(120.dp).clickable(onClick = onClick),
+        modifier = Modifier
+            .fillMaxHeight()
+            .width(120.dp)
+            .clickable(onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
         Icon(icon, contentDescription = label, tint = color, modifier = Modifier.size(22.dp))
-        Text(label, color = color, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 3.dp))
+        Text(
+            label,
+            color = color,
+            style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.padding(top = 3.dp)
+        )
     }
 }
 
 @Composable
 fun SectionLabel(text: String, action: (@Composable () -> Unit)? = null) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 7.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 18.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -333,7 +348,10 @@ fun StatusDot(status: ConnectionStatus) {
         ConnectionStatus.DISCONNECTED -> palette.mutedText.copy(alpha = .65f)
         ConnectionStatus.UNAVAILABLE -> palette.mutedText.copy(alpha = .48f)
     }
-    Box(Modifier.size(8.dp).clip(CircleShape).background(color))
+    Box(Modifier
+        .size(8.dp)
+        .clip(CircleShape)
+        .background(color))
 }
 
 @Composable
@@ -372,11 +390,15 @@ fun DeviceRow(
     GlassCard(modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp)) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onClick),
         ) {
             DeviceAvatar(device.type, size = 46.dp)
             Spacer(Modifier.width(11.dp))
-            Column(Modifier.weight(1f).padding(vertical = 2.dp)) {
+            Column(Modifier
+                .weight(1f)
+                .padding(vertical = 2.dp)) {
                 Text(
                     device.name,
                     style = MaterialTheme.typography.bodyLarge,
@@ -384,7 +406,10 @@ fun DeviceRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(top = 2.dp)
+                ) {
                     StatusDot(device.status)
                     Spacer(Modifier.width(7.dp))
                     Text(
@@ -412,7 +437,9 @@ fun AvailableDeviceRow(
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
             DeviceAvatar(device.model.type, size = 46.dp)
             Spacer(Modifier.width(11.dp))
-            Column(Modifier.weight(1f).padding(vertical = 2.dp)) {
+            Column(Modifier
+                .weight(1f)
+                .padding(vertical = 2.dp)) {
                 Text(
                     device.model.name,
                     style = MaterialTheme.typography.bodyLarge,
@@ -423,13 +450,20 @@ fun AvailableDeviceRow(
                 Text(
                     formatFingerprint(device.model.id),
                     color = LocalClipxPalette.current.mutedText,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 10.sp, letterSpacing = .05.sp),
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontSize = 10.sp,
+                        letterSpacing = .05.sp
+                    ),
                     maxLines = 1,
                     overflow = TextOverflow.Clip,
                 )
             }
             Spacer(Modifier.width(8.dp))
-            ActionButton(if (device.requesting) "Requesting…" else "Pair", onClick = onPair, enabled = !device.requesting)
+            ActionButton(
+                if (device.requesting) "Requesting…" else "Pair",
+                onClick = onPair,
+                enabled = !device.requesting
+            )
         }
     }
 }
@@ -440,7 +474,10 @@ fun ScanRadar() {
     val pulse by transition.animateFloat(
         initialValue = .84f,
         targetValue = 1.12f,
-        animationSpec = infiniteRepeatable(tween(1800, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        animationSpec = infiniteRepeatable(
+            tween(1800, easing = FastOutSlowInEasing),
+            RepeatMode.Reverse
+        ),
         label = "pulse",
     )
     Box(modifier = Modifier.size(220.dp), contentAlignment = Alignment.Center) {
@@ -468,7 +505,12 @@ fun ScanRadar() {
 
 @Composable
 private fun RadarRing(size: Dp, alpha: Float) {
-    Box(modifier = Modifier.size(size).clip(CircleShape).border(1.dp, ClipxBlue.copy(alpha = alpha), CircleShape))
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(CircleShape)
+            .border(1.dp, ClipxBlue.copy(alpha = alpha), CircleShape)
+    )
 }
 
 @Composable
@@ -488,25 +530,52 @@ fun InfoPair(label: String, value: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun ToggleRow(label: String, description: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+fun ToggleRow(
+    label: String,
+    description: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
     val palette = LocalClipxPalette.current
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(label, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyLarge)
-            Text(description, color = palette.mutedText, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.sp), maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(
+                label,
+                color = MaterialTheme.colorScheme.onSurface,
+                style = MaterialTheme.typography.bodyLarge
+            )
+            Text(
+                description,
+                color = palette.mutedText,
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.sp),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
         }
         Spacer(Modifier.width(8.dp))
-        Switch(checked = checked, onCheckedChange = onCheckedChange, colors = SwitchDefaults.colors(uncheckedThumbColor = Color(0xFF5F6875)), modifier = Modifier.wrapContentSize(unbounded = true).scale(.9f))
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(uncheckedThumbColor = Color(0xFF5F6875)),
+            modifier = Modifier
+                .wrapContentSize(unbounded = true)
+                .scale(.9f)
+        )
     }
 }
 
 @Composable
 fun DangerRow(label: String, icon: ImageVector, onClick: () -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 4.dp, vertical = 11.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(icon, contentDescription = null, tint = ClipxError, modifier = Modifier.size(20.dp))
@@ -532,8 +601,16 @@ fun HistoryActionsSheet(
         containerColor = palette.surface,
         contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 22.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp)
+                .padding(bottom = 22.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
                 HistoryTypeBadge(item.type)
                 Spacer(Modifier.width(12.dp))
                 Column(
@@ -548,7 +625,12 @@ fun HistoryActionsSheet(
                         maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Text("${item.sourceDevice}  •  ${item.ageLabel}", color = palette.mutedText, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+                    Text(
+                        "${item.sourceDevice}  •  ${item.ageLabel}",
+                        color = palette.mutedText,
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1
+                    )
                 }
             }
             Spacer(Modifier.height(12.dp))
@@ -601,7 +683,10 @@ private fun HistoryActionRow(
 ) {
     val tint = if (danger) ClipxError else MaterialTheme.colorScheme.onSurface
     Row(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 2.dp, vertical = 13.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 2.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(21.dp))
@@ -628,19 +713,29 @@ fun HistoryTypeBadge(type: ClipType) {
         ClipType.LINK -> MaterialTheme.colorScheme.primary
     }
     Box(
-        modifier = Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).background(palette.historyBadge),
+        modifier = Modifier
+            .size(40.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(palette.historyBadge),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription = type.name.lowercase(), tint = tint, modifier = Modifier.size(20.dp))
+        Icon(
+            icon,
+            contentDescription = type.name.lowercase(),
+            tint = tint,
+            modifier = Modifier.size(20.dp)
+        )
     }
 }
 
 @Composable
 fun CheckedDot(modifier: Modifier) {
-    Box(modifier = modifier
-        .size(25.dp)
-        .background(com.godiegh.clipx.ui.theme.ClipxSuccess, CircleShape),
-        contentAlignment = Alignment.Center) {
+    Box(
+        modifier = modifier
+            .size(25.dp)
+            .background(com.godiegh.clipx.ui.theme.ClipxSuccess, CircleShape),
+        contentAlignment = Alignment.Center
+    ) {
         Icon(
             imageVector = Icons.Filled.Check,
             "checked dot",
@@ -699,9 +794,10 @@ data class ClipxSheetResult(
  * ACTION or DISMISSED. Dismissing by swipe, outside tap, or Back returns DISMISSED.
  */
 @Composable
-fun rememberClipxSheetController(): ClipxSheetController = androidx.compose.runtime.remember { ClipxSheetController() }
+fun rememberClipxSheetController(): ClipxSheetController =
+    androidx.compose.runtime.remember { ClipxSheetController() }
 
-class ClipxSheetController: ViewModel() {
+class ClipxSheetController : ViewModel() {
 
     private val queue = ArrayDeque<PendingClipxSheet>()
     var pending: PendingClipxSheet? by mutableStateOf(null)
@@ -749,7 +845,11 @@ fun ClipxDecisionSheetHost(controller: ClipxSheetController) {
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
-                Text(pending.request.title, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
+                Text(
+                    pending.request.title,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
                 pending.request.message?.let {
                     Spacer(Modifier.height(10.dp))
                     Text(it, style = MaterialTheme.typography.bodyLarge, color = palette.mutedText)
@@ -777,7 +877,11 @@ fun ClipxDecisionSheetHost(controller: ClipxSheetController) {
                             )
                         },
                     ) {
-                        Text(action.label, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                        Text(
+                            action.label,
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1
+                        )
                     }
                 }
             }

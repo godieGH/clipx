@@ -3,12 +3,14 @@ package com.godiegh.clipx
 import android.animation.ValueAnimator
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -20,8 +22,6 @@ import android.widget.Toast
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlin.math.hypot
-import android.content.Intent
-import android.view.HapticFeedbackConstants
 
 /** Floating "tap to send" button. Call everything on the main thread. */
 class FloatingClipButtonController(
@@ -107,7 +107,10 @@ class FloatingClipButtonController(
             setImageResource(R.drawable.clipx_brand_mark)
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
-        frame.addView(icon, FrameLayout.LayoutParams(sizePx - 2 * pad, sizePx - 2 * pad).apply { setMargins(pad, pad, pad, pad) })
+        frame.addView(
+            icon,
+            FrameLayout.LayoutParams(sizePx - 2 * pad, sizePx - 2 * pad)
+                .apply { setMargins(pad, pad, pad, pad) })
         frame.setOnClickListener { onTap() }
         frame.setOnTouchListener(DragTouchListener())
         return frame
@@ -146,10 +149,16 @@ class FloatingClipButtonController(
         setVisual(Visual.WORKING)
 
         awaitWindowFocus(view) { focused ->
-            android.util.Log.d(TAG, "focus=$focused sdk=${Build.VERSION.SDK_INT} oem=${Build.MANUFACTURER}")
+            android.util.Log.d(
+                TAG,
+                "focus=$focused sdk=${Build.VERSION.SDK_INT} oem=${Build.MANUFACTURER}"
+            )
             if (!focused) {
                 makeNonFocusable()
-                finish(Visual.ERROR, "Couldn't read the clipboard from here. Open ClipX and try again.")
+                finish(
+                    Visual.ERROR,
+                    "Couldn't read the clipboard from here. Open ClipX and try again."
+                )
                 return@awaitWindowFocus
             }
             readWithRetry(0) { items, accessDenied ->
@@ -163,10 +172,13 @@ class FloatingClipButtonController(
                             when (result) {
                                 is AndroidClipboardPlatform.OneShotResult.Sent ->
                                     finish(Visual.SUCCESS, "Sent to your devices")
+
                                 is AndroidClipboardPlatform.OneShotResult.AlreadySent ->
                                     finish(Visual.SUCCESS, "Already sent")
+
                                 is AndroidClipboardPlatform.OneShotResult.Unsupported ->
                                     finish(Visual.ERROR, "That clipboard content can't be sent")
+
                                 is AndroidClipboardPlatform.OneShotResult.Failed ->
                                     finish(Visual.ERROR, result.message)
                             }
@@ -316,9 +328,13 @@ class FloatingClipButtonController(
                     startX = lp.x; startY = lp.y
                     dragging = false
                     longPressed = false
-                    handler.postDelayed(longPressRunnable, ViewConfiguration.getLongPressTimeout().toLong())
+                    handler.postDelayed(
+                        longPressRunnable,
+                        ViewConfiguration.getLongPressTimeout().toLong()
+                    )
                     return true
                 }
+
                 MotionEvent.ACTION_MOVE -> {
                     val dx = e.rawX - downRawX
                     val dy = e.rawY - downRawY
@@ -334,11 +350,13 @@ class FloatingClipButtonController(
                     }
                     return true
                 }
+
                 MotionEvent.ACTION_UP -> {
                     handler.removeCallbacks(longPressRunnable)
                     if (dragging) settleToEdge() else if (!longPressed) v.performClick()
                     return true
                 }
+
                 MotionEvent.ACTION_CANCEL -> {
                     handler.removeCallbacks(longPressRunnable)
                     if (dragging) settleToEdge()

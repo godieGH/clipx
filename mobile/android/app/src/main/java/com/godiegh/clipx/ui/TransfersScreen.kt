@@ -1,7 +1,12 @@
 package com.godiegh.clipx.ui
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,7 +33,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -37,15 +46,6 @@ import androidx.compose.ui.unit.dp
 import com.godiegh.clipx.FileTransferUi
 import com.godiegh.clipx.transferKey
 import com.godiegh.clipx.ui.theme.LocalClipxPalette
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.ui.graphics.Color
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeJoin
 
 /**
  * Downloads and uploads in one list, one row per transfer. A transfer is a file
@@ -159,7 +159,8 @@ private fun TransferRing(row: FileTransferUi, onClick: () -> Unit) {
     val running = row.state == "requesting" || row.state == "receiving" || row.state == "sending"
     val tappable = running || row.state == "paused" || row.state == "interrupted"
     val dimmed = running && !row.canPause
-    val percent = if (row.total > 0L) (row.done.toFloat() / row.total.toFloat()).coerceIn(0f, 1f) else 0f
+    val percent =
+        if (row.total > 0L) (row.done.toFloat() / row.total.toFloat()).coerceIn(0f, 1f) else 0f
     val arcColor = when (row.state) {
         "paused", "interrupted" -> palette.mutedText
         "failed", "expired" -> MaterialTheme.colorScheme.error
@@ -189,17 +190,35 @@ private fun TransferRing(row: FileTransferUi, onClick: () -> Unit) {
         contentAlignment = Alignment.Center,
     ) {
         if (running) FlowArrows(sending, arcColor)
-        Canvas(modifier = Modifier
-            .fillMaxSize()
-            .padding(4.dp)) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(4.dp)
+        ) {
             val stroke = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round)
-            drawArc(color = trackColor, startAngle = 0f, sweepAngle = 360f, useCenter = false, style = stroke)
+            drawArc(
+                color = trackColor,
+                startAngle = 0f,
+                sweepAngle = 360f,
+                useCenter = false,
+                style = stroke
+            )
             val sweep = if (row.state == "complete") 360f else 360f * percent
             if (sweep > 0f) {
-                drawArc(color = arcColor, startAngle = -90f, sweepAngle = sweep, useCenter = false, style = stroke)
+                drawArc(
+                    color = arcColor,
+                    startAngle = -90f,
+                    sweepAngle = sweep,
+                    useCenter = false,
+                    style = stroke
+                )
             }
         }
-        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface)
+        Text(
+            label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurface
+        )
     }
 }
 
@@ -219,6 +238,7 @@ private fun FlowArrows(sending: Boolean, color: Color) {
         val cx = w / 2f
         val head = w * 0.2f
         val stroke = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+
         // Receiving draws top-down; sending is the same drawing mirrored.
         fun y(v: Float) = if (sending) h - v else v
 
@@ -266,7 +286,8 @@ private fun transferSubtitle(row: FileTransferUi): String {
         "failed" -> row.message.ifBlank { "Failed" }
         else -> row.state
     }
-    val size = if (row.total > 0L) "${transferSizeLabel(row.done)} of ${transferSizeLabel(row.total)}" else ""
+    val size =
+        if (row.total > 0L) "${transferSizeLabel(row.done)} of ${transferSizeLabel(row.total)}" else ""
     return listOf(who, status, size).filter { it.isNotBlank() }.joinToString("  •  ")
 }
 

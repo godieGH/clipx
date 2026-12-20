@@ -7,11 +7,11 @@ import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
+import kotlinx.coroutines.CancellableContinuation
+import kotlinx.coroutines.suspendCancellableCoroutine
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
-import kotlinx.coroutines.CancellableContinuation
-import kotlinx.coroutines.suspendCancellableCoroutine
 
 /** Something only the user can do, requested by the network provider. */
 internal sealed interface UserAction {
@@ -43,7 +43,8 @@ internal object NetworkUserActionBroker {
         val action: UserAction,
         val continuation: CancellableContinuation<UserActionResult>,
     ) {
-        @Volatile var activity: ComponentActivity? = null
+        @Volatile
+        var activity: ComponentActivity? = null
     }
 
     private val pending = ConcurrentHashMap<String, Pending>()
@@ -67,7 +68,10 @@ internal object NetworkUserActionBroker {
             try {
                 app.startActivity(intent)
             } catch (e: Exception) {
-                complete(id, UserActionResult.Unavailable("Android would not show the prompt: ${e.message}"))
+                complete(
+                    id,
+                    UserActionResult.Unavailable("Android would not show the prompt: ${e.message}")
+                )
             }
         }
     }
@@ -139,7 +143,12 @@ class NetworkUserActionActivity : ComponentActivity() {
     override fun onDestroy() {
         // Closed without an answer (back button, system killed the screen).
         if (isFinishing) {
-            id?.let { NetworkUserActionBroker.complete(it, UserActionResult.Denied("The prompt was dismissed.")) }
+            id?.let {
+                NetworkUserActionBroker.complete(
+                    it,
+                    UserActionResult.Denied("The prompt was dismissed.")
+                )
+            }
         }
         super.onDestroy()
     }

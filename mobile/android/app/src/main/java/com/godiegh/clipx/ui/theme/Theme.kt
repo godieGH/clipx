@@ -80,6 +80,7 @@ fun ClipxTheme(
             val context = LocalContext.current
             if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
+
         darkTheme -> DarkColorScheme
         else -> LightColorScheme
     }
@@ -112,7 +113,9 @@ fun ClipxLiveBackground(
     darkTheme: Boolean = isSystemInDarkTheme(),
 ) {
     if (!darkTheme) {
-        Box(modifier = modifier.fillMaxSize().background(LightClipxPalette.background))
+        Box(modifier = modifier
+            .fillMaxSize()
+            .background(LightClipxPalette.background))
         return
     }
 
@@ -120,25 +123,37 @@ fun ClipxLiveBackground(
     val x1 by transition.animateFloat(
         initialValue = .08f,
         targetValue = .82f,
-        animationSpec = infiniteRepeatable(tween(16000, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        animationSpec = infiniteRepeatable(
+            tween(16000, easing = FastOutSlowInEasing),
+            RepeatMode.Reverse
+        ),
         label = "x1",
     )
     val y1 by transition.animateFloat(
         initialValue = .80f,
         targetValue = .16f,
-        animationSpec = infiniteRepeatable(tween(19000, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        animationSpec = infiniteRepeatable(
+            tween(19000, easing = FastOutSlowInEasing),
+            RepeatMode.Reverse
+        ),
         label = "y1",
     )
     val x2 by transition.animateFloat(
         initialValue = .90f,
         targetValue = .18f,
-        animationSpec = infiniteRepeatable(tween(22000, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        animationSpec = infiniteRepeatable(
+            tween(22000, easing = FastOutSlowInEasing),
+            RepeatMode.Reverse
+        ),
         label = "x2",
     )
     val y2 by transition.animateFloat(
         initialValue = .18f,
         targetValue = .82f,
-        animationSpec = infiniteRepeatable(tween(17000, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        animationSpec = infiniteRepeatable(
+            tween(17000, easing = FastOutSlowInEasing),
+            RepeatMode.Reverse
+        ),
         label = "y2",
     )
 

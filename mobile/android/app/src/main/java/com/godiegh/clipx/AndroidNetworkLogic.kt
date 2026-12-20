@@ -21,10 +21,19 @@ internal fun classifyInterfaceName(name: String): InterfaceClass {
         starts("p2p") -> InterfaceClass(InterfaceKind.WIFI_DIRECT, InterfaceRole.UNKNOWN)
         starts("swlan", "softap") || Regex("^ap\\d+$").matches(n) ->
             InterfaceClass(InterfaceKind.WIFI, InterfaceRole.HOTSPOT)
+
         starts("wlan", "wifi") -> InterfaceClass(InterfaceKind.WIFI, InterfaceRole.UNKNOWN)
         starts("eth") -> InterfaceClass(InterfaceKind.ETHERNET, InterfaceRole.UNKNOWN)
-        starts("tun", "ppp", "wg", "ipsec") -> InterfaceClass(InterfaceKind.TUNNEL, InterfaceRole.UNKNOWN)
-        starts("rmnet", "ccmni", "pdp", "v4-rmnet") -> InterfaceClass(InterfaceKind.CELLULAR, InterfaceRole.UNKNOWN)
+        starts("tun", "ppp", "wg", "ipsec") -> InterfaceClass(
+            InterfaceKind.TUNNEL,
+            InterfaceRole.UNKNOWN
+        )
+
+        starts("rmnet", "ccmni", "pdp", "v4-rmnet") -> InterfaceClass(
+            InterfaceKind.CELLULAR,
+            InterfaceRole.UNKNOWN
+        )
+
         else -> InterfaceClass(InterfaceKind.OTHER, InterfaceRole.UNKNOWN)
     }
 }

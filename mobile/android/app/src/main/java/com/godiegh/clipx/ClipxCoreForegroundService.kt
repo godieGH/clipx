@@ -7,10 +7,13 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.os.Build
-import android.os.Process
 import android.os.IBinder
+import android.os.Process
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import androidx.core.content.edit
+import androidx.core.net.toUri
 import com.godiegh.clipx.ffi.BridgeService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -18,9 +21,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import androidx.core.content.ContextCompat
-import androidx.core.content.edit
-import androidx.core.net.toUri
 
 /**
  * The old automatic Wi-Fi Direct link is switched off. Joining and sharing a
@@ -239,6 +239,7 @@ class ClipxCoreForegroundService : Service() {
             }
         }
     }
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private lateinit var bridgeService: BridgeService
     private lateinit var clipboardPlatform: AndroidClipboardPlatform
@@ -259,7 +260,11 @@ class ClipxCoreForegroundService : Service() {
         }
         if (FloatingButtonPrefs.isActive(this)) {
             val controller = floatingButton
-                ?: FloatingClipButtonController(this, clipboardPlatform, scope).also { floatingButton = it }
+                ?: FloatingClipButtonController(
+                    this,
+                    clipboardPlatform,
+                    scope
+                ).also { floatingButton = it }
             controller.show()
         } else {
             floatingButton?.hide()
@@ -282,7 +287,8 @@ class ClipxCoreForegroundService : Service() {
         notificationPlatform = AndroidNotificationPlatform(this, bridgeService)
         networkPlatform = AndroidNetworkPlatform(this)
         eventListener = AndroidCoreEventListener(application as ClipxApplication)
-        (application as ClipxApplication).onActiveClipboardCheck = { clipboardPlatform.checkClipboardNow() }
+        (application as ClipxApplication).onActiveClipboardCheck =
+            { clipboardPlatform.checkClipboardNow() }
         (application as ClipxApplication).floatingButtonSync = {
             android.os.Handler(android.os.Looper.getMainLooper()).post { syncFloatingButton() }
         }
@@ -302,18 +308,29 @@ class ClipxCoreForegroundService : Service() {
             // transfer to act on, so that case just falls through to startup.
             // Act on this one transfer (device + file); an offer may be going to
             // several devices at once.
-            val transferDeviceId = intent.getStringExtra(EXTRA_DEVICE_ID)?.takeIf { it.isNotBlank() }
+            val transferDeviceId =
+                intent.getStringExtra(EXTRA_DEVICE_ID)?.takeIf { it.isNotBlank() }
             val sending = intent.getStringExtra(EXTRA_DIRECTION) == "send"
             scope.launch {
                 runCatching {
                     when (intent.action) {
-                        ACTION_TRANSFER_PAUSE -> bridgeService.pauseTransfer(transferFileId, transferDeviceId)
-                        ACTION_TRANSFER_CANCEL -> bridgeService.cancelTransfer(transferFileId, transferDeviceId)
+                        ACTION_TRANSFER_PAUSE -> bridgeService.pauseTransfer(
+                            transferFileId,
+                            transferDeviceId
+                        )
+
+                        ACTION_TRANSFER_CANCEL -> bridgeService.cancelTransfer(
+                            transferFileId,
+                            transferDeviceId
+                        )
                         // A paused upload asks the receiver to continue. A
                         // paused or interrupted download is a normal download
                         // request: the core continues from the kept partial data.
                         else ->
-                            if (sending) bridgeService.resumeTransfer(transferFileId, transferDeviceId)
+                            if (sending) bridgeService.resumeTransfer(
+                                transferFileId,
+                                transferDeviceId
+                            )
                             else bridgeService.downloadClipboardFile(transferFileId)
                     }
                 }
@@ -357,7 +374,8 @@ class ClipxCoreForegroundService : Service() {
                         hasPeers = {
                             runCatching {
                                 bridgeService.getAvailableDevices().isNotEmpty() ||
-                                        bridgeService.getPairedDevices().any { it.connection != "unavailable" }
+                                        bridgeService.getPairedDevices()
+                                            .any { it.connection != "unavailable" }
                             }.getOrDefault(true)
                         },
                     ).also { it.start() }
@@ -427,7 +445,9 @@ class ClipxCoreForegroundService : Service() {
             Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val killIntent = Intent(this, ClipxCoreForegroundService::class.java).apply { action = ACTION_KILL_CLIPX }
+        val killIntent = Intent(this, ClipxCoreForegroundService::class.java).apply {
+            action = ACTION_KILL_CLIPX
+        }
         val killPendingIntent = PendingIntent.getService(
             this,
             1002,

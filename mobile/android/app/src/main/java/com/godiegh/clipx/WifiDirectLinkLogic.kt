@@ -3,7 +3,10 @@ package com.godiegh.clipx
 internal fun shouldHostPeer(ownFingerprint: String, peerFingerprint: String): Boolean =
     ownFingerprint > peerFingerprint
 
-internal fun deriveDirectCredentials(ownFingerprint: String, peerFingerprint: String): Pair<String, String> {
+internal fun deriveDirectCredentials(
+    ownFingerprint: String,
+    peerFingerprint: String
+): Pair<String, String> {
     val (a, b) = if (ownFingerprint < peerFingerprint) {
         ownFingerprint to peerFingerprint
     } else {

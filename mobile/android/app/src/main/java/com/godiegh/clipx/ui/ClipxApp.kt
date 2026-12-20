@@ -22,10 +22,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import com.godiegh.clipx.AndroidClipboardPlatform
+import com.godiegh.clipx.ClipType
 import com.godiegh.clipx.ClipxApplication
 import com.godiegh.clipx.ClipxCoreViewModel
-import com.godiegh.clipx.ClipType
-import com.godiegh.clipx.AndroidClipboardPlatform
 import com.godiegh.clipx.ui.theme.ClipxLiveBackground
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 
@@ -287,7 +287,7 @@ fun ClipxApp(viewModel: ClipxCoreViewModel) {
                                         }
                                     }
                                 },
-                                )
+                            )
 
                             AppRoute.SETTINGS -> SettingsScreen(onBack = ::openDevices)
                         }
