@@ -497,6 +497,7 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
                             is MobileActivationRequest.StartHotspot -> exclusive { startHotspot() }
                             is MobileActivationRequest.StartWifiDirectGroup ->
                                 exclusive { startFastGroup() }
+
                             is MobileActivationRequest.JoinNetwork ->
                                 exclusive { joinNetwork(request.ssid, request.passphrase) }
 
@@ -633,7 +634,10 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
         when (val r =
             NetworkUserActionBroker.request(appContext, UserAction.Permissions(missing))) {
             is UserActionResult.Unavailable ->
-                return MobileActivationResult.Failure(MobileActivationFailure.UNAVAILABLE, r.message)
+                return MobileActivationResult.Failure(
+                    MobileActivationFailure.UNAVAILABLE,
+                    r.message
+                )
 
             is UserActionResult.Denied ->
                 return MobileActivationResult.Failure(
@@ -665,7 +669,10 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
      */
     private suspend fun startFastGroup(): MobileActivationResult {
         val manager = p2p
-            ?: return failure(MobileActivationFailure.UNSUPPORTED, "This phone has no Wi-Fi Direct.")
+            ?: return failure(
+                MobileActivationFailure.UNSUPPORTED,
+                "This phone has no Wi-Fi Direct."
+            )
         active.entries.firstOrNull { it.value is Active.FastGroup }?.let { (handle, a) ->
             return MobileActivationResult.Success(
                 handle,

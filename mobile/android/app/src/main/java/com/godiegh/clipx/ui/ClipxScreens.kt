@@ -107,13 +107,13 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -133,8 +133,8 @@ import com.godiegh.clipx.SendPhase
 import com.godiegh.clipx.SystemClipboardItem
 import com.godiegh.clipx.joinNotice
 import com.godiegh.clipx.joiningNotice
-import com.godiegh.clipx.shareHint
 import com.godiegh.clipx.qrBitmap
+import com.godiegh.clipx.shareHint
 import com.godiegh.clipx.ui.theme.LocalClipxPalette
 import com.godiegh.clipx.wifiQrPayload
 import kotlinx.coroutines.delay

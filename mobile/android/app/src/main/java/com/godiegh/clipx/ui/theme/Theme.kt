@@ -113,9 +113,11 @@ fun ClipxLiveBackground(
     darkTheme: Boolean = isSystemInDarkTheme(),
 ) {
     if (!darkTheme) {
-        Box(modifier = modifier
-            .fillMaxSize()
-            .background(LightClipxPalette.background))
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .background(LightClipxPalette.background)
+        )
         return
     }
 

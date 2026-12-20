@@ -201,9 +201,11 @@ private fun SettingRow(
             .padding(horizontal = 14.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier
-            .weight(1f)
-            .alpha(.75f)) {
+        Column(
+            Modifier
+                .weight(1f)
+                .alpha(.75f)
+        ) {
             Text(
                 title,
                 style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),

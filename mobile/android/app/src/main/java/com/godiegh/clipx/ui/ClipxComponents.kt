@@ -348,10 +348,12 @@ fun StatusDot(status: ConnectionStatus) {
         ConnectionStatus.DISCONNECTED -> palette.mutedText.copy(alpha = .65f)
         ConnectionStatus.UNAVAILABLE -> palette.mutedText.copy(alpha = .48f)
     }
-    Box(Modifier
-        .size(8.dp)
-        .clip(CircleShape)
-        .background(color))
+    Box(
+        Modifier
+            .size(8.dp)
+            .clip(CircleShape)
+            .background(color)
+    )
 }
 
 @Composable
@@ -396,9 +398,11 @@ fun DeviceRow(
         ) {
             DeviceAvatar(device.type, size = 46.dp)
             Spacer(Modifier.width(11.dp))
-            Column(Modifier
-                .weight(1f)
-                .padding(vertical = 2.dp)) {
+            Column(
+                Modifier
+                    .weight(1f)
+                    .padding(vertical = 2.dp)
+            ) {
                 Text(
                     device.name,
                     style = MaterialTheme.typography.bodyLarge,
@@ -437,9 +441,11 @@ fun AvailableDeviceRow(
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
             DeviceAvatar(device.model.type, size = 46.dp)
             Spacer(Modifier.width(11.dp))
-            Column(Modifier
-                .weight(1f)
-                .padding(vertical = 2.dp)) {
+            Column(
+                Modifier
+                    .weight(1f)
+                    .padding(vertical = 2.dp)
+            ) {
                 Text(
                     device.model.name,
                     style = MaterialTheme.typography.bodyLarge,
