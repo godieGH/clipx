@@ -71,8 +71,7 @@ internal fun describeFastGroupFailure(reason: Int): String = when (reason) {
  * connection belongs to ClipX alone, so the Wi-Fi icon does not change.
  */
 internal fun joinNotice(): String =
-    "Android will ask you to confirm. Tap Connect. ClipX keeps this connection to itself, " +
-            "so the Wi-Fi icon won't change."
+    "Android will ask you to confirm. Tap Connect. ClipX keeps this connection to itself."
 
 /** Shown when a join did not happen. */
 internal fun joinFailureMessage(): String =

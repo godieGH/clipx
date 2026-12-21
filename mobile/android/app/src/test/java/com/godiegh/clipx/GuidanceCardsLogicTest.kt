@@ -15,6 +15,21 @@ class GuidanceCardsLogicTest {
     ) = wifiCard(armed, true, radio, flow, enabling, shareOpen).phase
 
     @Test
+    fun vpnCardWarnsMoreStronglyOnceANetworkWasJoinedOnTheVpn() {
+        val memory = vpnObserved(VpnMemory(), active = true)
+        val plain = vpnCard(memory, active = true, shareOpen = false)
+        val joined = vpnCard(memory, active = true, shareOpen = false, joinedOnVpn = true)
+        assertEquals(CardPhase.ACTION, joined.phase)
+        assertTrue(joined.hint.contains("blocking the connection"))
+        assertFalse(plain.hint.contains("blocking the connection"))
+        // With the VPN off, the joined flag changes nothing.
+        assertEquals(
+            CardPhase.HIDDEN,
+            vpnCard(vpnObserved(VpnMemory(), active = false), false, false, joinedOnVpn = true).phase,
+        )
+    }
+
+    @Test
     fun wifiCardNeverShowsIfWifiWasOnFromTheStart() {
         assertEquals(CardPhase.HIDDEN, wifi(armed = false, radio = RadioFact.ON))
         assertEquals(false, shouldArmWifi(RadioFact.ON))

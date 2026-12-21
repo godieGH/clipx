@@ -75,6 +75,7 @@ import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DividerDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -126,6 +127,7 @@ import com.godiegh.clipx.ClipxApplication
 import com.godiegh.clipx.ConnectionStatus
 import com.godiegh.clipx.DeviceType
 import com.godiegh.clipx.FloatingButtonPrefs
+import com.godiegh.clipx.JoinMode
 import com.godiegh.clipx.NetworkGuidanceModel
 import com.godiegh.clipx.OutgoingFile
 import com.godiegh.clipx.PairedDevice
@@ -429,19 +431,6 @@ private fun GuidancePanel(
         if (model.shareOpen) scrollToBottom()
     }
 
-    // A join that would replace the Wi-Fi connection the phone has now.
-    model.pendingJoin?.let { (ssid, _) ->
-        AlertDialog(
-            onDismissRequest = model::cancelJoin,
-            title = { Text("Leave your current network?") },
-            text = {
-                Text("Joining \"$ssid\" can disconnect this phone from the Wi-Fi network it is on now.")
-            },
-            confirmButton = { TextButton(onClick = model::confirmJoin) { Text("Join anyway") } },
-            dismissButton = { TextButton(onClick = model::cancelJoin) { Text("Cancel") } },
-        )
-    }
-
     Column {
         if (wifi.phase != CardPhase.HIDDEN) {
             GuidanceCard("Turn Wi-Fi On", wifi.hint, {
@@ -550,6 +539,13 @@ private fun GuidancePanel(
                             CredentialLine("Password", g.hostedPassphrase)
                         }
                     }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "For the fastest connection, scan this code with your phone's " +
+                                "camera or Wi-Fi settings.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.mutedText,
+                    )
                     if (g.lastError.isNotEmpty()) {
                         Text(
                             g.lastError,
@@ -2650,4 +2646,83 @@ private fun connectionLabel(status: ConnectionStatus): String = when (status) {
     ConnectionStatus.CONNECTING -> "Connecting…"
     ConnectionStatus.DISCONNECTED -> "Disconnected"
     ConnectionStatus.UNAVAILABLE -> "Unavailable"
+}
+
+/**
+ * The questions a scanned network can raise. They live above every screen,
+ * because a code can be scanned from more than one of them.
+ */
+@Composable
+fun JoinDialogs(model: NetworkGuidanceModel, onOpenVpnSettings: () -> Unit) {
+    // A VPN is on: it can block the connection, and only the user can turn it off.
+    model.vpnWarning?.let {
+        AlertDialog(
+            onDismissRequest = model::cancelVpnWarning,
+            title = { Text("A VPN is on") },
+            text = {
+                Text(
+                    "A VPN can stop Clipx from reaching the other device. " +
+                            "Turn it off first, then scan the code again."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    model.cancelVpnWarning()
+                    onOpenVpnSettings()
+                }) { Text("Open VPN settings") }
+            },
+            dismissButton = { TextButton(onClick = model::confirmVpnWarning) { Text("Join anyway") } },
+        )
+    }
+
+    // A join that would replace the Wi-Fi connection the phone has now.
+    model.pendingJoin?.let { (ssid, _) ->
+        AlertDialog(
+            onDismissRequest = model::cancelJoin,
+            title = { Text("Leave your current network?") },
+            text = {
+                Text("Joining \"$ssid\" can disconnect this phone from the Wi-Fi network it is on now.")
+            },
+            confirmButton = { TextButton(onClick = model::confirmJoin) { Text("Join anyway") } },
+            dismissButton = { TextButton(onClick = model::cancelJoin) { Text("Cancel") } },
+        )
+    }
+
+    // How to join the scanned network.
+    model.joinChoice?.let { (ssid, _) ->
+        var rememberChoice by remember { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = model::cancelJoinChoice,
+            title = { Text("Join this network") },
+            text = {
+                Column {
+                    Text(
+                        "How should this phone join \"$ssid\"?\n\nJoin with Android saves it like a " +
+                                "normal Wi-Fi network, which can be faster on some phones."
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .padding(top = 8.dp)
+                            .clickable { rememberChoice = !rememberChoice },
+                    ) {
+                        Checkbox(
+                            checked = rememberChoice,
+                            onCheckedChange = { rememberChoice = it })
+                        Text("Remember my choice")
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { model.chooseJoin(JoinMode.ANDROID, rememberChoice) }) {
+                    Text("Join with Android")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { model.chooseJoin(JoinMode.CLIPX, rememberChoice) }) {
+                    Text("Join with ClipX")
+                }
+            },
+        )
+    }
 }

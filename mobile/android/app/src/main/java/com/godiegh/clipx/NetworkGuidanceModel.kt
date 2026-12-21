@@ -34,6 +34,22 @@ class NetworkGuidanceModel(
     var vpnActive by mutableStateOf(false)
         private set
     private var vpnMemory by mutableStateOf(VpnMemory())
+
+    /** The phone joined a network while a VPN was on. Cleared when the VPN goes off. */
+    private var joinedOnVpn by mutableStateOf(false)
+
+    /** A scanned network waiting for the user to choose how to join it. */
+    var joinChoice by mutableStateOf<Pair<String, String>?>(null)
+        private set
+
+    /** A network to hand to Android's own save screen. The screen watching this opens it. */
+    var systemSave by mutableStateOf<Pair<String, String>?>(null)
+        private set
+    private var systemSaveSsid = ""
+
+    /** A scan or join that is waiting because a VPN is on. */
+    var vpnWarning by mutableStateOf<Pair<String, String>?>(null)
+        private set
     private var wifiArmed by mutableStateOf(false)
 
     /** The share card is open. The Wi-Fi and VPN cards make room for it once done. */
@@ -52,6 +68,7 @@ class NetworkGuidanceModel(
             vpn.active.collect { active ->
                 vpnActive = active
                 vpnMemory = vpnObserved(vpnMemory, active)
+                if (!active) joinedOnVpn = false
             }
         }
         scope.launch {
@@ -97,7 +114,7 @@ class NetworkGuidanceModel(
         )
 
     internal val vpnCard: CardState
-        get() = vpnCard(vpnMemory, vpnActive, shareOpen)
+        get() = vpnCard(vpnMemory, vpnActive, shareOpen, joinedOnVpn)
 
     val canShare: Boolean
         get() = guidance?.let { it.canStartGroup || it.canStartHotspot } == true
@@ -151,9 +168,31 @@ class NetworkGuidanceModel(
 
     fun stopSharing() = action("stop_group")
 
-    /** Joins, after asking if that would cut the connection the phone has now. */
+    /**
+     * Joins. A VPN that is on is raised first, since it can block the
+     * connection and Android does not let an app turn it off.
+     */
     fun joinNetwork(ssid: String, passphrase: String) {
         if (ssid.isBlank()) return
+        if (vpnActive) {
+            vpnWarning = ssid to passphrase
+        } else {
+            proceedJoin(ssid, passphrase)
+        }
+    }
+
+    fun confirmVpnWarning() {
+        val pending = vpnWarning
+        vpnWarning = null
+        pending?.let { (ssid, passphrase) -> proceedJoin(ssid, passphrase) }
+    }
+
+    fun cancelVpnWarning() {
+        vpnWarning = null
+    }
+
+    /** Asks first if joining would cut the connection the phone has now. */
+    private fun proceedJoin(ssid: String, passphrase: String) {
         if (guidance?.joinMayDisconnect == true) {
             pendingJoin = ssid to passphrase
         } else {
@@ -167,8 +206,46 @@ class NetworkGuidanceModel(
         if (parsed == null) {
             onMessage("That code is not for a Wi-Fi network")
         } else {
-            joinNetwork(parsed.first, parsed.second)
+            offerJoin(parsed.first, parsed.second)
         }
+    }
+
+    /** Joins by the method the user picked in settings, or asks. */
+    private fun offerJoin(ssid: String, passphrase: String) {
+        if (ssid.isBlank()) return
+        if (!systemSaveSupported()) {
+            joinNetwork(ssid, passphrase)
+            return
+        }
+        when (JoinModePrefs.get(application)) {
+            JoinMode.CLIPX -> joinNetwork(ssid, passphrase)
+            JoinMode.ANDROID -> systemSave = ssid to passphrase
+            JoinMode.ASK -> joinChoice = ssid to passphrase
+        }
+    }
+
+    fun chooseJoin(mode: JoinMode, remember: Boolean) {
+        val (ssid, passphrase) = joinChoice ?: return
+        joinChoice = null
+        if (remember) JoinModePrefs.set(application, mode)
+        if (mode == JoinMode.ANDROID) systemSave = ssid to passphrase else joinNetwork(
+            ssid,
+            passphrase
+        )
+    }
+
+    fun cancelJoinChoice() {
+        joinChoice = null
+    }
+
+    /** The save screen is being opened, so it must not open again. */
+    fun systemSaveStarted() {
+        systemSaveSsid = systemSave?.first.orEmpty()
+        systemSave = null
+    }
+
+    fun systemSaveFinished(resultCode: Int, data: Intent?) {
+        saveResultMessage(resultCode, data, systemSaveSsid)?.let(onMessage)
     }
 
     fun confirmJoin() {
@@ -194,10 +271,11 @@ class NetworkGuidanceModel(
 
     private fun action(name: String, ssid: String? = null, passphrase: String? = null) {
         scope.launch {
-            runCatching {
+            val result = runCatching {
                 val service = application.bridgeService ?: error("Clipx core is not ready")
                 service.networkAction(name, ssid, passphrase)
             }.onFailure { onMessage(it.message ?: "That did not work") }
+            if (result.isSuccess && name == "join" && vpnActive) joinedOnVpn = true
             refresh()
         }
     }

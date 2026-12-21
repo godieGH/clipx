@@ -7,7 +7,7 @@ use clipx_core::netio::netlink::mobile::{ActivationDone, MobileChangeNotifier, M
 use clipx_core::netio::netlink::platform::{
     ActivationOutcome, ActivationRequest, ActivationSupport, JoinCredentials, NetworkChange,
     P2pPeerId, P2pRequestId, PlatformLink, PlatformNetworkError, ProviderCapabilities,
-    SupportStatus, WifiRadioState,
+    SupportStatus, WifiBand, WifiRadioState,
 };
 use clipx_core::netio::netlink::{
     LinkAddress, LinkId, LinkKind, LinkMetrics, LinkState, NetworkRole,
@@ -17,8 +17,9 @@ use super::{
     ClipboardPlatform, ClipxEventListener, MobileActivationFailure, MobileActivationRequest,
     MobileActivationResult, MobileActivationSupport, MobileGuidanceLink, MobileLinkKind,
     MobileLinkState, MobileNetworkChange, MobileNetworkGuidance, MobileNetworkLink,
-    MobileNetworkRole, MobileProviderCapabilities, MobileSupportStatus, MobileWifiFlow,
-    MobileWifiRadio, NetworkGuidanceListener, NetworkPlatform, NotificationPlatform,
+    MobileNetworkRole, MobileProviderCapabilities, MobileSupportStatus, MobileWifiBand,
+    MobileWifiFlow, MobileWifiRadio, NetworkGuidanceListener, NetworkPlatform,
+    NotificationPlatform,
 };
 
 #[derive(Clone)]
@@ -340,12 +341,15 @@ fn request_to_ffi(request: &ActivationRequest) -> Option<MobileActivationRequest
         // does not take one.
         ActivationRequest::StartHotspot { .. } => MobileActivationRequest::StartHotspot,
         ActivationRequest::StartWifiDirectGroup => MobileActivationRequest::StartWifiDirectGroup,
-        ActivationRequest::JoinNetwork(JoinCredentials { ssid, passphrase }) => {
-            MobileActivationRequest::JoinNetwork {
-                ssid: ssid.clone(),
-                passphrase: passphrase.clone(),
-            }
-        }
+        ActivationRequest::JoinNetwork(JoinCredentials {
+            ssid,
+            passphrase,
+            band,
+        }) => MobileActivationRequest::JoinNetwork {
+            ssid: ssid.clone(),
+            passphrase: passphrase.clone(),
+            band: band.map(band_to_ffi),
+        },
         ActivationRequest::StartWifiDirectDiscovery => {
             MobileActivationRequest::StartWifiDirectDiscovery
         }
@@ -363,6 +367,22 @@ fn request_to_ffi(request: &ActivationRequest) -> Option<MobileActivationRequest
         // that this bridge cannot express yet.
         _ => return None,
     })
+}
+
+fn band_to_ffi(band: WifiBand) -> MobileWifiBand {
+    match band {
+        WifiBand::Ghz24 => MobileWifiBand::Ghz24,
+        WifiBand::Ghz5 => MobileWifiBand::Ghz5,
+        WifiBand::Ghz6 => MobileWifiBand::Ghz6,
+    }
+}
+
+fn band_from_ffi(band: MobileWifiBand) -> WifiBand {
+    match band {
+        MobileWifiBand::Ghz24 => WifiBand::Ghz24,
+        MobileWifiBand::Ghz5 => WifiBand::Ghz5,
+        MobileWifiBand::Ghz6 => WifiBand::Ghz6,
+    }
 }
 
 fn support_from_ffi(support: MobileActivationSupport) -> ActivationSupport {
@@ -400,6 +420,7 @@ fn outcome_from_ffi(
                 credentials: credentials.map(|c| JoinCredentials {
                     ssid: c.ssid,
                     passphrase: c.passphrase,
+                    band: c.band.map(band_from_ffi),
                 }),
                 changed_system,
             })

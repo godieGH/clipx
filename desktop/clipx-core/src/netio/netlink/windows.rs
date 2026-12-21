@@ -159,7 +159,7 @@ use super::{
     platform::{
         ActivationOutcome, ActivationRequest, HotspotBand, JoinCredentials, NetworkChange,
         NetworkLinkProvider, P2pIncomingRequest, P2pPeer, P2pPeerId, P2pRequestId, P2pSnapshot,
-        PlatformLink, PlatformNetworkError, ProviderCapabilities, WifiRadioState,
+        PlatformLink, PlatformNetworkError, ProviderCapabilities, WifiBand, WifiRadioState,
     },
 };
 
@@ -1363,9 +1363,17 @@ fn describe_tethering_status(code: i32) -> &'static str {
 
 fn read_hotspot_credentials(manager: &NetworkOperatorTetheringManager) -> Option<JoinCredentials> {
     let config = manager.GetCurrentAccessPointConfiguration().ok()?;
+    // Only a band Windows was told to use is a fact. "Auto" leaves the choice
+    // to Windows, so the band is unknown and joiners must not force one.
+    let band = match config.Band() {
+        Ok(TetheringWiFiBand::FiveGigahertz) => Some(WifiBand::Ghz5),
+        Ok(TetheringWiFiBand::TwoPointFourGigahertz) => Some(WifiBand::Ghz24),
+        _ => None,
+    };
     Some(JoinCredentials {
         ssid: config.Ssid().ok()?.to_string(),
         passphrase: config.Passphrase().ok()?.to_string(),
+        band,
     })
 }
 
@@ -1402,7 +1410,7 @@ fn start_hotspot_blocking(require_wlan: bool, band: HotspotBand) -> Result<Hotsp
 
     let manager = NetworkOperatorTetheringManager::CreateFromConnectionProfile(&profile)
         .ctx("preparing the hotspot")?;
-    let credentials = read_hotspot_credentials(&manager);
+    let mut credentials = read_hotspot_credentials(&manager);
     let state = manager
         .TetheringOperationalState()
         .ctx("reading the hotspot state")?;
@@ -1441,6 +1449,10 @@ fn start_hotspot_blocking(require_wlan: bool, band: HotspotBand) -> Result<Hotsp
     } else {
         None
     };
+    // The credentials were read before the band was switched.
+    if wants_5ghz && let Some(credentials) = credentials.as_mut() {
+        credentials.band = Some(WifiBand::Ghz5);
+    }
     // From here on a failure must put the saved band back.
     let put_back = |manager: &NetworkOperatorTetheringManager| {
         if let Some(previous) = restore_band {
@@ -2241,7 +2253,11 @@ impl WindowsLinkProvider {
         self.inner.insert(&handle, Activation::LegacyGroup(group));
         Ok(ActivationOutcome {
             handle,
-            credentials: Some(JoinCredentials { ssid, passphrase }),
+            credentials: Some(JoinCredentials {
+                ssid,
+                passphrase,
+                band: None,
+            }),
             changed_system: true,
         })
     }

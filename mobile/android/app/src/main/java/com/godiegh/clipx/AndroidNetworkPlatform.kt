@@ -19,6 +19,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import android.util.Log
 import com.godiegh.clipx.ffi.ActivationCompletion
 import com.godiegh.clipx.ffi.MobileActivationFailure
@@ -37,6 +38,7 @@ import com.godiegh.clipx.ffi.MobileNetworkRole
 import com.godiegh.clipx.ffi.MobileOperationResult
 import com.godiegh.clipx.ffi.MobileProviderCapabilities
 import com.godiegh.clipx.ffi.MobileSupportStatus
+import com.godiegh.clipx.ffi.MobileWifiBand
 import com.godiegh.clipx.ffi.MobileWifiRadio
 import com.godiegh.clipx.ffi.NetworkChangeSink
 import com.godiegh.clipx.ffi.NetworkPlatform
@@ -499,7 +501,13 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
                                 exclusive { startFastGroup() }
 
                             is MobileActivationRequest.JoinNetwork ->
-                                exclusive { joinNetwork(request.ssid, request.passphrase) }
+                                exclusive {
+                                    joinNetwork(
+                                        request.ssid,
+                                        request.passphrase,
+                                        request.band
+                                    )
+                                }
 
                             else -> failure(
                                 MobileActivationFailure.UNSUPPORTED,
@@ -720,9 +728,11 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
                 "The 5 GHz network did not start in time. Try again, or use the regular network."
             )
         }
+        // The group was created on the 5 GHz band, so that is what joiners get.
         val credentials = MobileJoinCredentials(
             group.networkName.orEmpty(),
             group.passphrase ?: passphrase,
+            MobileWifiBand.GHZ5,
         )
         val handle = newHandle("fast")
         active[handle] = Active.FastGroup(channel, credentials)
@@ -847,12 +857,23 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
             pass = config?.preSharedKey
         }
         if (ssid.isNullOrBlank() || pass.isNullOrBlank()) return null
-        return MobileJoinCredentials(unquote(ssid), unquote(pass))
+        // A local-only hotspot does not report its band, so none is claimed.
+        return MobileJoinCredentials(unquote(ssid), unquote(pass), null)
     }
 
-    private suspend fun joinNetwork(ssid: String, passphrase: String): MobileActivationResult {
+    private suspend fun joinNetwork(
+        ssid: String,
+        passphrase: String,
+        band: MobileWifiBand?,
+    ): MobileActivationResult {
+        // The band is carried for diagnosis only. Android's Wi-Fi service
+        // refuses any join request that names a band ("Requesting specific
+        // frequency bands is not yet supported"), so it must not be set here.
         val specifier = try {
-            WifiNetworkSpecifier.Builder().setSsid(ssid).setWpa2Passphrase(passphrase).build()
+            WifiNetworkSpecifier.Builder()
+                .setSsid(ssid)
+                .setWpa2Passphrase(passphrase)
+                .build()
         } catch (_: IllegalArgumentException) {
             return failure(
                 MobileActivationFailure.FAILED,
@@ -866,8 +887,48 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
             .setNetworkSpecifier(specifier)
             .build()
 
+        // A join we made earlier may still be holding its request. Android
+        // allows one at a time, and a stale one can make the next fail at once.
+        releaseStaleJoins()
+
+        var started = SystemClock.elapsedRealtime()
+        var (joined, callback) = requestJoin(request)
+        var elapsed = SystemClock.elapsedRealtime() - started
+        if (joined == null && elapsed < QUICK_REFUSAL_MS) {
+            // Failing this fast means Android refused to start the join: no
+            // prompt was shown, so the user declined nothing. Try once more
+            // after letting go of the failed request.
+            runCatching { connectivity.unregisterNetworkCallback(callback) }
+            delay(500.milliseconds)
+            started = SystemClock.elapsedRealtime()
+            val retry = requestJoin(request)
+            joined = retry.first
+            callback = retry.second
+            elapsed = SystemClock.elapsedRealtime() - started
+        }
+        if (joined == null) {
+            runCatching { connectivity.unregisterNetworkCallback(callback) }
+            Log.w(TAG, "join: no network after $elapsed ms (host band=$band)")
+            return if (elapsed < QUICK_REFUSAL_MS) {
+                failure(
+                    MobileActivationFailure.FAILED,
+                    "Android refused to start joining. Keep ClipX open on the screen and try again."
+                )
+            } else {
+                failure(MobileActivationFailure.USER_DECLINED, joinFailureMessage())
+            }
+        }
+        val handle = newHandle("join")
+        active[handle] = Active.Join(callback)
+        return MobileActivationResult.Success(handle, changedSystem = true, credentials = null)
+    }
+
+    /** Asks Android for the network. Returns the network (null if none) and the callback to release. */
+    private suspend fun requestJoin(
+        request: NetworkRequest,
+    ): Pair<Network?, ConnectivityManager.NetworkCallback> {
         var callbackRef: ConnectivityManager.NetworkCallback? = null
-        val joined: Network? = suspendCancellableCoroutine { cont ->
+        val network: Network? = suspendCancellableCoroutine { cont ->
             val callback = object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
                     networks.putIfAbsent(network, 0)
@@ -886,11 +947,7 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
             }
             callbackRef = callback
             cont.invokeOnCancellation {
-                runCatching {
-                    connectivity.unregisterNetworkCallback(
-                        callback
-                    )
-                }
+                runCatching { connectivity.unregisterNetworkCallback(callback) }
             }
             try {
                 connectivity.requestNetwork(request, callback, mainHandler, JOIN_TIMEOUT_MS)
@@ -898,17 +955,14 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
                 if (cont.isActive) cont.resumeWithException(e)
             }
         }
-        val callback = callbackRef!!
-        if (joined == null) {
-            runCatching { connectivity.unregisterNetworkCallback(callback) }
-            return failure(
-                MobileActivationFailure.USER_DECLINED,
-                joinFailureMessage(),
-            )
+        return network to callbackRef!!
+    }
+
+    /** Lets go of earlier join requests. Their handles stay valid and release safely later. */
+    private fun releaseStaleJoins() {
+        active.values.filterIsInstance<Active.Join>().forEach {
+            runCatching { connectivity.unregisterNetworkCallback(it.callback) }
         }
-        val handle = newHandle("join")
-        active[handle] = Active.Join(callback)
-        return MobileActivationResult.Success(handle, changedSystem = true, credentials = null)
     }
 
     private fun announceInterfaceChange() {
@@ -965,6 +1019,7 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
         const val POLL_MS = 3_000L
         const val ACTIVATION_TIMEOUT_MS = 90_000L
         const val JOIN_TIMEOUT_MS = 60_000
+        const val QUICK_REFUSAL_MS = 2_000L
         const val FAST_NETWORK_PREFIX = "DIRECT-cx-"
         const val FAST_PASSPHRASE_LENGTH = 12
         const val TOKEN_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789"

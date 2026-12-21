@@ -26,6 +26,7 @@ import com.godiegh.clipx.AndroidClipboardPlatform
 import com.godiegh.clipx.ClipType
 import com.godiegh.clipx.ClipxApplication
 import com.godiegh.clipx.ClipxCoreViewModel
+import com.godiegh.clipx.saveNetworkIntent
 import com.godiegh.clipx.ui.theme.ClipxLiveBackground
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 
@@ -57,6 +58,22 @@ fun ClipxApp(viewModel: ClipxCoreViewModel) {
                 .addOnFailureListener { e ->
                     android.util.Log.d("ClipxQr", "scan failed: ${e.message}")
                 }
+        }
+    }
+    // Android's own "save network" screen, for joining like Wi-Fi settings does.
+    val networkModel = viewModel.networkGuidance
+    val saveNetwork =
+        rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            networkModel.systemSaveFinished(result.resultCode, result.data)
+        }
+    LaunchedEffect(networkModel.systemSave) {
+        networkModel.systemSave?.let { (ssid, passphrase) ->
+            networkModel.systemSaveStarted()
+            application.holdCore("wifi-save")
+            runCatching { saveNetwork.launch(saveNetworkIntent(ssid, passphrase)) }.onFailure {
+                Toast.makeText(context, "Could not open Android's Wi-Fi screen", Toast.LENGTH_SHORT)
+                    .show()
+            }
         }
     }
     val pickFiles =
@@ -296,6 +313,11 @@ fun ClipxApp(viewModel: ClipxCoreViewModel) {
                     }
                 }
             }
+
+            JoinDialogs(
+                model = networkModel,
+                onOpenVpnSettings = { networkModel.openVpnSettings(context) },
+            )
 
             selectedHistory?.let { item ->
                 HistoryActionsSheet(

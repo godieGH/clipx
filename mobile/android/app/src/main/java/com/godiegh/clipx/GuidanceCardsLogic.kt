@@ -91,8 +91,19 @@ internal fun vpnObserved(memory: VpnMemory, active: Boolean): VpnMemory = when {
     else -> VpnMemory()
 }
 
-internal fun vpnCard(memory: VpnMemory, active: Boolean, shareOpen: Boolean): CardState = when {
+internal fun vpnCard(
+    memory: VpnMemory,
+    active: Boolean,
+    shareOpen: Boolean,
+    joinedOnVpn: Boolean = false,
+): CardState = when {
     !memory.armed -> CardState(CardPhase.HIDDEN)
+    active && joinedOnVpn -> CardState(
+        CardPhase.ACTION,
+        "You joined the network, but your VPN may be blocking the connection. " +
+                "If your devices do not connect, turn the VPN off."
+    )
+
     active -> CardState(CardPhase.ACTION, "A VPN can stop Clipx from finding your other devices")
     memory.clicked && !shareOpen -> CardState(CardPhase.DONE, "The VPN is off.")
     else -> CardState(CardPhase.HIDDEN)

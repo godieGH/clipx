@@ -479,6 +479,30 @@ impl ActivationSupport {
     }
 }
 
+/// The band a Wi-Fi network is actually using.
+///
+/// This is an observation about a network that exists. It is not a
+/// preference: see [`HotspotBand`] for what a hotspot should be asked to use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum WifiBand {
+    Ghz24,
+    Ghz5,
+    Ghz6,
+}
+
+impl WifiBand {
+    /// The band of a channel frequency in MHz. Use the frequency, never the
+    /// channel number: channel numbers overlap between 5 and 6 GHz.
+    pub fn from_mhz(mhz: u32) -> Option<Self> {
+        match mhz {
+            2400..=2500 => Some(Self::Ghz24),
+            5150..=5895 => Some(Self::Ghz5),
+            5925..=7125 => Some(Self::Ghz6),
+            _ => None,
+        }
+    }
+}
+
 /// The network name and password needed to join a Wi-Fi network.
 ///
 /// These are the values encoded in the "scan to join" QR code.
@@ -488,6 +512,9 @@ pub struct JoinCredentials {
     pub ssid: String,
     /// The network password.
     pub passphrase: String,
+    /// The band the network really uses, if known. `None` means the joiner
+    /// must not force one.
+    pub band: Option<WifiBand>,
 }
 
 /// Opaque identifier of a nearby Wi-Fi Direct device found by discovery.

@@ -854,7 +854,11 @@ fn start_action(
             if ssid.trim().is_empty() {
                 return Err("Enter the network name.".to_string());
             }
-            ActivationRequest::JoinNetwork(JoinCredentials { ssid, passphrase })
+            ActivationRequest::JoinNetwork(JoinCredentials {
+                ssid,
+                passphrase,
+                band: None,
+            })
         }
         NetworkAction::StopGroup => unreachable!("handled above"),
     };

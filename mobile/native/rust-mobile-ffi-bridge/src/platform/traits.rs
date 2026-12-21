@@ -174,10 +174,19 @@ pub enum MobileActivationRequest {
     EnableWifi,
     StartHotspot,
     StartWifiDirectGroup,
-    JoinNetwork { ssid: String, passphrase: String },
+    JoinNetwork {
+        ssid: String,
+        passphrase: String,
+        /// The band the network really uses, if known.
+        band: Option<MobileWifiBand>,
+    },
     StartWifiDirectDiscovery,
-    ConnectWifiDirectPeer { peer_id: String },
-    AcceptWifiDirectRequest { request_id: String },
+    ConnectWifiDirectPeer {
+        peer_id: String,
+    },
+    AcceptWifiDirectRequest {
+        request_id: String,
+    },
 }
 
 /// Whether a request is possible at all.
@@ -210,6 +219,17 @@ pub struct MobileActivationSupport {
 pub struct MobileJoinCredentials {
     pub ssid: String,
     pub passphrase: String,
+    /// The band the network really uses, if known. `None`: do not force one.
+    pub band: Option<MobileWifiBand>,
+}
+
+/// The band a Wi-Fi network is actually using (an observation, not a
+/// preference).
+#[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MobileWifiBand {
+    Ghz24,
+    Ghz5,
+    Ghz6,
 }
 
 /// Why an activation did not happen.

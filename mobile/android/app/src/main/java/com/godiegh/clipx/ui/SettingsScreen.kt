@@ -2,6 +2,7 @@ package com.godiegh.clipx.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -23,6 +24,8 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
@@ -30,7 +33,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -38,10 +43,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.godiegh.clipx.JoinMode
+import com.godiegh.clipx.JoinModePrefs
+import com.godiegh.clipx.systemSaveSupported
 import com.godiegh.clipx.ui.theme.ClipxError
 import com.godiegh.clipx.ui.theme.LocalClipxPalette
 
@@ -125,6 +134,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                     "Connect without a router"
                 ) { SoonAction("Create") }
                 SettingRow("Join another network") { SoonAction("Join") }
+                JoinMethodRow()
                 SettingRow(title = "Enable p2p") {
                     SoonSwitch(true)
                 }
@@ -225,6 +235,56 @@ private fun SettingRow(
         }
         Spacer(Modifier.width(10.dp))
         trailing()
+    }
+}
+
+/** How a scanned network is joined. This one setting is real, the rest of the screen is not yet. */
+@Composable
+private fun JoinMethodRow() {
+    val context = LocalContext.current
+    var mode by remember { mutableStateOf(JoinModePrefs.get(context)) }
+    var open by remember { mutableStateOf(false) }
+    fun label(m: JoinMode) = when (m) {
+        JoinMode.ASK -> "Ask each time"
+        JoinMode.CLIPX -> "Join with ClipX"
+        JoinMode.ANDROID -> "Join with Android"
+    }
+    SettingRow(
+        "Join method",
+        if (systemSaveSupported()) "How a scanned Wi-Fi code is joined"
+        else "Android 11 or newer is needed for Join with Android",
+    ) {
+        Box {
+            Row(
+                modifier = Modifier.clickable { open = true },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    label(mode),
+                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                )
+                Icon(
+                    Icons.Filled.ExpandMore,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                JoinMode.values().forEach { m ->
+                    DropdownMenuItem(
+                        text = { Text(label(m)) },
+                        onClick = {
+                            JoinModePrefs.set(context, m)
+                            mode = m
+                            open = false
+                        },
+                    )
+                }
+            }
+        }
     }
 }
 
