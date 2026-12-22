@@ -30,12 +30,12 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 /**
- * Wi-Fi Direct is used ONLY as an extra network link. It never carries ClipX
+ * Wi-Fi Direct is used ONLY as an extra network link. It never carries Clipx
  * traffic itself and never tells core about peers: once the P2P group exists,
  * core's normal UDP discovery + WebSocket transport run over it unchanged.
  *
  * Flow: advertise a DNS-SD service carrying our fingerprint, discover others,
- * and for each ClipX peer found, the device with the higher fingerprint hosts
+ * and for each Clipx peer found, the device with the higher fingerprint hosts
  * a group while the other joins it. Group name/passphrase are derived from
  * both fingerprints, so joining needs no user prompt (API 29+).
  */

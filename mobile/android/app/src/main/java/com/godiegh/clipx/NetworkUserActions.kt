@@ -35,7 +35,7 @@ internal sealed interface UserActionResult {
 /**
  * Hands user-mediated steps to [NetworkUserActionActivity] and waits for the
  * outcome. Android only lets an app with a visible window start these
- * screens, so a request made while ClipX is not on screen is refused with a
+ * screens, so a request made while Clipx is not on screen is refused with a
  * clear message instead of failing silently.
  */
 internal object NetworkUserActionBroker {
@@ -53,7 +53,7 @@ internal object NetworkUserActionBroker {
         val app = context.applicationContext as? ClipxApplication
         if (app == null || !app.isActivityVisible) {
             return UserActionResult.Unavailable(
-                "Open ClipX so Android can ask you, then try again.",
+                "Open Clipx so Android can ask you, then try again.",
             )
         }
         return suspendCancellableCoroutine { continuation ->

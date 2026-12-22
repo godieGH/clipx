@@ -68,10 +68,10 @@ internal fun describeFastGroupFailure(reason: Int): String = when (reason) {
 /**
  * What the user needs to know before joining a network by code. Android asks
  * for a confirmation of its own that an app cannot skip or change, and the
- * connection belongs to ClipX alone, so the Wi-Fi icon does not change.
+ * connection belongs to Clipx alone, so the Wi-Fi icon does not change.
  */
 internal fun joinNotice(): String =
-    "Android will ask you to confirm. Tap Connect. ClipX keeps this connection to itself."
+    "Android will ask you to confirm. Tap Connect. Clipx keeps this connection to itself."
 
 /** Shown when a join did not happen. */
 internal fun joinFailureMessage(): String =

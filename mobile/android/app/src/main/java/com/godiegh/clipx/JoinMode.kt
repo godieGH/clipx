@@ -13,7 +13,7 @@ import androidx.core.content.edit
  * How this phone joins a network it scanned.
  *
  *  - [ASK]: ask each time.
- *  - [CLIPX]: ClipX joins it itself, for ClipX only.
+ *  - [CLIPX]: Clipx joins it itself, for Clipx only.
  *  - [ANDROID]: hand it to Android's own "save network" screen, so the phone
  *    joins like it does from Wi-Fi settings.
  */
@@ -34,7 +34,7 @@ object JoinModePrefs {
     }
 }
 
-/** Android's own save screen needs Android 11. Older phones always join with ClipX. */
+/** Android's own save screen needs Android 11. Older phones always join with Clipx. */
 internal fun systemSaveSupported(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
 
 /**

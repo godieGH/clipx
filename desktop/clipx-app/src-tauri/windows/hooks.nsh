@@ -2,8 +2,8 @@
 ;
 ; The installer shows a components page (MUI_PAGE_COMPONENTS, added to the
 ; template, see "; CLIPX:" markers in windows\installer.nsi):
-;   - ClipX app and core  required (read-only, always selected)
-;   - Send with ClipX     optional, selected by default
+;   - Clipx app and core  required (read-only, always selected)
+;   - Send with Clipx     optional, selected by default
 ;   - clipx command line  optional, NOT selected by default
 ;
 ; The template still copies every externalBin in one loop, so an unselected
@@ -13,7 +13,7 @@
 ;
 ; Silent installs (/S, and the updater's /P) use those remembered choices, or
 ; the defaults above on a first install. Optional overrides:
-;   /NOSEND   do not install Send with ClipX
+;   /NOSEND   do not install Send with Clipx
 ;   /CLI      install the clipx command-line tool
 ;
 ; CLI: clipx.exe stays in $INSTDIR. Only $INSTDIR\cli (holding the clipx.cmd
@@ -59,16 +59,16 @@ Var ClipxCli
 
   ; Empty on purpose: these sections only carry the checkbox, the work is done
   ; in ClipxApplyComponents.
-  Section "Send with ClipX (Explorer right-click)" SecClipxSend
+  Section "Send with Clipx (Explorer right-click)" SecClipxSend
   SectionEnd
 
   Section /o "clipx command-line tool" SecClipxCli
   SectionEnd
 
   !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
-    !insertmacro MUI_DESCRIPTION_TEXT ${SecClipxMain} "The ClipX app and its background service. Always installed."
-    !insertmacro MUI_DESCRIPTION_TEXT ${SecClipxSend} "Adds $\"Send with ClipX$\" to the Explorer right-click menu (installs clipx-send.exe)."
-    !insertmacro MUI_DESCRIPTION_TEXT ${SecClipxCli} "Installs the clipx command and adds it to your PATH. Only clipx is exposed; the other ClipX programs stay off PATH."
+    !insertmacro MUI_DESCRIPTION_TEXT ${SecClipxMain} "The Clipx app and its background service. Always installed."
+    !insertmacro MUI_DESCRIPTION_TEXT ${SecClipxSend} "Adds $\"Send with Clipx$\" to the Explorer right-click menu (installs clipx-send.exe)."
+    !insertmacro MUI_DESCRIPTION_TEXT ${SecClipxCli} "Installs the clipx command and adds it to your PATH. Only clipx is exposed; the other Clipx programs stay off PATH."
   !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
   ; Called from .onInit: lock the required section, then preselect the optional
@@ -116,9 +116,9 @@ Var ClipxCli
     SectionGetFlags ${SecClipxCli} $0
     IntOp $ClipxCli $0 & ${SF_SELECTED}
 
-    ; ---- Send with ClipX ----
+    ; ---- Send with Clipx ----
     ${If} $ClipxSend = 1
-      WriteRegStr HKCU "Software\Classes\*\shell\ClipX" "" "Send with ClipX"
+      WriteRegStr HKCU "Software\Classes\*\shell\ClipX" "" "Send with Clipx"
       WriteRegStr HKCU "Software\Classes\*\shell\ClipX" "Icon" "$INSTDIR\clipx-app.exe,0"
       WriteRegStr HKCU "Software\Classes\*\shell\ClipX\command" "" '"$INSTDIR\clipx-send.exe" "%1"'
     ${Else}

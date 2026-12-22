@@ -602,7 +602,7 @@ private fun GuidancePanel(
 
 /**
  * The code other devices scan to join the shared network. Drawn like the
- * desktop one: rounded, framed on light themes, with the ClipX mark over the
+ * desktop one: rounded, framed on light themes, with the Clipx mark over the
  * middle (the code's error correction covers it).
  */
 @Composable
@@ -1160,21 +1160,21 @@ private val discoveryGuideSteps = listOf(
     ),
     DiscoveryGuideStep(
         number = 2,
-        title = "Keep ClipX running",
+        title = "Keep Clipx running",
         summary = "Discovery happens automatically. There is no Scan button.",
-        details = "ClipX automatically announces its presence and listens for other ClipX devices. Keep ClipX running on both devices while you wait for them to discover each other."
+        details = "Clipx automatically announces its presence and listens for other Clipx devices. Keep Clipx running on both devices while you wait for them to discover each other."
     ),
     DiscoveryGuideStep(
         number = 3,
         title = "Devices discover each other",
         summary = "Reachable devices are detected automatically.",
-        details = "When this phone receives an announcement from another ClipX device, the core identifies it and records it as an available device."
+        details = "When this phone receives an announcement from another Clipx device, the core identifies it and records it as an available device."
     ),
     DiscoveryGuideStep(
         number = 4,
         title = "The list updates automatically",
         summary = "The discovered device appears under Available Devices.",
-        details = "When the available-device list changes, ClipX notifies the app. The app fetches the latest list and displays the device. You don't need to scan or manually refresh."
+        details = "When the available-device list changes, Clipx notifies the app. The app fetches the latest list and displays the device. You don't need to scan or manually refresh."
     ),
     DiscoveryGuideStep(
         number = 5,
@@ -1186,7 +1186,7 @@ private val discoveryGuideSteps = listOf(
         number = 6,
         title = "Availability stays up to date",
         summary = "Devices can disappear and return automatically.",
-        details = "If a device stops announcing its presence for long enough, ClipX treats it as unavailable and removes it from the nearby list. When it becomes reachable and announces itself again, it will appear in the list."
+        details = "If a device stops announcing its presence for long enough, Clipx treats it as unavailable and removes it from the nearby list. When it becomes reachable and announces itself again, it will appear in the list."
     ),
 )
 
@@ -1227,7 +1227,7 @@ fun CantSeeDeviceScreen(onBack: () -> Unit) {
                         Spacer(Modifier.height(8.dp))
 
                         Text(
-                            text = "ClipX continuously discovers other running ClipX devices on your local network. You don't need to start a scan.",
+                            text = "Clipx continuously discovers other running Clipx devices on your local network. You don't need to start a scan.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = palette.mutedText,
                         )
@@ -1235,7 +1235,7 @@ fun CantSeeDeviceScreen(onBack: () -> Unit) {
                         Spacer(Modifier.height(12.dp))
 
                         Text(
-                            text = "Make sure both devices are connected to the same Wi-Fi network and keep ClipX running. Follow the steps below to understand what happens next.",
+                            text = "Make sure both devices are connected to the same Wi-Fi network and keep Clipx running. Follow the steps below to understand what happens next.",
                             style = MaterialTheme.typography.bodySmall,
                             color = palette.mutedText,
                         )
@@ -1522,7 +1522,7 @@ private fun ExperimentalWifiDirectCard(
                 Spacer(Modifier.height(12.dp))
 
                 Text(
-                    text = "Some ClipX builds also support an experimental Wi-Fi Direct link. You can try it as an alternative when normal local-network connectivity is unavailable. However, support and reliability can vary between devices.",
+                    text = "Some Clipx builds also support an experimental Wi-Fi Direct link. You can try it as an alternative when normal local-network connectivity is unavailable. However, support and reliability can vary between devices.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = mutedText,
                 )
@@ -1626,7 +1626,7 @@ fun SendScreen(
                             )
                             Spacer(Modifier.width(12.dp))
                             Text(
-                                "Auto send when ClipX opens",
+                                "Auto send when Clipx opens",
                                 modifier = Modifier.weight(1f),
                                 style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.onSurface
@@ -1643,7 +1643,7 @@ fun SendScreen(
                             )
                         }
                         Text(
-                            "Sends your copied text when you open ClipX.",
+                            "Sends your copied text when you open Clipx.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(top = 6.dp),
@@ -1689,7 +1689,7 @@ fun SendScreen(
                             )
                         }
                         Text(
-                            "Copy something in any app, then tap the ClipX button to send it. " +
+                            "Copy something in any app, then tap the Clipx button to send it. " +
                                     "Clipx only reads the clipboard when you tap.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -2233,7 +2233,7 @@ fun DiagnosticsScreen(
             )
             Spacer(Modifier.height(5.dp))
             Text(
-                "This in-memory feed keeps up to 250 recent ClipX core/bridge events while the app process is running. It is not the full Android system log. Review entries before sharing them.",
+                "This in-memory feed keeps up to 250 recent Clipx core/bridge events while the app process is running. It is not the full Android system log. Review entries before sharing them.",
                 style = MaterialTheme.typography.bodySmall,
                 color = palette.mutedText
             )
@@ -2247,7 +2247,7 @@ fun DiagnosticsScreen(
         ) {
             if (logs.isEmpty()) item {
                 Text(
-                    "Waiting for ClipX events…",
+                    "Waiting for Clipx events…",
                     style = MaterialTheme.typography.bodyMedium,
                     color = palette.mutedText,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 16.dp)
@@ -2720,7 +2720,7 @@ fun JoinDialogs(model: NetworkGuidanceModel, onOpenVpnSettings: () -> Unit) {
             },
             dismissButton = {
                 TextButton(onClick = { model.chooseJoin(JoinMode.CLIPX, rememberChoice) }) {
-                    Text("Join with ClipX")
+                    Text("Join with Clipx")
                 }
             },
         )

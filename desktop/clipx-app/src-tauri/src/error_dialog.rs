@@ -4,7 +4,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     MessageBoxW, MB_ICONERROR, MB_ICONWARNING, MB_OK,
 };
 
-/// Tells the user that the running core is not the same ClipX version as the
+/// Tells the user that the running core is not the same Clipx version as the
 /// app. Only a heads-up; call it from its own thread so startup is not held up.
 #[cfg(windows)]
 pub fn show_core_version_mismatch(message: &str) {
@@ -13,7 +13,7 @@ pub fn show_core_version_mismatch(message: &str) {
         .chain(std::iter::once(0))
         .collect();
 
-    let title: Vec<u16> = std::ffi::OsStr::new("ClipX")
+    let title: Vec<u16> = std::ffi::OsStr::new("Clipx")
         .encode_wide()
         .chain(std::iter::once(0))
         .collect();
@@ -37,7 +37,7 @@ pub fn show_core_error(error: impl Display) {
         .chain(std::iter::once(0))
         .collect();
 
-    let title: Vec<u16> = std::ffi::OsStr::new("ClipX")
+    let title: Vec<u16> = std::ffi::OsStr::new("Clipx")
         .encode_wide()
         .chain(std::iter::once(0))
         .collect();

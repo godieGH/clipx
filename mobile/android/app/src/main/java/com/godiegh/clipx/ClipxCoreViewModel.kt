@@ -181,7 +181,7 @@ class ClipxCoreViewModel(
 
     fun refreshDiagnosticLogs() {
         diagnosticLogs = runCatching { recentLogEntries() }
-            .getOrElse { error -> listOf("[error] Unable to read ClipX diagnostics: ${error.message ?: "unknown error"}") }
+            .getOrElse { error -> listOf("[error] Unable to read Clipx diagnostics: ${error.message ?: "unknown error"}") }
     }
 
     fun clearDiagnosticLogs() {
@@ -967,7 +967,7 @@ class ClipxCoreViewModel(
         when (row.state) {
             "requesting", "receiving", "sending" -> {
                 if (!row.canPause) {
-                    emitMessage("${row.deviceName.ifBlank { "That device" }} runs an older ClipX that can't pause or resume transfers. You can still cancel.")
+                    emitMessage("${row.deviceName.ifBlank { "That device" }} runs an older Clipx that can't pause or resume transfers. You can still cancel.")
                     return
                 }
                 runTransferAction("Could not pause transfer") {

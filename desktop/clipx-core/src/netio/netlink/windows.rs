@@ -589,7 +589,7 @@ fn classify_kind(if_type: u32, description_lower: &str) -> LinkKind {
         return LinkKind::Tunnel;
     }
     // Hyper-V, VMware and friends present themselves as Ethernet. Reporting
-    // them as Ethernet would make ClipX treat the host's virtual switch as
+    // them as Ethernet would make Clipx treat the host's virtual switch as
     // a real LAN.
     if VIRTUAL_WORDS.iter().any(|w| description_lower.contains(w)) {
         return LinkKind::Other;
@@ -1167,7 +1167,7 @@ fn set_wifi_radios(only: Option<&str>, target: RadioState) -> Result<Vec<Agile<R
         .ctx("asking Windows for radio control")?;
     if access != RadioAccessStatus::Allowed {
         return Err(Error::new(
-            "Windows did not allow ClipX to control the Wi-Fi radio; allow it in Settings > Privacy > Radios",
+            "Windows did not allow Clipx to control the Wi-Fi radio; allow it in Settings > Privacy > Radios",
         ));
     }
     let radios = Radio::GetRadiosAsync()
@@ -1226,12 +1226,12 @@ struct HotspotStart {
     /// `false` if the hotspot was already on.
     started: bool,
     /// Asking for 5 GHz changes the band Windows saves for its hotspot. This
-    /// is the band that was saved before, to put back when ClipX stops the
+    /// is the band that was saved before, to put back when Clipx stops the
     /// hotspot. `None` when nothing was changed.
     restore_band: Option<TetheringWiFiBand>,
 }
 
-/// A hotspot ClipX started, and what to undo when it stops.
+/// A hotspot Clipx started, and what to undo when it stops.
 struct HotspotHold {
     manager: Agile<NetworkOperatorTetheringManager>,
     restore_band: Option<TetheringWiFiBand>,
@@ -1505,7 +1505,7 @@ fn first_wifi_adapter() -> Result<WiFiAdapter, Error> {
         .ctx("asking Windows for Wi-Fi access")?;
     if access != WiFiAccessStatus::Allowed {
         return Err(Error::new(
-            "Windows did not allow ClipX to use Wi-Fi; allow it in Settings > Privacy > Location",
+            "Windows did not allow Clipx to use Wi-Fi; allow it in Settings > Privacy > Location",
         ));
     }
     let adapters = WiFiAdapter::FindAllAdaptersAsync()
@@ -2046,9 +2046,9 @@ impl WindowsLinkProvider {
     // According to activation (policy section 13, and the NoReadyLink startup case)
     // is to get a link when there is none. Turning something off/on does the opposite,
     // and it conflicts with the rules:
-    // ClipX should never disturb the user's normal connectivity. Turning off Wi-Fi or
-    // disconnecting would cut the user's Internet, and possibly the connection ClipX is using.
-    // The one legitimate "off" is undoing something ClipX turned on, and deactivate already
+    // Clipx should never disturb the user's normal connectivity. Turning off Wi-Fi or
+    // disconnecting would cut the user's Internet, and possibly the connection Clipx is using.
+    // The one legitimate "off" is undoing something Clipx turned on, and deactivate already
     // does that, including for EnableWifi radios.
     // By those above this makes these methods more off the rule so they are not to be added to
     // ActivationRequest
@@ -2134,7 +2134,7 @@ impl WindowsLinkProvider {
     /// control panel.
     ///
     /// This runs `netsh`, which **requires administrator rights**. A normal
-    /// ClipX process gets an error that says so. Disabling an adapter
+    /// Clipx process gets an error that says so. Disabling an adapter
     /// removes it from use entirely, so only call this from an explicit
     /// user action.
     ///
@@ -2166,7 +2166,7 @@ impl WindowsLinkProvider {
                 String::from_utf8_lossy(&output.stderr)
             );
             Err(Error::new(format!(
-                "could not {} `{name}`: {}. Changing an adapter's state normally requires running ClipX as administrator",
+                "could not {} `{name}`: {}. Changing an adapter's state normally requires running Clipx as administrator",
                 if enabled { "enable" } else { "disable" },
                 text.trim()
             )))
@@ -2469,7 +2469,7 @@ impl NetworkLinkProvider for WindowsLinkProvider {
     /// | Request | Behavior | `credentials` | `changed_system` is `false` when |
     /// |---|---|---|---|
     /// | `EnableWifi` | Turns on every Wi-Fi radio that is off | `None` | all radios were already on |
-    /// | `StartHotspot` | Starts Windows' mobile hotspot on the current default connection. With `HotspotBand::FiveGhz` it first saves 5 GHz as the hotspot band (put back when ClipX stops it), and fails rather than use another band | the hotspot's SSID and password, `None` if unreadable | the hotspot was already on |
+    /// | `StartHotspot` | Starts Windows' mobile hotspot on the current default connection. With `HotspotBand::FiveGhz` it first saves 5 GHz as the hotspot band (put back when Clipx stops it), and fails rather than use another band | the hotspot's SSID and password, `None` if unreadable | the hotspot was already on |
     /// | `StartWifiDirectGroup` | Starts a legacy access point with a random SSID (`DIRECT-cw-xxxxxxxx`) and a random 20-character password. Waits up to 5 seconds for it to start | the generated pair | never |
     /// | `JoinNetwork` | Connects the first Wi-Fi adapter to the given network, with manual reconnection so it does not rejoin on every start | `None` | already connected to that SSID |
     /// | `StartWifiDirectDiscovery` | Advertises this PC, listens for requests, and rescans nearby devices every `p2p_scan_interval` | `None` | never |

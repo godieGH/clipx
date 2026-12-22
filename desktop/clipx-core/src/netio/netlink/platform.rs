@@ -2,7 +2,7 @@
 //!
 //! This module defines the interfaces through which Netlink uses the
 //! networking facilities of each operating system. It translates
-//! OS-specific networking APIs into ClipX's cross-platform link model.
+//! OS-specific networking APIs into Clipx's cross-platform link model.
 //!
 //! The platform layer is responsible for:
 //!

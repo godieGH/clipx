@@ -354,7 +354,7 @@ message ShutdownResponse {}
 // ---- Network guidance (the Core Controller) --------------------------------
 // The Controller observes the local network and discovery and reports FACTS:
 // whether Wi-Fi is on, how turning it on went, whether there is a usable
-// network, whether anyone was heard on it, and the network ClipX shares. It
+// network, whether anyone was heard on it, and the network Clipx shares. It
 // says nothing about how a screen should look: each UI turns the facts into
 // whatever it shows. The event only says "the guidance changed, fetch it": the
 // snapshot (which carries the shared network's password) is returned only to
@@ -388,7 +388,7 @@ message NetworkGuidanceResponse {
   // Why the last action did not work, or empty.
   string last_error = 7;
   reserved 8, 12;
-  // The network ClipX shares, for as long as it does. Empty otherwise.
+  // The network Clipx shares, for as long as it does. Empty otherwise.
   string hosted_ssid = 9;
   string hosted_passphrase = 10;
   bool group_exists = 11;

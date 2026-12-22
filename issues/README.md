@@ -1,6 +1,6 @@
 # Issues and "what happens?" scenarios
 
-Developer-facing bug log for ClipX, plus a list of situations worth trying on real devices. Everything here is plain markdown that lives in git, and one small tool (`issues.py`) keeps it tidy.
+Developer-facing bug log for Clipx, plus a list of situations worth trying on real devices. Everything here is plain markdown that lives in git, and one small tool (`issues.py`) keeps it tidy.
 
 | I want to... | Go to |
 |---|---|
@@ -13,7 +13,7 @@ Developer-facing bug log for ClipX, plus a list of situations worth trying on re
 
 ## Why this exists
 
-The ClipX repository is private on GitHub. Public GitHub issues are meant for users of the app; this folder is for developers. The two streams are kept apart on purpose: developers are close to the obvious problems and fix them quickly, while users find experience-driven ones that need real use to show up. Every issue here is a candidate for the next milestone.
+The Clipx repository is private on GitHub. Public GitHub issues are meant for users of the app; this folder is for developers. The two streams are kept apart on purpose: developers are close to the obvious problems and fix them quickly, while users find experience-driven ones that need real use to show up. Every issue here is a candidate for the next milestone.
 
 Fixed issues are never deleted. They are marked `fixed`, so this folder doubles as history.
 

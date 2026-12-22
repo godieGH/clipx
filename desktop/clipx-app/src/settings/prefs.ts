@@ -67,6 +67,6 @@ export function initAppearance(isMainWindow: boolean) {
   paintAccent(prefs.accent);
   listen<string>("accent-changed", (e) => paintAccent(e.payload)).catch(() => {});
   if (isMainWindow) {
-    applyTheme(prefs.theme).catch((e) => console.debug("ClipX: theme", e));
+    applyTheme(prefs.theme).catch((e) => console.debug("Clipx: theme", e));
   }
 }

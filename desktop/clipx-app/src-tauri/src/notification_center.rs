@@ -232,7 +232,7 @@ impl NotificationCenter {
         match show_center(&self.app) {
             Ok(()) => self.auto_opened.store(true, Ordering::Release),
             Err(error) => {
-                eprintln!("ClipX: could not show the notification center: {error}");
+                eprintln!("Clipx: could not show the notification center: {error}");
             }
         }
     }
@@ -345,7 +345,7 @@ pub fn show_center(app: &AppHandle) -> tauri::Result<()> {
         .build()?;
     #[cfg(windows)]
     if let Err(error) = crate::configure_windows_context_menu(&window) {
-        eprintln!("ClipX: could not set up the notification window's context menu: {error}");
+        eprintln!("Clipx: could not set up the notification window's context menu: {error}");
     }
     place_bottom_right(&window);
     window.show()?;

@@ -110,7 +110,7 @@ internal fun vpnCard(
 }
 
 /**
- * Whether a network ClipX is sharing is the fast 5 GHz one. That network is a
+ * Whether a network Clipx is sharing is the fast 5 GHz one. That network is a
  * Wi-Fi Direct group, and Wi-Fi Direct groups are always named `DIRECT-…`,
  * while a hotspot's name is Android's choice and never starts that way.
  */
@@ -118,10 +118,10 @@ internal fun isFastNetwork(ssid: String): Boolean = ssid.startsWith("DIRECT-")
 
 /** What the share card says, by what is happening. */
 internal fun shareHint(sharing: Boolean, expanded: Boolean, ssid: String): String = when {
-    !sharing -> "Create a live network and share it with other ClipX devices"
+    !sharing -> "Create a live network and share it with other Clipx devices"
     expanded && isFastNetwork(ssid) ->
         "5 GHz network is on. Scan this QR code from the other device to join it"
 
-    expanded -> "Scan this QR code from the other ClipX device to join this network"
+    expanded -> "Scan this QR code from the other Clipx device to join this network"
     else -> "Share the available network for other devices to connect"
 }
