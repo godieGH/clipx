@@ -22,6 +22,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.godiegh.clipx.AndroidClipboardPlatform
 import com.godiegh.clipx.ClipType
 import com.godiegh.clipx.ClipxApplication
@@ -44,6 +47,8 @@ fun ClipxApp(viewModel: ClipxCoreViewModel) {
     var selectedHistory by remember { mutableStateOf<ClipxHistoryItem?>(null) }
     var searchHistory by remember { mutableStateOf(false) }
     var forgetDeviceId by remember { mutableStateOf<String?>(null) }
+    // Set when Settings was opened to point at the P2P switch; back returns there.
+    var p2pSettingsFrom by remember { mutableStateOf<AppRoute?>(null) }
     val context = LocalContext.current
     val application = context.applicationContext as ClipxApplication
     val clipxSheetController = application.sheetController
@@ -98,6 +103,18 @@ fun ClipxApp(viewModel: ClipxCoreViewModel) {
         else viewModel.stopActiveScan()
     }
 
+    // Wi-Fi Direct runs only while Nearby Devices is on screen.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var p2pRetry by remember { mutableStateOf(0) }
+    val wifiRadio = networkModel.guidance?.wifiRadio
+    LaunchedEffect(route, wifiRadio, p2pRetry, lifecycleOwner) {
+        if (route == AppRoute.PAIR_NEW) {
+            lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                networkModel.searchNearby()
+            }
+        }
+    }
+
     LaunchedEffect(route) {
         // Transfers that started before this screen existed (a restarted app).
         if (route == AppRoute.TRANSFERS) viewModel.refreshTransfers()
@@ -148,7 +165,10 @@ fun ClipxApp(viewModel: ClipxCoreViewModel) {
                                 onOpenDiagnostics = { route = AppRoute.DIAGNOSTICS },
                                 activeTransfers = viewModel.activeTransferCount,
                                 onOpenTransfers = { route = AppRoute.TRANSFERS },
-                                onOpenSettings = { route = AppRoute.SETTINGS },
+                                onOpenSettings = {
+                                    p2pSettingsFrom = null
+                                    route = AppRoute.SETTINGS
+                                },
                                 onOpenSync = {
                                     viewModel.clearSyncClipboardItem()
                                     route = AppRoute.SYNC
@@ -203,6 +223,12 @@ fun ClipxApp(viewModel: ClipxCoreViewModel) {
                                 onPair = viewModel::pair,
                                 onCantSeeDevice = { route = AppRoute.CANT_SEE_DEVICE },
                                 onScanQrCode = scanWifiQr,
+                                guidance = networkModel.guidance,
+                                onRetryNearby = { p2pRetry++ },
+                                onOpenP2pSettings = {
+                                    p2pSettingsFrom = AppRoute.PAIR_NEW
+                                    route = AppRoute.SETTINGS
+                                },
                             )
 
                             AppRoute.THIS_DEVICE -> ThisDeviceScreen(
@@ -254,9 +280,13 @@ fun ClipxApp(viewModel: ClipxCoreViewModel) {
                                 onClearTargets = viewModel::clearSendTargets,
                             )
 
-                            AppRoute.CANT_SEE_DEVICE -> CantSeeDeviceScreen(onBack = {
-                                route = AppRoute.PAIR_NEW
-                            })
+                            AppRoute.CANT_SEE_DEVICE -> HelpScreen(
+                                onBack = { route = AppRoute.PAIR_NEW },
+                                onOpenP2pSettings = {
+                                    p2pSettingsFrom = AppRoute.CANT_SEE_DEVICE
+                                    route = AppRoute.SETTINGS
+                                },
+                            )
 
                             AppRoute.TRANSFERS -> TransfersScreen(
                                 transfers = viewModel.transfers.values.toList(),
@@ -308,7 +338,12 @@ fun ClipxApp(viewModel: ClipxCoreViewModel) {
                                 },
                             )
 
-                            AppRoute.SETTINGS -> SettingsScreen(onBack = ::openDevices)
+                            AppRoute.SETTINGS -> SettingsScreen(
+                                onBack = {
+                                    p2pSettingsFrom?.let { route = it } ?: openDevices()
+                                },
+                                highlightP2p = p2pSettingsFrom != null,
+                            )
                         }
                     }
                 }

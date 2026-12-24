@@ -22,13 +22,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 
-/**
- * The old automatic Wi-Fi Direct link is switched off. Joining and sharing a
- * network now go through the network provider, and two mechanisms must not
- * manage the same Wi-Fi connection. The class stays for the real P2P feature.
- */
-private const val LEGACY_WIFI_DIRECT_LINK_ENABLED = false
-
 class ClipxCoreForegroundService : Service() {
     companion object {
         private const val CHANNEL_ID = "clipx_core"
@@ -250,7 +243,6 @@ class ClipxCoreForegroundService : Service() {
     private var listening = false
     private var coreStarted = false
     private var cleanedUp = false
-    private var wifiDirect: WifiDirectLink? = null
 
     private var floatingButton: FloatingClipButtonController? = null
 
@@ -346,8 +338,6 @@ class ClipxCoreForegroundService : Service() {
         syncFloatingButton()
 
         if (coreStarted) {
-            // Re-entry (e.g. after Wi-Fi Direct permission was just granted).
-            wifiDirect?.start()
             return START_STICKY
         }
         coreStarted = true
@@ -368,20 +358,8 @@ class ClipxCoreForegroundService : Service() {
             // ready so that clipboard changes made in another app are not lost.
             val app = application as ClipxApplication
             app.setBridgeService(bridgeService)
-            if (LEGACY_WIFI_DIRECT_LINK_ENABLED) {
-                runCatching { bridgeService.getIdentity() }.onSuccess { id ->
-                    wifiDirect = WifiDirectLink(
-                        applicationContext, id.fingerprint, id.name, id.wsPort.toInt(),
-                        hasPeers = {
-                            runCatching {
-                                bridgeService.getAvailableDevices().isNotEmpty() ||
-                                        bridgeService.getPairedDevices()
-                                            .any { it.connection != "unavailable" }
-                            }.getOrDefault(true)
-                        },
-                    ).also { it.start() }
-                }
-            }
+            runCatching { bridgeService.getIdentity() }
+                .onSuccess { networkPlatform.p2pFingerprint = it.fingerprint }
             if (app.isActivityVisible && AndroidClipboardPlatform.isAutoSyncOnResumeEnabled(this@ClipxCoreForegroundService)) {
                 clipboardPlatform.checkClipboardNow()
             }
@@ -423,8 +401,6 @@ class ClipxCoreForegroundService : Service() {
     private fun stopCoreAndSelf(wait: Boolean = false) {
         if (cleanedUp) return
         cleanedUp = true
-        wifiDirect?.stop()
-        wifiDirect = null
         if (listening) {
             clipboardPlatform.stopListening()
             listening = false

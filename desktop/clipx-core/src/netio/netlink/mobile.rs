@@ -111,6 +111,16 @@ pub trait MobileNetwork: Send + Sync {
         WifiRadioState::Unknown
     }
 
+    /// See [`NetworkLinkProvider::activation_alive`].
+    fn activation_alive(&self, _handle: &str) -> Option<bool> {
+        None
+    }
+
+    /// See [`NetworkLinkProvider::disconnect_wifi_direct`].
+    fn disconnect_wifi_direct(&self) -> Result<(), PlatformNetworkError> {
+        Err(PlatformNetworkError::unsupported("Wi-Fi Direct disconnect"))
+    }
+
     /// Binds the socket with file descriptor `fd` to the link `link_id`.
     ///
     /// The descriptor belongs to the core. Do not close it. Return an error
@@ -216,6 +226,15 @@ impl NetworkLinkProvider for MobileLinkProvider {
 
     async fn wifi_radio_state(&self) -> WifiRadioState {
         self.native.wifi_radio_state()
+    }
+
+    async fn activation_alive(&self, handle: &str) -> Option<bool> {
+        self.native.activation_alive(handle)
+    }
+
+    async fn disconnect_wifi_direct(&self) -> Result<(), PlatformNetworkError> {
+        let native = self.native.clone();
+        blocking(move || native.disconnect_wifi_direct()).await
     }
 
     async fn activate(

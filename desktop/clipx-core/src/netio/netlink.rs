@@ -957,6 +957,12 @@ impl NetworkLinkManager {
         self.inner.provider.activation_alive(handle).await
     }
 
+    /// Leaves the Wi-Fi Direct group formed with nearby devices. A group this
+    /// device hosts for others to join by password is not affected.
+    pub async fn disconnect_wifi_direct(&self) -> Result<(), NetlinkError> {
+        Ok(self.inner.provider.disconnect_wifi_direct().await?)
+    }
+
     /// Describes what `request` needs right now: supported or not, and
     /// whether it needs a permission or the user's involvement first.
     ///

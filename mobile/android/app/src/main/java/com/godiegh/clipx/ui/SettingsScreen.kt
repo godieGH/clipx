@@ -1,5 +1,10 @@
 package com.godiegh.clipx.ui
 
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.graphics.Color
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -35,6 +40,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,14 +54,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.godiegh.clipx.ClipxApplication
 import com.godiegh.clipx.JoinMode
 import com.godiegh.clipx.JoinModePrefs
+import com.godiegh.clipx.P2pPrefs
 import com.godiegh.clipx.systemSaveSupported
 import com.godiegh.clipx.ui.theme.ClipxError
 import com.godiegh.clipx.ui.theme.LocalClipxPalette
+import kotlinx.coroutines.launch
 
 @Composable
-fun SettingsScreen(onBack: () -> Unit) {
+fun SettingsScreen(onBack: () -> Unit, highlightP2p: Boolean = false) {
     val scroll = rememberScrollState()
     val isScrolled by remember { derivedStateOf { scroll.value > 0 } }
     Column(Modifier.fillMaxSize()) {
@@ -116,8 +125,13 @@ fun SettingsScreen(onBack: () -> Unit) {
                 SettingRow("Detect links") { SoonSwitch(true) }
             }
             SettingsSection("Transfers") {
-                SettingRow("Download location", first = true) { SoonValue("Downloads/Clipx") }
-                SettingRow("Wi-Fi only", "No file transfers on mobile data") { SoonSwitch(true) }
+                SettingRow("Download location", "Received files are saved here", first = true) {
+                    Text(
+                        "Downloads/Clipx",
+                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
                 SettingRow("Keep file offers for") { SoonValue("24 hours", dropdown = true) }
                 SettingRow("Simultaneous transfers", "The rest wait in a queue") {
                     SoonValue("5", dropdown = true)
@@ -135,18 +149,14 @@ fun SettingsScreen(onBack: () -> Unit) {
                 ) { SoonAction("Create") }
                 SettingRow("Join another network") { SoonAction("Join") }
                 JoinMethodRow()
-                SettingRow(title = "Enable p2p") {
-                    SoonSwitch(true)
-                }
+                P2pRow(highlightP2p)
             }
             SettingsSection("Privacy & Security") {
                 SettingRow(
-                    "Require screen lock",
-                    "Fingerprint, face or PIN",
-                    first = true
-                ) { SoonSwitch(false) }
-                SettingRow("Hide in recent apps", "Also blocks screenshots") { SoonSwitch(false) }
-                SettingRow("Reset device identity", "All devices will need to pair again") {
+                    "Reset device identity",
+                    "All devices will need to pair again",
+                    first = true,
+                ) {
                     SoonAction("Reset", critical = true)
                 }
                 SettingRow("Forget all devices", "Removes every trusted device") {
@@ -238,7 +248,57 @@ private fun SettingRow(
     }
 }
 
-/** How a scanned network is joined. This one setting is real, the rest of the screen is not yet. */
+/** Real setting: turning it off stops the search and leaves the group. */
+@Composable
+private fun P2pRow(highlight: Boolean) {
+    val requester = remember { BringIntoViewRequester() }
+    var lit by remember { mutableStateOf(highlight) }
+    LaunchedEffect(Unit) {
+        if (highlight) {
+            // Let the screen lay out before scrolling to the row.
+            delay(300)
+            requester.bringIntoView()
+            delay(2_500)
+            lit = false
+        }
+    }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var enabled by remember { mutableStateOf(P2pPrefs.isEnabled(context)) }
+    Box(
+        Modifier
+            .bringIntoViewRequester(requester)
+            .background(
+                if (lit) MaterialTheme.colorScheme.primary.copy(alpha = .18f)
+                else Color.Transparent,
+            ),
+    ) {
+    SettingRow("Wi-Fi Direct P2P", "Phone to phone, no network or password") {
+        Box(Modifier.size(width = 40.dp, height = 24.dp), contentAlignment = Alignment.Center) {
+            Switch(
+                checked = enabled,
+                onCheckedChange = { on ->
+                    P2pPrefs.setEnabled(context, on)
+                    enabled = on
+                    if (!on) {
+                        val app = context.applicationContext as ClipxApplication
+                        scope.launch {
+                            runCatching {
+                                app.bridgeService?.networkAction("disconnect_p2p", null, null)
+                            }
+                        }
+                    }
+                },
+                modifier = Modifier
+                    .wrapContentSize(unbounded = true)
+                    .scale(.75f),
+            )
+        }
+    }
+    }
+}
+
+/** How a scanned network is joined. This setting is real, like the Wi-Fi Direct one. */
 @Composable
 private fun JoinMethodRow() {
     val context = LocalContext.current

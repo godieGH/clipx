@@ -178,6 +178,11 @@ pub trait NetworkLinkProvider: Send + Sync {
         None
     }
 
+    /// Leaves the Wi-Fi Direct group formed with nearby devices, if any.
+    async fn disconnect_wifi_direct(&self) -> Result<(), PlatformNetworkError> {
+        Err(PlatformNetworkError::unsupported("Wi-Fi Direct disconnect"))
+    }
+
     /// Returns the optional operations this provider supports.
     ///
     /// Capabilities differ between platforms and OS versions. They say

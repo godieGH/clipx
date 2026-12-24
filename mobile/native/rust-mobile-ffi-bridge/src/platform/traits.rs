@@ -301,6 +301,13 @@ pub trait NetworkPlatform: Send + Sync {
     fn activate(&self, request: MobileActivationRequest, completion: Arc<ActivationCompletion>);
 
     fn deactivate(&self, handle: String) -> MobileOperationResult;
+
+    /// Whether the activation behind `handle` is still in effect. `None`
+    /// means the host cannot tell.
+    fn activation_alive(&self, handle: String) -> Option<bool>;
+
+    /// Leaves the Wi-Fi Direct group formed with nearby devices, if any.
+    fn disconnect_wifi_direct(&self) -> MobileOperationResult;
 }
 
 /// Whether the Wi-Fi radio is on.
@@ -344,6 +351,8 @@ pub struct MobileNetworkGuidance {
     pub can_start_group: bool,
     pub can_start_hotspot: bool,
     pub can_join_network: bool,
+    /// Nearby ClipX devices can be found over Wi-Fi Direct.
+    pub can_wifi_direct_p2p: bool,
     /// The action in progress, or empty.
     pub busy: String,
     /// Why the last action did not work, or empty.
@@ -352,6 +361,8 @@ pub struct MobileNetworkGuidance {
     /// Empty unless `group_exists`.
     pub hosted_ssid: String,
     pub hosted_passphrase: String,
+    /// ClipX is looking for nearby devices over Wi-Fi Direct.
+    pub p2p_active: bool,
 }
 
 /// Tells the host that the guidance changed. The host fetches it again.

@@ -306,7 +306,7 @@ A link is ready when it is not known to be down and has at least one usable IPv4
 
 13.5 On shutdown the manager undoes the activations it made, newest first. A failure to undo one is logged and does not stop the rest.
 
-13.6 Real Wi-Fi Direct (P2P) is activated in steps: discovery, connect or accept, then the group forms. It needs no credentials. Every step is user-initiated, and accepting an incoming request needs explicit user confirmation. Discovered devices are not links. A link exists only once the group forms, and it is then reported like any other link with kind WifiDirect and a negotiated role.
+13.6 Real Wi-Fi Direct (P2P) is activated in steps: discovery, connect or accept, then the group forms. It needs no credentials. The user starts it by opening the nearby devices screen; while that screen is open a provider may connect to the ClipX devices it discovers without a further ClipX prompt, and the system's own confirmation still applies. Leaving the screen stops discovery and keeps a formed group. Turning the feature off leaves the group. Discovered devices are not links. A link exists only once the group forms, and it is then reported like any other link with kind WifiDirect and a negotiated role.
 
 13.7 Legacy Wi-Fi Direct (StartWifiDirectGroup) remains the cross-platform mode, because it is the only one a device without P2P support can join.
 

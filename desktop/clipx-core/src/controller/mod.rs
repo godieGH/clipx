@@ -196,6 +196,12 @@ pub enum ActionKind {
     StartHotspot,
     StopGroup,
     Join,
+    /// Look for nearby Clipx devices over Wi-Fi Direct.
+    StartP2p,
+    /// Stop looking. A group that already formed stays.
+    StopP2p,
+    /// Stop looking and leave the Wi-Fi Direct group.
+    DisconnectP2p,
 }
 
 impl ActionKind {
@@ -207,6 +213,9 @@ impl ActionKind {
             ActionKind::StartHotspot => "start_hotspot",
             ActionKind::StopGroup => "stop_group",
             ActionKind::Join => "join",
+            ActionKind::StartP2p => "start_p2p",
+            ActionKind::StopP2p => "stop_p2p",
+            ActionKind::DisconnectP2p => "disconnect_p2p",
         }
     }
 }
@@ -229,6 +238,16 @@ pub enum NetworkAction {
     StopGroup,
     /// Join a network with the given credentials.
     Join { ssid: String, passphrase: String },
+    /// Look for nearby ClipX devices over Wi-Fi Direct, and connect to the
+    /// ones found. Meant to run while the user is on the screen that shows
+    /// nearby devices. Asking again while it runs does nothing.
+    StartP2p,
+    /// Stop looking for nearby devices. A connection that already formed is
+    /// kept, and keeps working as a link. Does nothing when not looking.
+    StopP2p,
+    /// Stop looking and leave the Wi-Fi Direct group formed by nearby
+    /// devices. For turning the feature off.
+    DisconnectP2p,
 }
 
 impl NetworkAction {
@@ -239,6 +258,9 @@ impl NetworkAction {
             NetworkAction::StartHotspot { .. } => ActionKind::StartHotspot,
             NetworkAction::StopGroup => ActionKind::StopGroup,
             NetworkAction::Join { .. } => ActionKind::Join,
+            NetworkAction::StartP2p => ActionKind::StartP2p,
+            NetworkAction::StopP2p => ActionKind::StopP2p,
+            NetworkAction::DisconnectP2p => ActionKind::DisconnectP2p,
         }
     }
 }
@@ -263,6 +285,8 @@ pub struct Offers {
     /// other offers this can change with the connection being shared.
     pub can_choose_hotspot_band: bool,
     pub can_join_network: bool,
+    /// Find nearby devices over Wi-Fi Direct without a network or credentials.
+    pub can_wifi_direct_p2p: bool,
 }
 
 /// How turning Wi-Fi on went. Idle until the user asks for it.
@@ -307,6 +331,8 @@ pub struct NetworkGuidance {
     pub group_exists: bool,
     /// Its join details, for as long as `group_exists`.
     pub hosted: Option<HostedNetwork>,
+    /// ClipX is looking for nearby devices over Wi-Fi Direct.
+    pub p2p_active: bool,
 }
 
 /// A link that can carry local peer traffic.
@@ -371,6 +397,10 @@ pub struct ControllerState {
     last_heard_unattributed: Option<Instant>,
     ui_visible: bool,
     hosting: Option<Hosting>,
+    /// The handle of the running Wi-Fi Direct search, if any.
+    p2p: Option<String>,
+    /// A stop arrived while the search was still starting.
+    p2p_cancelled: bool,
     busy: Option<ActionKind>,
     last_error: Option<String>,
     wifi_enabled_at: Option<Instant>,
@@ -392,6 +422,8 @@ impl ControllerState {
             last_heard_unattributed: None,
             ui_visible: false,
             hosting: None,
+            p2p: None,
+            p2p_cancelled: false,
             busy: None,
             last_error: None,
             wifi_enabled_at: None,
@@ -491,6 +523,19 @@ impl ControllerState {
         self.hosting.as_ref().map(|h| h.handle.as_str())
     }
 
+    pub fn start_p2p(&mut self, handle: String) {
+        self.p2p = Some(handle);
+    }
+
+    /// Forgets the search and returns the handle that started it.
+    pub fn stop_p2p(&mut self) -> Option<String> {
+        self.p2p.take()
+    }
+
+    pub fn p2p_handle(&self) -> Option<&str> {
+        self.p2p.as_deref()
+    }
+
     /// Every usable link has been silent for the quiet period, and discovery
     /// is running, so the silence means something.
     fn all_links_quiet(&self, now: Instant) -> bool {
@@ -559,6 +604,7 @@ impl ControllerState {
             last_error: self.last_error.clone(),
             group_exists: self.hosting.is_some(),
             hosted: self.hosting.as_ref().map(|h| h.network.clone()),
+            p2p_active: self.p2p.is_some(),
         }
     }
 }
@@ -702,6 +748,7 @@ async fn run(
             can_choose_hotspot_band: capabilities.can_host_hotspot
                 && capabilities.can_choose_hotspot_band,
             can_join_network: capabilities.can_join_network,
+            can_wifi_direct_p2p: capabilities.can_wifi_direct_p2p,
         };
         let radio = manager.wifi_radio_state().await;
         state.set_radio(radio);
@@ -711,6 +758,19 @@ async fn run(
         {
             tracing::debug!("the shared network ended on its own");
             state.hosting_lost();
+            let manager = manager.clone();
+            tokio::spawn(async move {
+                let _ = manager.deactivate(&handle).await;
+            });
+        }
+        if let Some(handle) = state.p2p_handle().map(str::to_string)
+            && state.busy().is_none()
+            && manager.activation_alive(&handle).await == Some(false)
+        {
+            // The platform ended the search (the setting went off, or the radio
+            // did). Nothing to tell the user: the search is simply not running.
+            tracing::debug!("the Wi-Fi Direct search ended on its own");
+            state.stop_p2p();
             let manager = manager.clone();
             tokio::spawn(async move {
                 let _ = manager.deactivate(&handle).await;
@@ -789,6 +849,37 @@ fn start_action(
     state: &mut ControllerState,
     results_tx: &mpsc::UnboundedSender<ActionResult>,
 ) -> Result<(), String> {
+    // Stopping is never refused as busy: the screen that asked for the search
+    // is already gone, and turning the feature off must take effect at once.
+    if matches!(
+        action,
+        NetworkAction::StopP2p | NetworkAction::DisconnectP2p
+    ) {
+        let handle = if state.busy() == Some(ActionKind::StartP2p) {
+            state.p2p_cancelled = true;
+            None
+        } else {
+            state.stop_p2p()
+        };
+        let disconnect = matches!(action, NetworkAction::DisconnectP2p);
+        let manager = manager.clone();
+        tokio::spawn(async move {
+            if let Some(handle) = handle
+                && let Err(error) = manager.deactivate(&handle).await
+            {
+                tracing::debug!(%error, "could not stop the Wi-Fi Direct search");
+            }
+            if disconnect && let Err(error) = manager.disconnect_wifi_direct().await {
+                tracing::debug!(%error, "could not leave the Wi-Fi Direct group");
+            }
+        });
+        return Ok(());
+    }
+    // Asked for again while still starting: the earlier stop no longer counts.
+    if matches!(action, NetworkAction::StartP2p) && state.busy() == Some(ActionKind::StartP2p) {
+        state.p2p_cancelled = false;
+        return Ok(());
+    }
     if let Some(running) = state.busy() {
         return Err(format!(
             "Another network action ({}) is still running.",
@@ -797,6 +888,13 @@ fn start_action(
     }
     let kind = action.kind();
 
+    // The Wi-Fi Direct search is asked for and dropped by screens coming and
+    // going, so asking twice, or to stop when it is not running, is fine.
+    if let NetworkAction::StartP2p = action
+        && state.p2p_handle().is_some()
+    {
+        return Ok(());
+    }
     // Stopping the hosted network is not an activation: it undoes one.
     if let NetworkAction::StopGroup = action {
         let Some(handle) = state.hosting_handle().map(str::to_string) else {
@@ -860,7 +958,10 @@ fn start_action(
                 band: None,
             })
         }
-        NetworkAction::StopGroup => unreachable!("handled above"),
+        NetworkAction::StartP2p => ActivationRequest::StartWifiDirectDiscovery,
+        NetworkAction::StopGroup | NetworkAction::StopP2p | NetworkAction::DisconnectP2p => {
+            unreachable!("handled above")
+        }
     };
 
     // Ask the provider what this needs right now. Supported requests that
@@ -896,6 +997,9 @@ fn handle_result(done: ActionResult, manager: &NetworkLinkManager, state: &mut C
     match (done.kind, done.result) {
         (_, Err(message)) => {
             tracing::debug!(action = done.kind.as_str(), %message, "network action failed");
+            if done.kind == ActionKind::StartP2p && std::mem::take(&mut state.p2p_cancelled) {
+                return;
+            }
             state.set_error(message);
         }
         (ActionKind::EnableWifi, Ok(outcome)) => {
@@ -927,6 +1031,18 @@ fn handle_result(done: ActionResult, manager: &NetworkLinkManager, state: &mut C
         (ActionKind::StopGroup, Ok(_)) => {
             state.stop_hosting();
         }
+        (ActionKind::StartP2p, Ok(outcome)) => {
+            if std::mem::take(&mut state.p2p_cancelled) {
+                let manager = manager.clone();
+                tokio::spawn(async move {
+                    let _ = manager.deactivate(&outcome.handle).await;
+                });
+            } else {
+                state.start_p2p(outcome.handle);
+            }
+        }
+        // Neither reports a result: they are never refused or waited for.
+        (ActionKind::StopP2p | ActionKind::DisconnectP2p, Ok(_)) => {}
         (ActionKind::Join, Ok(_)) => {
             // The joined network shows up as a link on the next read.
         }
@@ -965,7 +1081,43 @@ mod tests {
         can_start_hotspot: true,
         can_choose_hotspot_band: false,
         can_join_network: true,
+        can_wifi_direct_p2p: true,
     };
+
+    #[test]
+    fn guidance_says_when_the_wifi_direct_search_runs() {
+        let base = Instant::now();
+        let mut state = visible(base);
+        assert!(!eval(&state, base).p2p_active);
+
+        state.start_p2p("p2p-1".to_string());
+        assert!(eval(&state, base).p2p_active);
+        assert_eq!(state.p2p_handle(), Some("p2p-1"));
+
+        // Stopping hands back the handle, so the caller can end the search.
+        assert_eq!(state.stop_p2p().as_deref(), Some("p2p-1"));
+        assert!(!eval(&state, base).p2p_active);
+        assert_eq!(state.stop_p2p(), None);
+    }
+
+    #[test]
+    fn the_wifi_direct_search_is_independent_of_a_shared_network() {
+        let base = Instant::now();
+        let mut state = visible(base);
+        state.start_hosting(
+            "group-1".to_string(),
+            HostedNetwork {
+                ssid: "DIRECT-x".to_string(),
+                passphrase: "secret".to_string(),
+            },
+        );
+        state.start_p2p("p2p-1".to_string());
+        assert!(eval(&state, base).group_exists && eval(&state, base).p2p_active);
+
+        state.stop_p2p();
+        assert!(eval(&state, base).group_exists);
+        assert!(!eval(&state, base).p2p_active);
+    }
 
     fn eval(state: &ControllerState, now: Instant) -> NetworkGuidance {
         state.evaluate(now, OFFERS, WifiRadioState::On)

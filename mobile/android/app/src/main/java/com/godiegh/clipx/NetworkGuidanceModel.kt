@@ -10,6 +10,12 @@ import com.godiegh.clipx.ffi.MobileNetworkGuidance
 import com.godiegh.clipx.ffi.MobileWifiFlow
 import com.godiegh.clipx.ffi.MobileWifiRadio
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.withContext
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 
@@ -148,6 +154,33 @@ class NetworkGuidanceModel(
         uiVisible = visible
         scope.launch {
             runCatching { application.bridgeService?.setUiVisible(visible) }
+        }
+    }
+
+    // ---- nearby devices over Wi-Fi Direct ----
+
+    /**
+     * Keeps the Wi-Fi Direct search running until cancelled. Call while the
+     * nearby devices screen is visible. A group that formed is kept.
+     */
+    suspend fun searchNearby() {
+        application.bridgeFlow.collectLatest { service ->
+            if (service == null || !P2pPrefs.isEnabled(application)) return@collectLatest
+            try {
+                // Another action may be running, or the core still starting.
+                var tries = 0
+                while (runCatching { service.networkAction("start_p2p", null, null) }.isFailure &&
+                    ++tries < 5
+                ) {
+                    delay(2_000.milliseconds)
+                }
+                refresh()
+                awaitCancellation()
+            } finally {
+                withContext(NonCancellable) {
+                    runCatching { service.networkAction("stop_p2p", null, null) }
+                }
+            }
         }
     }
 

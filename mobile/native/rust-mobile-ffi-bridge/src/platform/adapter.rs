@@ -243,6 +243,17 @@ impl MobileNetwork for NetworkPlatformAdapter {
         }
     }
 
+    fn activation_alive(&self, handle: &str) -> Option<bool> {
+        self.0.activation_alive(handle.to_string())
+    }
+
+    fn disconnect_wifi_direct(&self) -> Result<(), PlatformNetworkError> {
+        match self.0.disconnect_wifi_direct().error {
+            None => Ok(()),
+            Some(error) => Err(PlatformNetworkError::new(error)),
+        }
+    }
+
     fn bind_socket_fd(&self, fd: i32, link_id: &LinkId) -> Result<(), PlatformNetworkError> {
         match self.0.bind_socket(fd, link_id.0.clone()).error {
             None => Ok(()),
@@ -486,10 +497,12 @@ pub fn guidance_to_ffi(g: clipx_core::controller::NetworkGuidance) -> MobileNetw
         can_start_group: g.offers.can_start_group,
         can_start_hotspot: g.offers.can_start_hotspot,
         can_join_network: g.offers.can_join_network,
+        can_wifi_direct_p2p: g.offers.can_wifi_direct_p2p,
         busy: g.busy.map(|b| b.as_str().to_string()).unwrap_or_default(),
         last_error: g.last_error.unwrap_or_default(),
         group_exists: g.group_exists,
         hosted_ssid,
         hosted_passphrase,
+        p2p_active: g.p2p_active,
     }
 }

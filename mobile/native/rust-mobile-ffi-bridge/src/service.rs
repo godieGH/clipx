@@ -917,7 +917,8 @@ impl BridgeService {
 
     /// Asks the core to do something about the network for the user.
     /// `action` is `enable_wifi`, `start_group`, `start_hotspot`,
-    /// `stop_group` or `join`. Returns once the core accepted or refused it;
+    /// `stop_group`, `join`, `start_p2p`,
+    /// `stop_p2p` or `disconnect_p2p`. Returns once the core accepted or refused it;
     /// the outcome arrives as guidance.
     pub async fn network_action(
         &self,
@@ -938,6 +939,9 @@ impl BridgeService {
             "start_group" => NetworkAction::StartGroup,
             "start_hotspot" => NetworkAction::StartHotspot { prefer_5ghz: false },
             "stop_group" => NetworkAction::StopGroup,
+            "start_p2p" => NetworkAction::StartP2p,
+            "stop_p2p" => NetworkAction::StopP2p,
+            "disconnect_p2p" => NetworkAction::DisconnectP2p,
             "join" => NetworkAction::Join {
                 ssid: ssid.unwrap_or_default(),
                 passphrase: passphrase.unwrap_or_default(),

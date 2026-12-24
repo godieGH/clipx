@@ -79,9 +79,9 @@ import kotlin.time.Duration.Companion.milliseconds
  *  - StartWifiDirectGroup: the fast network. A Wi-Fi Direct group on the
  *    5 GHz band, with a name and password ClipX chooses, joined like any
  *    Wi-Fi network. Offered only if this phone supports 5 GHz Wi-Fi Direct.
- *  - Wi-Fi Direct discovery, connect and accept: not exposed here.
- *    They are still handled by the legacy [WifiDirectLink], which this class
- *    neither drives nor replaces.
+ *  - StartWifiDirectDiscovery: real Wi-Fi Direct through [WifiDirectP2p],
+ *    which also connects to the ClipX devices it finds. Separate connect and
+ *    accept requests are therefore not offered.
  *
  * Every method is total: failures are returned as values, never thrown.
  */
@@ -105,6 +105,13 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
 
     @Volatile
     private var sink: NetworkChangeSink? = null
+
+    /** This device's fingerprint, known once the core has started. */
+    @Volatile
+    var p2pFingerprint: String? = null
+
+    @Volatile
+    private var direct: WifiDirectP2p? = null
     private var pollJob: Job? = null
     private var defaultCallback: ConnectivityManager.NetworkCallback? = null
 
@@ -138,6 +145,9 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
 
     override fun attach(sink: NetworkChangeSink) {
         this.sink = sink
+        if (supportsP2p) {
+            direct = p2p?.let { WifiDirectP2p(appContext, it) { announceInterfaceChange() } }
+        }
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
                 networks.putIfAbsent(network, 0)
@@ -189,6 +199,8 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
         defaultCallback = null
         // The core normally undid these already; release leftovers anyway.
         for (handle in active.keys.toList()) release(handle)
+        direct?.release()
+        direct = null
         networks.clear()
         sink = null
         scope.cancel()
@@ -302,7 +314,21 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
                 metered = !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED),
             )
         }
-        return MobileNetworkLink(name, name, kind, role, state, addresses, metrics)
+        if (kind != MobileLinkKind.WIFI_DIRECT) {
+            return MobileNetworkLink(name, name, kind, role, state, addresses, metrics)
+        }
+        // A p2p interface can be up before a group exists. Without an IPv4
+        // address it cannot carry ClipX traffic.
+        val hasIpv4 = addresses.any { '.' in it.address }
+        return MobileNetworkLink(
+            name,
+            name,
+            kind,
+            direct?.roleOf(name) ?: role,
+            if (hasIpv4) state else MobileLinkState.DOWN,
+            addresses,
+            metrics,
+        )
     }
 
     private fun InterfaceKind.toFfi() = when (this) {
@@ -344,6 +370,10 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
     private val hasWifiHardware: Boolean
         get() = wifi != null && appContext.packageManager.hasSystemFeature(PackageManager.FEATURE_WIFI)
 
+    private val supportsP2p: Boolean
+        get() = hasWifiHardware && p2p != null &&
+                appContext.packageManager.hasSystemFeature(PackageManager.FEATURE_WIFI_DIRECT)
+
     /**
      * Whether this phone can host a Wi-Fi Direct group on the 5 GHz band.
      * Needs Wi-Fi Direct and a 5 GHz radio; whether the band can actually be
@@ -360,7 +390,7 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
         canHostHotspot = hasWifiHardware,
         canHostWifiDirectGroup = supportsFastNetwork,
         canJoinNetwork = hasWifiHardware,
-        canWifiDirectP2p = false,
+        canWifiDirectP2p = supportsP2p,
     )
 
     /** Whether the Wi-Fi radio is on. Cheap: the core asks every second. */
@@ -469,10 +499,46 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
                 )
             }
 
+            is MobileActivationRequest.StartWifiDirectDiscovery -> when {
+                !supportsP2p -> support(
+                    MobileSupportStatus.UNSUPPORTED,
+                    detail = "This phone has no Wi-Fi Direct."
+                )
+
+                !P2pPrefs.isEnabled(appContext) -> support(
+                    MobileSupportStatus.TEMPORARILY_UNAVAILABLE,
+                    detail = "Wi-Fi Direct P2P is turned off in Clipx settings.",
+                )
+
+                wm == null || !wm.isWifiEnabled -> support(
+                    MobileSupportStatus.TEMPORARILY_UNAVAILABLE,
+                    detail = "Wi-Fi is off. Turn it on first.",
+                )
+
+                Build.VERSION.SDK_INT < 33 && !locationEnabled() -> support(
+                    MobileSupportStatus.TEMPORARILY_UNAVAILABLE,
+                    detail = "Turn on Location in Android settings. Android 12 and older need it to find devices.",
+                )
+
+                p2pFingerprint == null -> support(
+                    MobileSupportStatus.TEMPORARILY_UNAVAILABLE,
+                    detail = "Clipx is still starting.",
+                )
+
+                active.values.any { it is Active.FastGroup || it is Active.Hotspot } -> support(
+                    MobileSupportStatus.TEMPORARILY_UNAVAILABLE,
+                    detail = "Stop sharing your network to use Wi-Fi Direct P2P.",
+                )
+
+                else -> support(
+                    MobileSupportStatus.SUPPORTED,
+                    permission = missingHotspotPermissions().isNotEmpty(),
+                )
+            }
+
             else -> support(
                 MobileSupportStatus.UNSUPPORTED,
-                detail = "Wi-Fi Direct is still handled by ClipX's legacy Wi-Fi Direct link on Android " +
-                        "and is not available through the network provider yet.",
+                detail = "Clipx connects to the devices it finds by itself.",
             )
         }
     }
@@ -508,6 +574,9 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
                                         request.band
                                     )
                                 }
+
+                            is MobileActivationRequest.StartWifiDirectDiscovery ->
+                                startP2p()
 
                             else -> failure(
                                 MobileActivationFailure.UNSUPPORTED,
@@ -662,6 +731,25 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
             )
         }
         return null
+    }
+
+    private suspend fun startP2p(): MobileActivationResult {
+        ensureNetworkPermission("find nearby devices")?.let { return it }
+        val handle = p2pFingerprint?.let { direct?.start(it) }
+            ?: return failure(
+                MobileActivationFailure.FAILED,
+                "Android could not start looking for devices. Try again."
+            )
+        return MobileActivationResult.Success(handle, changedSystem = true, credentials = null)
+    }
+
+    override fun activationAlive(handle: String): Boolean? =
+        if (handle.startsWith(WifiDirectP2p.HANDLE_PREFIX)) direct?.isAlive(handle) == true
+        else null
+
+    override fun disconnectWifiDirect(): MobileOperationResult {
+        direct?.disconnect()
+        return MobileOperationResult(null)
     }
 
     private class HotspotStartException(val reason: Int) : Exception()
@@ -974,7 +1062,10 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
     // ---- deactivation ----------------------------------------------------
 
     override fun deactivate(handle: String): MobileOperationResult =
-        if (release(handle)) MobileOperationResult(null)
+        if (handle.startsWith(WifiDirectP2p.HANDLE_PREFIX)) {
+            direct?.stop(handle)
+            MobileOperationResult(null)
+        } else if (release(handle)) MobileOperationResult(null)
         else MobileOperationResult("Unknown activation $handle.")
 
     /** Returns false if the handle is unknown. */

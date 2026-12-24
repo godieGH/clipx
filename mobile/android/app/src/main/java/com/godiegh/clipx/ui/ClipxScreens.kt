@@ -1,5 +1,17 @@
 package com.godiegh.clipx.ui
 
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.platform.LocalContext
+import com.godiegh.clipx.P2pPhase
+import com.godiegh.clipx.P2pPrefs
+import com.godiegh.clipx.P2pStatus
+import com.godiegh.clipx.ffi.MobileNetworkGuidance
+import com.godiegh.clipx.ffi.MobileWifiRadio
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
@@ -999,10 +1011,33 @@ fun PairNewDeviceScreen(
     onPair: (String) -> Unit,
     onCantSeeDevice: () -> Unit,
     onScanQrCode: () -> Unit,
+    guidance: MobileNetworkGuidance?,
+    onRetryNearby: () -> Unit,
+    onOpenP2pSettings: () -> Unit,
 ) {
     val palette = LocalClipxPalette.current
     val listState = rememberLazyListState()
     val elevated by remember { derivedStateOf { listState.canScrollBackward } }
+    val context = LocalContext.current
+    val p2pPhase by P2pStatus.phase.collectAsState()
+    val p2pStatus = when {
+        guidance == null -> null
+        !guidance.canWifiDirectP2p -> "Wi-Fi Direct P2P is not supported on this phone."
+        !P2pPrefs.isEnabled(context) -> "Wi-Fi Direct P2P is turned off."
+        p2pPhase == P2pPhase.CONNECTED -> "Connected through Wi-Fi Direct P2P."
+        p2pPhase == P2pPhase.CONNECTING -> "Connecting over Wi-Fi Direct P2P…"
+        guidance.wifiRadio == MobileWifiRadio.OFF -> "Turn on Wi-Fi to use Wi-Fi Direct P2P."
+        guidance.p2pActive -> "Searching with Wi-Fi Direct P2P…"
+        guidance.busy == "start_p2p" -> "Starting Wi-Fi Direct P2P…"
+        else -> guidance.lastError.ifEmpty { "Wi-Fi Direct P2P is not searching." }
+    }
+    val canRetry = guidance != null && guidance.canWifiDirectP2p && !guidance.p2pActive &&
+            guidance.busy.isEmpty() && p2pPhase == P2pPhase.IDLE &&
+            guidance.wifiRadio != MobileWifiRadio.OFF && P2pPrefs.isEnabled(context)
+
+    // The radar means Wi-Fi Direct P2P is on and at work.
+    val p2pOff = guidance?.canWifiDirectP2p == true && !P2pPrefs.isEnabled(context)
+    val showRadar = !p2pOff && (guidance?.p2pActive == true || p2pPhase != P2pPhase.IDLE)
 
     Column(modifier = Modifier.fillMaxSize()) {
         ScreenHeader("Nearby Devices", onBack, elevated = elevated) {
@@ -1027,7 +1062,19 @@ fun PairNewDeviceScreen(
                         .fillMaxWidth()
                         .padding(top = 2.dp),
                 ) {
-                    ScanRadar()
+                    // Grows into place, so the text below slides instead of jumping.
+                    AnimatedVisibility(
+                        visible = showRadar,
+                        enter = expandVertically(tween(450)) + fadeIn(tween(450)) +
+                                scaleIn(tween(450), initialScale = .8f),
+                        exit = shrinkVertically(tween(300)) + fadeOut(tween(200)) +
+                                scaleOut(tween(300), targetScale = .8f),
+                    ) {
+                        ScanRadar()
+                    }
+                    AnimatedVisibility(visible = !showRadar) {
+                        Spacer(Modifier.height(18.dp))
+                    }
                     Text(
                         "Discovered Nearby Devices",
                         style = MaterialTheme.typography.titleMedium,
@@ -1041,6 +1088,21 @@ fun PairNewDeviceScreen(
                         textAlign = TextAlign.Center,
                         modifier = Modifier.padding(horizontal = 48.dp, vertical = 5.dp),
                     )
+                    p2pStatus?.let {
+                        Text(
+                            it,
+                            color = palette.mutedText,
+                            style = MaterialTheme.typography.bodySmall,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 32.dp, vertical = 4.dp),
+                        )
+                    }
+                    if (p2pOff) {
+                        TextButton(onClick = onOpenP2pSettings) { Text("Open Settings") }
+                    }
+                    if (canRetry) {
+                        TextButton(onClick = onRetryNearby) { Text("Try again") }
+                    }
                 }
             }
             item { Spacer(Modifier.height(14.dp)) }
@@ -1139,393 +1201,6 @@ fun ThisDeviceScreen(identity: com.godiegh.clipx.ThisDeviceInfo?, onBack: () -> 
                     )
                     InfoPair("Fingerprint", formatFingerprint(identity?.fingerprint.orEmpty()))
                 }
-            }
-        }
-    }
-}
-
-private data class DiscoveryGuideStep(
-    val number: Int,
-    val title: String,
-    val summary: String,
-    val details: String,
-)
-
-private val discoveryGuideSteps = listOf(
-    DiscoveryGuideStep(
-        number = 1,
-        title = "Connect both devices",
-        summary = "Use the same Wi-Fi network for normal discovery.",
-        details = "Connect this phone and the other device to the same Wi-Fi network. Both devices need to be able to communicate over that network."
-    ),
-    DiscoveryGuideStep(
-        number = 2,
-        title = "Keep ClipX running",
-        summary = "Discovery happens automatically. There is no Scan button.",
-        details = "ClipX automatically announces its presence and listens for other ClipX devices. Keep ClipX running on both devices while you wait for them to discover each other."
-    ),
-    DiscoveryGuideStep(
-        number = 3,
-        title = "Devices discover each other",
-        summary = "Reachable devices are detected automatically.",
-        details = "When this phone receives an announcement from another ClipX device, the core identifies it and records it as an available device."
-    ),
-    DiscoveryGuideStep(
-        number = 4,
-        title = "The list updates automatically",
-        summary = "The discovered device appears under Available Devices.",
-        details = "When the available-device list changes, ClipX notifies the app. The app fetches the latest list and displays the device. You don't need to scan or manually refresh."
-    ),
-    DiscoveryGuideStep(
-        number = 5,
-        title = "Pair your device",
-        summary = "Tap Pair beside the device you want to connect.",
-        details = "Follow the pairing prompts to establish trust between the two devices. Once pairing succeeds, the device moves into your Paired Devices list."
-    ),
-    DiscoveryGuideStep(
-        number = 6,
-        title = "Availability stays up to date",
-        summary = "Devices can disappear and return automatically.",
-        details = "If a device stops announcing its presence for long enough, ClipX treats it as unavailable and removes it from the nearby list. When it becomes reachable and announces itself again, it will appear in the list."
-    ),
-)
-
-@Composable
-fun CantSeeDeviceScreen(onBack: () -> Unit) {
-    val palette = LocalClipxPalette.current
-    val listState = rememberLazyListState()
-    val elevated by remember {
-        derivedStateOf { listState.canScrollBackward }
-    }
-
-    Column(modifier = Modifier.fillMaxSize()) {
-        ScreenHeader(
-            "Can’t see your device?",
-            onBack,
-            elevated = elevated,
-        )
-
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(
-                horizontal = 18.dp,
-                vertical = 16.dp,
-            ),
-        ) {
-            // Introduction
-            item {
-                GlassCard {
-                    Column {
-                        Text(
-                            text = "Devices appear automatically",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-
-                        Spacer(Modifier.height(8.dp))
-
-                        Text(
-                            text = "ClipX continuously discovers other running ClipX devices on your local network. You don't need to start a scan.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = palette.mutedText,
-                        )
-
-                        Spacer(Modifier.height(12.dp))
-
-                        Text(
-                            text = "Make sure both devices are connected to the same Wi-Fi network and keep ClipX running. Follow the steps below to understand what happens next.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = palette.mutedText,
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(24.dp))
-            }
-
-            // Automatic discovery lifecycle
-            item {
-                Text(
-                    text = "How automatic discovery works",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-
-                Spacer(Modifier.height(6.dp))
-
-                Text(
-                    text = "Expand any step to see what happens.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = palette.mutedText,
-                )
-
-                Spacer(Modifier.height(16.dp))
-            }
-
-            itemsIndexed(
-                items = discoveryGuideSteps,
-                key = { _, step -> step.number },
-            ) { index, step ->
-                DiscoveryTimelineStep(
-                    step = step,
-                    isLast = index == discoveryGuideSteps.lastIndex,
-                    initiallyExpanded = index == 0,
-                    mutedText = palette.mutedText,
-                )
-            }
-
-            // Experimental Wi-Fi Direct information
-            item {
-                Spacer(Modifier.height(12.dp))
-
-                ExperimentalWifiDirectCard(
-                    mutedText = palette.mutedText,
-                )
-
-                Spacer(Modifier.height(16.dp))
-            }
-        }
-    }
-}
-
-@Composable
-private fun DiscoveryTimelineStep(
-    step: DiscoveryGuideStep,
-    isLast: Boolean,
-    initiallyExpanded: Boolean,
-    mutedText: Color,
-) {
-    var expanded by rememberSaveable(step.number) {
-        mutableStateOf(initiallyExpanded)
-    }
-
-    val lineColor = MaterialTheme.colorScheme.outlineVariant
-    val numberColor = MaterialTheme.colorScheme.primary
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(IntrinsicSize.Min),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.Top,
-    ) {
-
-        // Number and connecting line
-        Column(
-            modifier = Modifier
-                .width(32.dp)
-                .fillMaxHeight(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(30.dp)
-                    .border(1.5.dp, numberColor, CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = step.number.toString(),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = numberColor,
-                )
-            }
-
-            if (!isLast) {
-                Spacer(Modifier.height(4.dp))
-                Spacer(
-                    modifier = Modifier
-                        .width(1.5.dp)
-                        .weight(1f)
-                        .background(lineColor),
-                )
-                Spacer(Modifier.height(4.dp))
-            }
-        }
-
-        // Expandable content
-        Column(
-            modifier = Modifier.weight(1f),
-        ) {
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .animateContentSize()
-                    .clickable(
-                        role = Role.Button,
-                        onClickLabel = if (expanded) {
-                            "Collapse ${step.title}"
-                        } else {
-                            "Expand ${step.title}"
-                        },
-                    ) {
-                        expanded = !expanded
-                    },
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant
-                        .copy(alpha = 0.45f),
-                ),
-                border = BorderStroke(
-                    1.dp,
-                    MaterialTheme.colorScheme.outlineVariant.copy(
-                        alpha = 0.45f,
-                    ),
-                ),
-                elevation = CardDefaults.cardElevation(
-                    defaultElevation = 0.dp,
-                ),
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Text(
-                                text = step.title,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-
-                            Spacer(Modifier.height(4.dp))
-
-                            Text(
-                                text = step.summary,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = mutedText,
-                            )
-                        }
-
-                        Spacer(Modifier.width(8.dp))
-
-                        ExpandChevron(expanded = expanded)
-                    }
-
-                    if (expanded) {
-                        Spacer(Modifier.height(14.dp))
-
-                        HorizontalDivider(
-                            color = MaterialTheme.colorScheme.outlineVariant
-                                .copy(alpha = 0.5f),
-                        )
-
-                        Spacer(Modifier.height(12.dp))
-
-                        Text(
-                            text = step.details,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = mutedText,
-                        )
-                    }
-                }
-            }
-
-            // This space is also occupied by the connecting line.
-            if (!isLast) {
-                Spacer(Modifier.height(12.dp))
-            }
-        }
-    }
-}
-
-@Composable
-private fun ExpandChevron(expanded: Boolean) {
-    val color = MaterialTheme.colorScheme.onSurfaceVariant
-
-    Canvas(
-        modifier = Modifier.size(22.dp),
-    ) {
-        val path = Path().apply {
-            if (expanded) {
-                moveTo(size.width * 0.25f, size.height * 0.60f)
-                lineTo(size.width * 0.50f, size.height * 0.40f)
-                lineTo(size.width * 0.75f, size.height * 0.60f)
-            } else {
-                moveTo(size.width * 0.25f, size.height * 0.40f)
-                lineTo(size.width * 0.50f, size.height * 0.60f)
-                lineTo(size.width * 0.75f, size.height * 0.40f)
-            }
-        }
-
-        drawPath(
-            path = path,
-            color = color,
-            style = Stroke(
-                width = 2.dp.toPx(),
-                cap = StrokeCap.Round,
-                join = StrokeJoin.Round,
-            ),
-        )
-    }
-}
-
-@Composable
-private fun ExperimentalWifiDirectCard(
-    mutedText: Color,
-) {
-    var expanded by rememberSaveable {
-        mutableStateOf(false)
-    }
-
-    GlassCard {
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(
-                        role = Role.Button,
-                        onClickLabel = if (expanded) {
-                            "Collapse Wi-Fi Direct information"
-                        } else {
-                            "Expand Wi-Fi Direct information"
-                        },
-                    ) {
-                        expanded = !expanded
-                    },
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text(
-                        text = "Wi-Fi Direct",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-
-                    Spacer(Modifier.height(4.dp))
-
-                    Text(
-                        text = "An experimental connection option",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = mutedText,
-                    )
-                }
-
-                ExpandChevron(expanded = expanded)
-            }
-
-            if (expanded) {
-                Spacer(Modifier.height(12.dp))
-
-                Text(
-                    text = "Some ClipX builds also support an experimental Wi-Fi Direct link. You can try it as an alternative when normal local-network connectivity is unavailable. However, support and reliability can vary between devices.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = mutedText,
-                )
             }
         }
     }
