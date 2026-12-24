@@ -57,6 +57,7 @@ import com.godiegh.clipx.ClipxApplication
 import com.godiegh.clipx.JoinMode
 import com.godiegh.clipx.JoinModePrefs
 import com.godiegh.clipx.P2pPrefs
+import com.godiegh.clipx.isWifiDirectP2pSupported
 import com.godiegh.clipx.systemSaveSupported
 import com.godiegh.clipx.ui.theme.ClipxError
 import com.godiegh.clipx.ui.theme.LocalClipxPalette
@@ -64,7 +65,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
-fun SettingsScreen(onBack: () -> Unit, highlightP2p: Boolean = false) {
+fun SettingsScreen(
+    onBack: () -> Unit,
+    highlightP2p: Boolean = false,
+    p2pSupported: Boolean? = null,
+) {
     val scroll = rememberScrollState()
     val isScrolled by remember { derivedStateOf { scroll.value > 0 } }
     Column(Modifier.fillMaxSize()) {
@@ -149,7 +154,7 @@ fun SettingsScreen(onBack: () -> Unit, highlightP2p: Boolean = false) {
                 ) { SoonAction("Create") }
                 SettingRow("Join another network") { SoonAction("Join") }
                 JoinMethodRow()
-                P2pRow(highlightP2p)
+                P2pRow(highlightP2p, p2pSupported)
             }
             SettingsSection("Privacy & Security") {
                 SettingRow(
@@ -250,7 +255,7 @@ private fun SettingRow(
 
 /** Real setting: turning it off stops the search and leaves the group. */
 @Composable
-private fun P2pRow(highlight: Boolean) {
+private fun P2pRow(highlight: Boolean, coreSupport: Boolean?) {
     val requester = remember { BringIntoViewRequester() }
     var lit by remember { mutableStateOf(highlight) }
     LaunchedEffect(Unit) {
@@ -265,6 +270,8 @@ private fun P2pRow(highlight: Boolean) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var enabled by remember { mutableStateOf(P2pPrefs.isEnabled(context)) }
+    // What the core reports; asked directly only until the core is up.
+    val supported = coreSupport ?: isWifiDirectP2pSupported(context)
     Box(
         Modifier
             .bringIntoViewRequester(requester)
@@ -273,10 +280,15 @@ private fun P2pRow(highlight: Boolean) {
                 else Color.Transparent,
             ),
     ) {
-        SettingRow("Wi-Fi Direct P2P", "Phone to phone, no network or password") {
+        SettingRow(
+            "Wi-Fi Direct P2P",
+            if (supported) "Phone to phone, no network or password"
+            else "Not available on this device",
+        ) {
             Box(Modifier.size(width = 40.dp, height = 24.dp), contentAlignment = Alignment.Center) {
                 Switch(
-                    checked = enabled,
+                    checked = enabled && supported,
+                    enabled = supported,
                     onCheckedChange = { on ->
                         P2pPrefs.setEnabled(context, on)
                         enabled = on

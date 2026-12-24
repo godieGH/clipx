@@ -21,6 +21,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -39,6 +40,8 @@ private data class HelpTopic(
     val summary: String,
     /** Heading to text, shown when the topic is open. */
     val parts: List<Pair<String, String>>,
+    /** Stable name Diagnostics links to; shared with the desktop Help. */
+    val id: String = "",
 )
 
 private data class HelpSection(val title: String, val topics: List<HelpTopic>)
@@ -50,8 +53,8 @@ private fun way(title: String, summary: String, gives: String, setup: String, li
         listOf("What you get" to gives, "Set up" to setup, "Limits" to limits),
     )
 
-private fun problem(title: String, steps: String) =
-    HelpTopic(title, "What to do", listOf("Try this" to steps))
+private fun problem(title: String, steps: String, id: String = "") =
+    HelpTopic(title, "What to do", listOf("Try this" to steps), id)
 
 private val helpSections = listOf(
     HelpSection(
@@ -75,7 +78,7 @@ private val helpSections = listOf(
                 "Same Wi-Fi or wired network",
                 "The usual way. Best when you have a router.",
                 "Phones and computers find each other automatically, and you keep your Internet. A computer may use a cable to the same router.",
-                "Join both devices to the same network. On Windows, allow Clipx on private networks when the firewall asks.",
+                "Join both devices to the same network. The Windows installer asks to let devices on your local network reach Clipx.",
                 "Guest, office, hotel and public networks often stop devices from seeing each other. Speed depends on the router.",
             ),
             way(
@@ -113,7 +116,28 @@ private val helpSections = listOf(
         listOf(
             problem(
                 "The other device does not appear",
-                "Check both are on the same network and Clipx is running on both. Turn off any VPN. Allow Clipx in the computer's firewall. If the network blocks devices, use a hotspot.",
+                "Check both are on the same network and Clipx is running on both. Turn off any VPN. If the network blocks devices, use a hotspot.",
+                "discovery",
+            ),
+            problem(
+                "The computer’s firewall blocks Clipx",
+                "Other devices on your network must be allowed to reach the computer. On Windows, run the Clipx installer again and accept the firewall request, and remove any rule that blocks Clipx. On Linux or macOS, open Diagnostics on the computer for the steps.",
+                "firewall",
+            ),
+            problem(
+                "No local network",
+                "Turn Wi-Fi on and join the same network as the other device, or share a hotspot from one of them. Internet access is not needed.",
+                "no-network",
+            ),
+            problem(
+                "A VPN is on",
+                "A VPN can send traffic away from your local network. Turn it off while you use Clipx.",
+                "vpn",
+            ),
+            problem(
+                "Permissions",
+                "Wi-Fi Direct and network sharing need permission to find nearby devices (Location on Android 12 and older). Tap Allow on Nearby Devices, or enable it under Android’s app settings for Clipx. Notifications are optional: without them you may miss transfers and requests.",
+                "permissions",
             ),
             problem(
                 "No radar on Nearby Devices",
@@ -121,7 +145,8 @@ private val helpSections = listOf(
             ),
             problem(
                 "Wi-Fi Direct P2P does not connect",
-                "Keep the phones close, with Nearby Devices open on both. Accept the Android prompt. Stop any hotspot. Leave the screen and open it again, or turn Wi-Fi off and on.",
+                "Keep the phones close, with Nearby Devices open on both. Accept the Android prompt. Stop any hotspot. Leave the screen and open it again, or turn Wi-Fi off and on. A connection stays after you leave the screen; turning the setting off ends it.",
+                "p2p",
             ),
             problem(
                 "Pairing does not finish",
@@ -158,9 +183,27 @@ private val helpSections = listOf(
 )
 
 @Composable
-fun HelpScreen(onBack: () -> Unit, onOpenP2pSettings: () -> Unit) {
+fun HelpScreen(
+    onBack: () -> Unit,
+    onOpenP2pSettings: () -> Unit,
+    onOpenDiagnostics: () -> Unit,
+    initialTopic: String? = null,
+) {
     val palette = LocalClipxPalette.current
     val listState = rememberLazyListState()
+    LaunchedEffect(initialTopic) {
+        // Each section is a header item followed by its topics.
+        var index = 0
+        for (section in helpSections) {
+            index++
+            val at = section.topics.indexOfFirst { it.id.isNotEmpty() && it.id == initialTopic }
+            if (at >= 0) {
+                listState.scrollToItem(index + at)
+                return@LaunchedEffect
+            }
+            index += section.topics.size
+        }
+    }
     val elevated by remember { derivedStateOf { listState.canScrollBackward } }
 
     Column(Modifier.fillMaxSize()) {
@@ -181,11 +224,12 @@ fun HelpScreen(onBack: () -> Unit, onOpenP2pSettings: () -> Unit) {
                     )
                 }
                 items(section.topics) { topic ->
-                    HelpCard(topic, palette.mutedText)
+                    HelpCard(topic, palette.mutedText, topic.id.isNotEmpty() && topic.id == initialTopic)
                     Spacer(Modifier.height(10.dp))
                 }
             }
             item {
+                TextButton(onClick = onOpenDiagnostics) { Text("Open Diagnostics") }
                 TextButton(onClick = onOpenP2pSettings) { Text("Open Wi-Fi Direct P2P setting") }
             }
         }
@@ -193,8 +237,12 @@ fun HelpScreen(onBack: () -> Unit, onOpenP2pSettings: () -> Unit) {
 }
 
 @Composable
-private fun HelpCard(topic: HelpTopic, muted: androidx.compose.ui.graphics.Color) {
-    var open by rememberSaveable(topic.title) { mutableStateOf(false) }
+private fun HelpCard(
+    topic: HelpTopic,
+    muted: androidx.compose.ui.graphics.Color,
+    startOpen: Boolean,
+) {
+    var open by rememberSaveable(topic.title, startOpen) { mutableStateOf(startOpen) }
     GlassCard {
         Column(
             Modifier

@@ -27,3 +27,9 @@
 .diagnostics-error { color:#d94848; margin:7px 10px 0; font-size:12px; }
 @media (max-width:520px) { .diagnostics-summary { grid-template-columns:1fr; } .diagnostics-heading { align-items:stretch; } }
 .diagnostics-log-panel { overflow:visible; }
+/* Help topics and firewall guidance: body text would otherwise inherit the 16px root size. */
+.diagnostics-card p,.diagnostics-card details { margin:0; font-size:12px; line-height:1.5; }
+.diagnostics-card summary { font-size:13px; font-weight:600; line-height:1.4; cursor:pointer; }
+details.diagnostics-card[open]>summary { margin-bottom:3px; }
+.diagnostics-card .diagnostics-card>span { font-size:12px; }
+.diagnostics-card .word-button { align-self:flex-start; }

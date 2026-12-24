@@ -1,4 +1,5 @@
 mod core_supervisor;
+mod firewall;
 mod nc_store;
 mod notification_center;
 
@@ -495,6 +496,7 @@ pub fn run() {
         })
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
+            firewall::get_firewall_guidance,
             get_this_device_identity,
             get_paired_devices,
             get_available_devices,

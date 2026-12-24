@@ -1,6 +1,5 @@
 package com.godiegh.clipx
 
-import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
@@ -22,6 +21,7 @@ import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.util.Log
 import com.godiegh.clipx.ffi.ActivationCompletion
+import com.godiegh.clipx.ffi.DisconnectCompletion
 import com.godiegh.clipx.ffi.MobileActivationFailure
 import com.godiegh.clipx.ffi.MobileActivationRequest
 import com.godiegh.clipx.ffi.MobileActivationResult
@@ -317,15 +317,15 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
         if (kind != MobileLinkKind.WIFI_DIRECT) {
             return MobileNetworkLink(name, name, kind, role, state, addresses, metrics)
         }
-        // A p2p interface can be up before a group exists. Without an IPv4
-        // address it cannot carry Clipx traffic.
-        val hasIpv4 = addresses.any { '.' in it.address }
+        // A p2p interface can be up before a group exists. It is usable only
+        // with a confirmed group and an IPv4 address.
+        val usable = addresses.any { '.' in it.address } && direct?.hasGroup(name) != false
         return MobileNetworkLink(
             name,
             name,
             kind,
             direct?.roleOf(name) ?: role,
-            if (hasIpv4) state else MobileLinkState.DOWN,
+            if (usable) state else MobileLinkState.DOWN,
             addresses,
             metrics,
         )
@@ -371,8 +371,7 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
         get() = wifi != null && appContext.packageManager.hasSystemFeature(PackageManager.FEATURE_WIFI)
 
     private val supportsP2p: Boolean
-        get() = hasWifiHardware && p2p != null &&
-                appContext.packageManager.hasSystemFeature(PackageManager.FEATURE_WIFI_DIRECT)
+        get() = isWifiDirectP2pSupported(appContext)
 
     /**
      * Whether this phone can host a Wi-Fi Direct group on the 5 GHz band.
@@ -400,13 +399,8 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
         else -> MobileWifiRadio.OFF
     }
 
-    private fun hotspotPermissions(): List<String> =
-        if (Build.VERSION.SDK_INT >= 33) listOf(Manifest.permission.NEARBY_WIFI_DEVICES)
-        else listOf(Manifest.permission.ACCESS_FINE_LOCATION)
-
-    private fun missingHotspotPermissions(): List<String> = hotspotPermissions().filter {
-        appContext.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED
-    }
+    private fun missingHotspotPermissions(): List<String> =
+        ClipxPermissions.missingNearby(appContext)
 
     private fun support(
         status: MobileSupportStatus,
@@ -747,9 +741,13 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
         if (handle.startsWith(WifiDirectP2p.HANDLE_PREFIX)) direct?.isAlive(handle) == true
         else null
 
-    override fun disconnectWifiDirect(): MobileOperationResult {
-        direct?.disconnect()
-        return MobileOperationResult(null)
+    override fun disconnectWifiDirect(completion: DisconnectCompletion) {
+        val p2pDirect = direct
+        if (p2pDirect == null) {
+            completion.complete(MobileOperationResult(null))
+            return
+        }
+        p2pDirect.disconnect { error -> completion.complete(MobileOperationResult(error)) }
     }
 
     private class HotspotStartException(val reason: Int) : Exception()
@@ -798,8 +796,22 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
 
         var reason = p2pCreateGroup(manager, channel, config)
         if (reason == WifiP2pManager.BUSY) {
-            // A group left over from before blocks a new one.
-            p2pRemoveGroup(manager, channel)
+            // Only a group Clipx made may be removed to make room.
+            val existing = p2pGroupInfo(manager, channel)?.networkName
+            if (existing != null) {
+                if (!existing.startsWith(FAST_NETWORK_PREFIX) &&
+                    existing != P2pPrefs.ownedGroup(appContext)
+                ) {
+                    runCatching { channel.close() }
+                    return failure(
+                        MobileActivationFailure.UNAVAILABLE,
+                        "Another Wi-Fi Direct connection is active. Disconnect it in Android settings, then try again.",
+                    )
+                }
+                p2pRemoveGroup(manager, channel)
+            } else {
+                delay(GROUP_SETTLE_MS.milliseconds)
+            }
             reason = p2pCreateGroup(manager, channel, config)
         }
         if (reason != null) {
@@ -884,19 +896,24 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
         channel: WifiP2pManager.Channel,
     ): WifiP2pGroup? {
         repeat(GROUP_INFO_ATTEMPTS) {
-            val group = suspendCancellableCoroutine<WifiP2pGroup?> { cont ->
-                try {
-                    manager.requestGroupInfo(channel) { g -> if (cont.isActive) cont.resume(g) }
-                } catch (_: SecurityException) {
-                    if (cont.isActive) cont.resume(null)
-                }
-            }
+            val group = p2pGroupInfo(manager, channel)
             if (group != null && group.isGroupOwner && !group.networkName.isNullOrEmpty()) {
                 return group
             }
             delay(GROUP_INFO_INTERVAL_MS.milliseconds)
         }
         return null
+    }
+
+    private suspend fun p2pGroupInfo(
+        manager: WifiP2pManager,
+        channel: WifiP2pManager.Channel,
+    ): WifiP2pGroup? = suspendCancellableCoroutine { cont ->
+        try {
+            manager.requestGroupInfo(channel) { g -> if (cont.isActive) cont.resume(g) }
+        } catch (_: SecurityException) {
+            if (cont.isActive) cont.resume(null)
+        }
     }
 
     private fun randomToken(length: Int): String {
@@ -1096,8 +1113,17 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
                             runCatching { entry.channel.close() }
                         }
                     }
-                    runCatching { manager.removeGroup(entry.channel, closeChannel) }
-                        .onFailure { runCatching { entry.channel.close() } }
+                    runCatching {
+                        // Ours may already be gone and another group in its place.
+                        manager.requestGroupInfo(entry.channel) { current ->
+                            if (current?.networkName == entry.credentials.ssid) {
+                                runCatching { manager.removeGroup(entry.channel, closeChannel) }
+                                    .onFailure { runCatching { entry.channel.close() } }
+                            } else {
+                                runCatching { entry.channel.close() }
+                            }
+                        }
+                    }.onFailure { runCatching { entry.channel.close() } }
                 }
                 announceInterfaceChange()
             }

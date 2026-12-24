@@ -166,6 +166,11 @@ class NetworkGuidanceModel(
     suspend fun searchNearby() {
         application.bridgeFlow.collectLatest { service ->
             if (service == null || !P2pPrefs.isEnabled(application)) return@collectLatest
+            if (guidance?.canWifiDirectP2p != true) return@collectLatest
+            // Do not prompt again each time the screen resumes after a refusal.
+            if (ClipxPermissions.missingNearby(application).isNotEmpty() &&
+                ClipxPermissions.nearbyDeclined(application)
+            ) return@collectLatest
             try {
                 // Another action may be running, or the core still starting.
                 var tries = 0

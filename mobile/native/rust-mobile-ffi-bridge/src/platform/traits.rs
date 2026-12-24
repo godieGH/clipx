@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use super::adapter::{ActivationCompletion, NetworkChangeSink};
+use super::adapter::{ActivationCompletion, DisconnectCompletion, NetworkChangeSink};
 
 #[uniffi::export(with_foreign)]
 pub trait ClipboardPlatform: Send + Sync {
@@ -306,8 +306,10 @@ pub trait NetworkPlatform: Send + Sync {
     /// means the host cannot tell.
     fn activation_alive(&self, handle: String) -> Option<bool>;
 
-    /// Leaves the Wi-Fi Direct group formed with nearby devices, if any.
-    fn disconnect_wifi_direct(&self) -> MobileOperationResult;
+    /// Leaves the Wi-Fi Direct group Clipx formed, if any. Returns at once;
+    /// call `completion.complete` when the group is confirmed gone or the
+    /// removal failed.
+    fn disconnect_wifi_direct(&self, completion: Arc<DisconnectCompletion>);
 }
 
 /// Whether the Wi-Fi radio is on.

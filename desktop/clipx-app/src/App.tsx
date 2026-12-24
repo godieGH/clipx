@@ -50,6 +50,12 @@ import {
 } from "./components/DeviceParts";
 import { ClipRow, CollapsibleList } from "./components/ClipParts";
 import { NetworkGuidanceCards } from "./components/NetworkGuidanceCards";
+import {
+  FirewallCard,
+  HelpPanel,
+  useFirewallGuidance,
+} from "./components/HelpPanel";
+import type { HelpTopicId } from "./components/HelpPanel";
 import { OWN_IDENTITY, PAIRING_STATE } from "./types";
 import type {
   AvailableDevice,
@@ -1027,6 +1033,13 @@ function App() {
     paired.find((d) => d.fingerprint === detailFingerprint) ?? null;
 
   const liveLogs = useLiveLogs(screen === "diagnostics");
+  const [helpTopic, setHelpTopic] = useState<HelpTopicId | null>(null);
+  useEffect(() => {
+    if (screen !== "diagnostics") setHelpTopic(null);
+  }, [screen]);
+  const firewall = useFirewallGuidance(
+    screen === "diagnostics" || !!guidance?.quietNetwork,
+  );
   const [logLevel, setLogLevel] = useState<LogLevel>("INFO");
   // The live feed, or the saved file's tail when the core can't be reached.
   const shownLogs = () =>
@@ -1153,6 +1166,19 @@ function App() {
                     ))}
                   </div>
                 )}
+                {guidance?.quietNetwork &&
+                  firewall &&
+                  firewall.platform === "linux" && (
+                    <button
+                      className="word-button"
+                      onClick={() => {
+                        setScreen("diagnostics");
+                        setHelpTopic("firewall");
+                      }}
+                    >
+                      Can’t be found? Check the firewall
+                    </button>
+                  )}
                 {/* Below the list, never instead of it: sharing a network is
                     useful even when devices are already listed. */}
                 {guidance && (
@@ -1556,6 +1582,34 @@ function App() {
   }
 
   function renderDiagnosticsScreen() {
+    if (helpTopic) {
+      return <HelpPanel topic={helpTopic} onBack={() => setHelpTopic(null)} />;
+    }
+    // What is wrong, in the user's terms, and the Help topic that explains it.
+    const problems: [string, HelpTopicId][] = [];
+    if (guidance?.wifiRadio === "off") {
+      problems.push(["Wi-Fi is off.", "no-network"]);
+    }
+    if (guidance?.noNetwork) {
+      problems.push(["Not connected to a local network.", "no-network"]);
+    }
+    if (guidance?.quietNetwork) {
+      problems.push(["No other Clipx device has been heard.", "discovery"]);
+    }
+    if (guidance?.lastError) problems.push([guidance.lastError, "discovery"]);
+    if (firewall?.configured === false) {
+      problems.push([
+        "Other devices may be unable to reach Clipx through the firewall.",
+        "firewall",
+      ]);
+    }
+    // Windows needs no card once set up; Linux and macOS are set up by hand.
+    const showFirewall =
+      !!firewall &&
+      firewall.platform !== "windows" &&
+      (firewall.platform === "linux"
+        ? firewall.manager !== null || !!guidance?.quietNetwork
+        : !!guidance?.quietNetwork);
     const visibleLogs = shownLogs();
     const visibleLogText = visibleLogs.length
       ? visibleLogs.join("\n")
@@ -1565,13 +1619,19 @@ function App() {
       <section className="diagnostics-screen">
         <div className="diagnostics-heading">
           <div>
-            <h2>Help & diagnostics</h2>
+            <h2>Diagnostics</h2>
             <p>
               Watch what the core is doing. Clear empties this view; saved log
               files are kept.
             </p>
           </div>
           <div className="diagnostics-actions">
+            <button
+              className="word-button"
+              onClick={() => setHelpTopic("discovery")}
+            >
+              Help
+            </button>
             <button
               className="diagnostics-action-button"
               onClick={() => {
@@ -1612,6 +1672,15 @@ function App() {
             </button>
           </div>
         </div>
+        {problems.map(([text, topic]) => (
+          <div className="diagnostics-card" key={text}>
+            <strong>{text}</strong>
+            <button className="word-button" onClick={() => setHelpTopic(topic)}>
+              Learn more
+            </button>
+          </div>
+        ))}
+        {showFirewall && firewall && <FirewallCard guidance={firewall} />}
         <div className="diagnostics-summary">
           <div className="diagnostics-card">
             <span>Application version</span>

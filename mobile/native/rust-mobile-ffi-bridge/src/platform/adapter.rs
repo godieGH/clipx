@@ -3,7 +3,9 @@
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
 
-use clipx_core::netio::netlink::mobile::{ActivationDone, MobileChangeNotifier, MobileNetwork};
+use clipx_core::netio::netlink::mobile::{
+    ActivationDone, DisconnectDone, MobileChangeNotifier, MobileNetwork,
+};
 use clipx_core::netio::netlink::platform::{
     ActivationOutcome, ActivationRequest, ActivationSupport, JoinCredentials, NetworkChange,
     P2pPeerId, P2pRequestId, PlatformLink, PlatformNetworkError, ProviderCapabilities,
@@ -17,8 +19,8 @@ use super::{
     ClipboardPlatform, ClipxEventListener, MobileActivationFailure, MobileActivationRequest,
     MobileActivationResult, MobileActivationSupport, MobileGuidanceLink, MobileLinkKind,
     MobileLinkState, MobileNetworkChange, MobileNetworkGuidance, MobileNetworkLink,
-    MobileNetworkRole, MobileProviderCapabilities, MobileSupportStatus, MobileWifiBand,
-    MobileWifiFlow, MobileWifiRadio, NetworkGuidanceListener, NetworkPlatform,
+    MobileNetworkRole, MobileOperationResult, MobileProviderCapabilities, MobileSupportStatus,
+    MobileWifiBand, MobileWifiFlow, MobileWifiRadio, NetworkGuidanceListener, NetworkPlatform,
     NotificationPlatform,
 };
 
@@ -188,6 +190,27 @@ impl ActivationCompletion {
     }
 }
 
+/// Given to the host with a Wi-Fi Direct disconnect. The host calls
+/// `complete` once Android has removed the group, or failed to.
+#[derive(uniffi::Object)]
+pub struct DisconnectCompletion {
+    done: Mutex<Option<DisconnectDone>>,
+}
+
+#[uniffi::export]
+impl DisconnectCompletion {
+    /// Reports the final result. Only the first call has an effect.
+    pub fn complete(&self, result: MobileOperationResult) {
+        let done = self.done.lock().unwrap_or_else(|p| p.into_inner()).take();
+        if let Some(done) = done {
+            done(match result.error {
+                None => Ok(()),
+                Some(error) => Err(PlatformNetworkError::new(error)),
+            });
+        }
+    }
+}
+
 /// Adapts the host's [`NetworkPlatform`] to the core's [`MobileNetwork`].
 ///
 /// Conversions only. Timeouts, threading, change signalling and registration
@@ -247,11 +270,11 @@ impl MobileNetwork for NetworkPlatformAdapter {
         self.0.activation_alive(handle.to_string())
     }
 
-    fn disconnect_wifi_direct(&self) -> Result<(), PlatformNetworkError> {
-        match self.0.disconnect_wifi_direct().error {
-            None => Ok(()),
-            Some(error) => Err(PlatformNetworkError::new(error)),
-        }
+    fn disconnect_wifi_direct(&self, done: DisconnectDone) {
+        self.0
+            .disconnect_wifi_direct(Arc::new(DisconnectCompletion {
+                done: Mutex::new(Some(done)),
+            }));
     }
 
     fn bind_socket_fd(&self, fd: i32, link_id: &LinkId) -> Result<(), PlatformNetworkError> {

@@ -107,7 +107,11 @@ fun ClipxApp(viewModel: ClipxCoreViewModel) {
     val lifecycleOwner = LocalLifecycleOwner.current
     var p2pRetry by remember { mutableStateOf(0) }
     val wifiRadio = networkModel.guidance?.wifiRadio
-    LaunchedEffect(route, wifiRadio, p2pRetry, lifecycleOwner) {
+    val p2pSupported = networkModel.guidance?.canWifiDirectP2p
+    var helpTopic by remember { mutableStateOf<String?>(null) }
+    var helpFrom by remember { mutableStateOf(AppRoute.PAIR_NEW) }
+    var diagnosticsFrom by remember { mutableStateOf(AppRoute.DEVICES) }
+    LaunchedEffect(route, wifiRadio, p2pSupported, p2pRetry, lifecycleOwner) {
         if (route == AppRoute.PAIR_NEW) {
             lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 networkModel.searchNearby()
@@ -162,7 +166,10 @@ fun ClipxApp(viewModel: ClipxCoreViewModel) {
                                 },
                                 onOpenPair = { route = AppRoute.PAIR_NEW },
                                 onOpenThisDevice = { route = AppRoute.THIS_DEVICE },
-                                onOpenDiagnostics = { route = AppRoute.DIAGNOSTICS },
+                                onOpenDiagnostics = {
+                                    diagnosticsFrom = AppRoute.DEVICES
+                                    route = AppRoute.DIAGNOSTICS
+                                },
                                 activeTransfers = viewModel.activeTransferCount,
                                 onOpenTransfers = { route = AppRoute.TRANSFERS },
                                 onOpenSettings = {
@@ -221,7 +228,11 @@ fun ClipxApp(viewModel: ClipxCoreViewModel) {
                                 onBack = ::openDevices,
                                 requestId = viewModel.requestingPairId,
                                 onPair = viewModel::pair,
-                                onCantSeeDevice = { route = AppRoute.CANT_SEE_DEVICE },
+                                onCantSeeDevice = {
+                                    helpTopic = "discovery"
+                                    helpFrom = AppRoute.PAIR_NEW
+                                    route = AppRoute.CANT_SEE_DEVICE
+                                },
                                 onScanQrCode = scanWifiQr,
                                 guidance = networkModel.guidance,
                                 onRetryNearby = { p2pRetry++ },
@@ -281,7 +292,13 @@ fun ClipxApp(viewModel: ClipxCoreViewModel) {
                             )
 
                             AppRoute.CANT_SEE_DEVICE -> HelpScreen(
-                                onBack = { route = AppRoute.PAIR_NEW },
+                                onBack = { route = helpFrom },
+                                initialTopic = helpTopic,
+                                onOpenDiagnostics = {
+                                    diagnosticsFrom = AppRoute.CANT_SEE_DEVICE
+                                    // Back from Diagnostics returns to the same topic.
+                                    route = AppRoute.DIAGNOSTICS
+                                },
                                 onOpenP2pSettings = {
                                     p2pSettingsFrom = AppRoute.CANT_SEE_DEVICE
                                     route = AppRoute.SETTINGS
@@ -299,7 +316,24 @@ fun ClipxApp(viewModel: ClipxCoreViewModel) {
 
                             AppRoute.DIAGNOSTICS -> DiagnosticsScreen(
                                 logs = viewModel.diagnosticLogs,
-                                onBack = ::openDevices,
+                                guidance = networkModel.guidance,
+                                vpnActive = networkModel.vpnActive,
+                                onOpenHelp = { topic ->
+                                    helpTopic = topic
+                                    // Help opened from Help's own Diagnostics keeps its way out.
+                                    if (diagnosticsFrom != AppRoute.CANT_SEE_DEVICE) {
+                                        helpFrom = AppRoute.DIAGNOSTICS
+                                    }
+                                    route = AppRoute.CANT_SEE_DEVICE
+                                },
+                                onBack = {
+                                    if (diagnosticsFrom == AppRoute.CANT_SEE_DEVICE) {
+                                        route = AppRoute.CANT_SEE_DEVICE
+                                        diagnosticsFrom = AppRoute.DEVICES
+                                    } else {
+                                        openDevices()
+                                    }
+                                },
                                 onRefresh = viewModel::refreshDiagnosticLogs,
                                 onClear = viewModel::clearDiagnosticLogs,
                             )
@@ -343,6 +377,7 @@ fun ClipxApp(viewModel: ClipxCoreViewModel) {
                                     p2pSettingsFrom?.let { route = it } ?: openDevices()
                                 },
                                 highlightP2p = p2pSettingsFrom != null,
+                                p2pSupported = p2pSupported,
                             )
                         }
                     }

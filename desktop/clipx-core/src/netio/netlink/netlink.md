@@ -199,7 +199,7 @@ Every platform provider should:
 10. Treat `watch` as a bare "something changed" signal. The manager re-reads the links after every notification, so providers should not try to encode state in it.
 11. Declare optional abilities as capabilities, and declare one only if it works on the current platform and OS version.
 12. Report `changed_system = false` when an activation changed nothing because the platform was already in the requested state.
-13. Report Wi-Fi Direct discovery through watch_p2p and p2p_snapshot, not through NetworkChange,
+13. Never report raw Wi-Fi Direct peers as links. A provider that lets the user pick peers reports them through `watch_p2p` and `p2p_snapshot`; Android connects to Clipx peers itself and does not expose them.
 14. Declare can_wifi_direct_p2p only where the OS supports non-legacy P2P.
 15. Declare a capability when the platform can do the operation, even if it needs a permission or the user's involvement. Report those requirements through `activation_support`, not by leaving the capability out (see section 13.8).
 16. Report a limitation honestly. An operation that cannot be done, or cannot be undone, must say so instead of appearing to succeed.
@@ -296,7 +296,7 @@ A link is ready when it is not known to be down and has at least one usable IPv4
 
 ## 13. Activation
 
-13.1 Activation means enabling Wi-Fi, starting a hotspot, creating a Wi-Fi Direct group, or joining a network. It is always initiated by the user, never automatically.
+13.1 Activation means enabling Wi-Fi, starting a hotspot, creating a Wi-Fi Direct group, joining a network, or starting a P2P search. It always follows from something the user did (for P2P, opening Nearby Devices with the feature enabled).
 
 13.2 The manager checks the provider's declared capabilities first. If the capability is missing, it fails with an "unsupported" error and does not call the platform.
 
@@ -306,9 +306,21 @@ A link is ready when it is not known to be down and has at least one usable IPv4
 
 13.5 On shutdown the manager undoes the activations it made, newest first. A failure to undo one is logged and does not stop the rest.
 
-13.6 Real Wi-Fi Direct (P2P) is activated in steps: discovery, connect or accept, then the group forms. It needs no credentials. The user starts it by opening the nearby devices screen; while that screen is open a provider may connect to the Clipx devices it discovers without a further Clipx prompt, and the system's own confirmation still applies. Leaving the screen stops discovery and keeps a formed group. Turning the feature off leaves the group. Discovered devices are not links. A link exists only once the group forms, and it is then reported like any other link with kind WifiDirect and a negotiated role.
+13.6 Real Wi-Fi Direct (P2P).
 
-13.7 Legacy Wi-Fi Direct (StartWifiDirectGroup) remains the cross-platform mode, because it is the only one a device without P2P support can join.
+**Who does what.** Core (the Controller) owns the common lifecycle and policy: when a search is asked for, stopped or torn down. Platform providers perform the native OS operations. Android uses the Wi-Fi Direct APIs (`WifiP2pManager`, DNS-SD service discovery). P2P adds no identity, pairing or transport of its own.
+
+**Capability.** `can_wifi_direct_p2p` means the device can discover and connect to peers. It is separate from `can_host_wifi_direct_group`, which is hosting a legacy password network. Where P2P is unsupported the setting is disabled with an explanation and no search is started.
+
+**Search.** When the feature is enabled and supported, entering Nearby Devices starts discovery and advertising. The provider may connect to Clipx devices it finds without a further Clipx prompt; the system's own confirmation still applies. Leaving the screen stops discovery and advertising and abandons a negotiation that has not formed a group. It keeps a formed group. Nearby Devices itself stays available when P2P is off or unsupported, showing devices found by ordinary discovery, pairing and Help.
+
+**States.** Searching, a raw peer seen, negotiating, group formed, and link usable are different things. Raw peers are never shown as devices and are never links. A link exists only once the platform confirms the group and the interface has an IPv4 address; it then has kind `WifiDirect` and the negotiated role. Normal Clipx discovery and transport run over it.
+
+**Disabling.** Turning the feature off stops the search and removes the group Clipx formed. `disconnect_wifi_direct` is asynchronous: the provider answers only when the OS reports the group gone, or that removal failed (the core also gives up after `DISCONNECT_TIMEOUT`). A failure is reported in the guidance. A new search is refused while a disconnect is pending. Netlink updates the link when the provider signals the change and it re-reads the interfaces.
+
+**Ownership.** The provider removes only a group it formed: one that answers its own connect request, or one that formed during a search and includes a device that advertised Clipx. The group's network name, as reported by the OS, is kept across restarts and forgotten once the group no longer exists. A group that Clipx cannot prove is its own is left alone. Known limit: a group that forms after the process dies mid-negotiation is not adopted and has to be disconnected in system settings.
+
+13.7 Legacy Wi-Fi Direct (StartWifiDirectGroup) is a hosted password network. A device joins it like any Wi-Fi network (typed or from a QR code), so it works for devices without P2P support. It is independent of 13.6.
 
 13.8 Support is not authorization. `capabilities` says whether the platform supports an operation. `activation_support` says what a request needs right now: it is `Supported`, `TemporarilyUnavailable` or `Unsupported`, and a supported request may additionally require a runtime permission, require the user to complete a system prompt, or carry platform limitations. These requirements combine. A user-mediated operation is therefore supported, not unsupported. Example: on current Android an app cannot switch Wi-Fi on, but it can ask the user to, so `can_enable_wifi` is declared and `activation_support` reports `requires_user_interaction`.
 

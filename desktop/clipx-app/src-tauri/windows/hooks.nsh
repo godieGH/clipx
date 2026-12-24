@@ -27,6 +27,27 @@ Var ClipxCli
 
 !define CLIPX_REG_KEY "Software\godiegh\Clipx"
 
+; Firewall: clipx-core.exe accepts connections from the local subnet only, on
+; any port (the transport port is dynamic when 8080 is taken). All network
+; profiles are included because Windows classes hotspots and new networks as
+; Public. This needs one administrator prompt; /NOFIREWALL skips it.
+!define CLIPX_FW_TCP "Clipx local network (TCP-In)"
+!define CLIPX_FW_UDP "Clipx local network (UDP-In)"
+
+; Leaves "0" in $0 only if both rules exist. Needs no elevation.
+!macro CLIPX_FW_CHECK
+  nsExec::Exec 'netsh advfirewall firewall show rule name="${CLIPX_FW_TCP}"'
+  Pop $0
+  ${If} $0 == 0
+    nsExec::Exec 'netsh advfirewall firewall show rule name="${CLIPX_FW_UDP}"'
+    Pop $0
+  ${EndIf}
+!macroend
+
+; Only rules with Clipx's names and program are deleted, never anyone else's.
+!define CLIPX_FW_DELETE `netsh advfirewall firewall delete rule name="${CLIPX_FW_TCP}" program="$INSTDIR\clipx-core.exe" & netsh advfirewall firewall delete rule name="${CLIPX_FW_UDP}" program="$INSTDIR\clipx-core.exe"`
+!define CLIPX_FW_ADD `netsh advfirewall firewall add rule name="${CLIPX_FW_TCP}" dir=in action=allow program="$INSTDIR\clipx-core.exe" protocol=TCP remoteip=localsubnet profile=any & netsh advfirewall firewall add rule name="${CLIPX_FW_UDP}" dir=in action=allow program="$INSTDIR\clipx-core.exe" protocol=UDP remoteip=localsubnet profile=any`
+
 ; ---- stop a leftover core (see "; CLIPX:" in installer.nsi) ----
 ; The core is a separate process that can outlive the app. The installer calls
 ; this right after the app has been closed, so the app's watchdog is gone and
@@ -106,6 +127,47 @@ Var ClipxCli
     Pop $0
   FunctionEnd
 
+  Function ClipxFirewallInstall
+    Push $0
+    Push $1
+
+    ${GetOptions} $CMDLINE "/NOFIREWALL" $0
+    ${IfNot} ${Errors}
+      Goto fw_done
+    ${EndIf}
+
+    ; Already set up for this location: no prompt on updates and repairs.
+    ReadRegStr $1 HKCU "${CLIPX_REG_KEY}" "FirewallDir"
+    ${If} $1 == $INSTDIR
+      !insertmacro CLIPX_FW_CHECK
+      ${If} $0 == 0
+        Goto fw_done
+      ${EndIf}
+    ${EndIf}
+
+    ; An unattended install must not wait on a prompt nobody will answer.
+    ${If} ${Silent}
+      UserInfo::GetAccountType
+      Pop $0
+      ${If} $0 != "Admin"
+        Goto fw_done
+      ${EndIf}
+    ${EndIf}
+
+    ExecShellWait "runas" "$SYSDIR\cmd.exe" '/C ${CLIPX_FW_DELETE} & ${CLIPX_FW_ADD}' SW_HIDE
+
+    !insertmacro CLIPX_FW_CHECK
+    ${If} $0 == 0
+      WriteRegStr HKCU "${CLIPX_REG_KEY}" "FirewallDir" "$INSTDIR"
+    ${ElseIf} $PassiveMode <> 1
+      MessageBox MB_OK|MB_ICONEXCLAMATION "Clipx was installed, but it was not allowed through Windows Firewall, so other devices may be unable to connect to this computer. Run the installer again and accept the administrator request to fix this." /SD IDOK
+    ${EndIf}
+
+  fw_done:
+    Pop $1
+    Pop $0
+  FunctionEnd
+
   ; Called from NSIS_HOOK_POSTINSTALL (inside Section Install, after the
   ; template copied every externalBin).
   Function ClipxApplyComponents
@@ -157,10 +219,22 @@ Var ClipxCli
 
 !macro NSIS_HOOK_POSTINSTALL
   Call ClipxApplyComponents
+  Call ClipxFirewallInstall
 !macroend
 
 
 !macro NSIS_HOOK_PREUNINSTALL
+
+  ; Firewall rules stay across updates and go on a real uninstall.
+  ${If} $UpdateMode <> 1
+    Push $0
+    !insertmacro CLIPX_FW_CHECK
+    ${If} $0 == 0
+      ExecShellWait "runas" "$SYSDIR\cmd.exe" '/C ${CLIPX_FW_DELETE}' SW_HIDE
+    ${EndIf}
+    DeleteRegValue HKCU "${CLIPX_REG_KEY}" "FirewallDir"
+    Pop $0
+  ${EndIf}
 
   ; Explorer integration
   DeleteRegKey HKCU "Software\Classes\*\shell\ClipX"

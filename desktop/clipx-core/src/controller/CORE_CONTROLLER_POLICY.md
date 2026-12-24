@@ -302,7 +302,7 @@ Real P2P uses the provider's peer discovery and negotiated connection, not the S
 
 - Starting P2P discovery does not mean a usable link exists. The Controller waits for the connection result and then for Netlink to report the link.
 - The local capability is necessary but not sufficient to prove a particular remote device can connect: drivers, OS versions and the peer's implementation all matter. Device type alone is never a guarantee.
-- P2P discovery or advertising MAY be automatic only under an explicit user preference. Connecting to a selected peer is user-controlled. Accepting an unidentified incoming request is always user-controlled.
+- P2P discovery or advertising MAY be automatic only under an explicit user preference. Connecting to a selected peer is user-controlled, except that with the feature enabled and Nearby Devices open, a provider MAY connect to a device advertising the Clipx service; the system confirmation still applies and pairing is still required. Accepting an unidentified incoming request is always user-controlled.
 - Automatic negotiation with a known, trusted peer MAY be added only if the P2P provider supplies a verifiable Clipx identity for the peer and the Controller can check that device's permission. A provider peer ID plus a display name is not sufficient for that decision.
 - Normal Clipx pairing and trust still apply after network-level connectivity exists.
 
@@ -427,7 +427,7 @@ Some platforms have native automation outside Netlink, for example a mobile app'
 This policy deliberately refines some Netlink rules. The two documents MUST be kept consistent and updated together. Netlink's text MUST say:
 
 1. Activation is initiated either by an explicit user request, or by the Controller when a specific automation permission is enabled. Operations not covered by a permission remain user-confirmed. (Replaces any "always by the user, never automatically" wording.)
-2. Real P2P discovery MAY start automatically only under an explicit user opt-in. Connecting to a selected peer and accepting an incoming request stay user-controlled. Discovered P2P devices are not links; a link exists only after group formation.
+2. Real P2P discovery runs only while Nearby Devices is open and the feature is enabled (netlink.md 13.6). Accepting an unidentified incoming request stays user-controlled. Discovered P2P devices are not links; a link exists only after group formation.
 3. Legacy Wi-Fi Direct stays distinct from real P2P. Group creation and credential display are user-confirmed by default.
 4. The Discovery readiness gate stays if that remains the startup policy. The Controller and the monitor start before a ready link exists. A passive wildcard transport listener MAY start earlier. Link-dependent outbound operations need a usable path.
 5. Waiting for a ready link never blocks activation or recovery requests.

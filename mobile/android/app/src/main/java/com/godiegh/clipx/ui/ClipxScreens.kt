@@ -128,6 +128,7 @@ import com.godiegh.clipx.FloatingButtonPrefs
 import com.godiegh.clipx.JoinMode
 import com.godiegh.clipx.NetworkGuidanceModel
 import com.godiegh.clipx.OutgoingFile
+import com.godiegh.clipx.ClipxPermissions
 import com.godiegh.clipx.P2pPhase
 import com.godiegh.clipx.P2pPrefs
 import com.godiegh.clipx.P2pStatus
@@ -1011,12 +1012,19 @@ fun PairNewDeviceScreen(
     val elevated by remember { derivedStateOf { listState.canScrollBackward } }
     val context = LocalContext.current
     val p2pPhase by P2pStatus.phase.collectAsState()
+    val p2pError by P2pStatus.error.collectAsState()
+    val needsPermission = ClipxPermissions.missingNearby(context).isNotEmpty() &&
+            ClipxPermissions.nearbyDeclined(context)
     val p2pStatus = when {
         guidance == null -> null
         !guidance.canWifiDirectP2p -> "Wi-Fi Direct P2P is not supported on this phone."
         !P2pPrefs.isEnabled(context) -> "Wi-Fi Direct P2P is turned off."
         p2pPhase == P2pPhase.CONNECTED -> "Connected through Wi-Fi Direct P2P."
         p2pPhase == P2pPhase.CONNECTING -> "Connecting over Wi-Fi Direct P2P…"
+        p2pPhase == P2pPhase.SETTING_UP -> "Almost there, setting up the connection…"
+        p2pPhase == P2pPhase.DISCONNECTING -> "Disconnecting Wi-Fi Direct P2P…"
+        needsPermission -> "Wi-Fi Direct needs your permission to find nearby devices."
+        p2pError != null -> p2pError
         guidance.wifiRadio == MobileWifiRadio.OFF -> "Turn on Wi-Fi to use Wi-Fi Direct P2P."
         guidance.p2pActive -> "Searching with Wi-Fi Direct P2P…"
         guidance.busy == "start_p2p" -> "Starting Wi-Fi Direct P2P…"
@@ -1028,7 +1036,9 @@ fun PairNewDeviceScreen(
 
     // The radar means Wi-Fi Direct P2P is on and at work.
     val p2pOff = guidance?.canWifiDirectP2p == true && !P2pPrefs.isEnabled(context)
-    val showRadar = !p2pOff && (guidance?.p2pActive == true || p2pPhase != P2pPhase.IDLE)
+    val showRadar = guidance?.canWifiDirectP2p == true && !p2pOff &&
+            (guidance.p2pActive || p2pPhase == P2pPhase.CONNECTING ||
+                    p2pPhase == P2pPhase.SETTING_UP)
 
     Column(modifier = Modifier.fillMaxSize()) {
         ScreenHeader("Nearby Devices", onBack, elevated = elevated) {
@@ -1092,7 +1102,10 @@ fun PairNewDeviceScreen(
                         TextButton(onClick = onOpenP2pSettings) { Text("Open Settings") }
                     }
                     if (canRetry) {
-                        TextButton(onClick = onRetryNearby) { Text("Try again") }
+                        TextButton(onClick = {
+                            ClipxPermissions.clearNearbyDeclined(context)
+                            onRetryNearby()
+                        }) { Text(if (needsPermission) "Allow" else "Try again") }
                     }
                 }
             }
@@ -1845,6 +1858,9 @@ private fun PendingFileRow(file: OutgoingFile, onRemove: () -> Unit, onRetry: ()
 @Composable
 fun DiagnosticsScreen(
     logs: List<String>,
+    guidance: MobileNetworkGuidance?,
+    vpnActive: Boolean,
+    onOpenHelp: (String) -> Unit,
     onBack: () -> Unit,
     onRefresh: () -> Unit,
     onClear: () -> Unit,
@@ -1853,18 +1869,55 @@ fun DiagnosticsScreen(
     val clipboardManager = LocalClipboardManager.current
     val listState = rememberLazyListState()
     val elevated by remember { derivedStateOf { listState.canScrollBackward } }
+    val context = LocalContext.current
+    val version = remember {
+        runCatching {
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName
+        }.getOrNull() ?: "unknown"
+    }
+    val coreStatus = if (guidance != null) "running" else "not reachable"
+    val levels = listOf("Errors", "Warnings", "Info", "Debug")
+    val connectionError by P2pStatus.error.collectAsState()
+    var level by rememberSaveable { mutableStateOf("Debug") }
+    val shown = logs.filter { line ->
+        // Lines read "<time> <LEVEL> <target> <fields>".
+        val rank = when (line.split(' ').getOrNull(1)) {
+            "ERROR" -> 0
+            "WARN" -> 1
+            "INFO" -> 2
+            else -> 3
+        }
+        rank <= levels.indexOf(level)
+    }
+    // What is wrong, in the user's terms, and the Help topic that says what to do.
+    val problems = buildList {
+        if (guidance != null) {
+            if (guidance.wifiRadio == MobileWifiRadio.OFF) add("Wi-Fi is off." to "no-network")
+            else if (guidance.noNetwork) add("Not connected to a local network." to "no-network")
+            if (guidance.quietNetwork) add("No other Clipx device has been heard." to "discovery")
+            if (guidance.canWifiDirectP2p && ClipxPermissions.nearbyDeclined(context) &&
+                ClipxPermissions.missingNearby(context).isNotEmpty()
+            ) add("Wi-Fi Direct is missing a permission." to "permissions")
+            if (guidance.lastError.isNotEmpty()) add(guidance.lastError to "discovery")
+        }
+        if (vpnActive) add("A VPN is on and may hide nearby devices." to "vpn")
+        connectionError?.let { add(it to "p2p") }
+    }
     LaunchedEffect(Unit) {
         while (true) {
             onRefresh(); delay(1_000.milliseconds)
         }
     }
-    LaunchedEffect(logs.lastOrNull()) { if (logs.isNotEmpty()) listState.animateScrollToItem(logs.lastIndex) }
+    LaunchedEffect(shown.lastOrNull()) {
+        if (shown.isNotEmpty()) listState.animateScrollToItem(shown.lastIndex)
+    }
     Column(modifier = Modifier.fillMaxSize()) {
         ScreenHeader(
-            "Help & diagnostics",
+            "Diagnostics",
             onBack,
             elevated = elevated,
             rightContent = {
+                TextButton(onClick = { onOpenHelp("discovery") }) { Text("Help") }
                 IconButton(onClick = onRefresh) {
                     Icon(
                         Icons.Filled.Refresh,
@@ -1873,8 +1926,13 @@ fun DiagnosticsScreen(
                     )
                 }
                 IconButton(
-                    onClick = { clipboardManager.setText(AnnotatedString(logs.joinToString("\n"))) },
-                    enabled = logs.isNotEmpty()
+                    onClick = {
+                        val header = "Clipx diagnostic report\nApplication version: $version\n" +
+                                "Platform: Android ${android.os.Build.VERSION.RELEASE}\n" +
+                                "Core status: $coreStatus\n\n"
+                        clipboardManager.setText(AnnotatedString(header + shown.joinToString("\n")))
+                    },
+                    enabled = true
                 ) {
                     Icon(
                         Icons.Filled.ContentCopy,
@@ -1893,7 +1951,25 @@ fun DiagnosticsScreen(
         )
         GlassCard(modifier = Modifier.padding(horizontal = 18.dp, vertical = 5.dp)) {
             Text(
-                "Live diagnostic logs",
+                "Application version $version · Core status: $coreStatus",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            problems.forEach { (text, topic) ->
+                Text(
+                    "$text  Learn more ›",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpenHelp(topic) }
+                        .padding(vertical = 6.dp),
+                )
+            }
+        }
+        GlassCard(modifier = Modifier.padding(horizontal = 18.dp, vertical = 5.dp)) {
+            Text(
+                "Live logs",
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface
             )
@@ -1904,6 +1980,20 @@ fun DiagnosticsScreen(
                 color = palette.mutedText
             )
         }
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            levels.forEach { name ->
+                TextButton(onClick = { level = name }) {
+                    Text(
+                        name,
+                        color = if (name == level) MaterialTheme.colorScheme.primary
+                        else palette.mutedText,
+                    )
+                }
+            }
+        }
         LazyColumn(
             state = listState,
             modifier = Modifier
@@ -1911,14 +2001,14 @@ fun DiagnosticsScreen(
                 .fillMaxWidth(),
             contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 16.dp)
         ) {
-            if (logs.isEmpty()) item {
+            if (shown.isEmpty()) item {
                 Text(
                     "Waiting for Clipx events…",
                     style = MaterialTheme.typography.bodyMedium,
                     color = palette.mutedText,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 16.dp)
                 )
-            } else items(logs) { line ->
+            } else items(shown) { line ->
                 SelectionContainer {
                     Text(
                         line,

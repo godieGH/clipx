@@ -1,6 +1,7 @@
 package com.godiegh.clipx
 
 import android.Manifest
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -36,15 +37,9 @@ class MainActivity : ComponentActivity() {
      */
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val wanted = buildList {
-            if (Build.VERSION.SDK_INT >= 33) {
-                add(Manifest.permission.POST_NOTIFICATIONS)
-                add(Manifest.permission.NEARBY_WIFI_DEVICES)
-            } else {
-                add(Manifest.permission.ACCESS_FINE_LOCATION)
-            }
-        }.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
-        if (wanted.isNotEmpty()) requestPermissions(wanted.toTypedArray(), 100)
+        // Only notifications matter from the start. Nearby-device permissions
+        // are asked for by the feature that needs them.
+        if (savedInstanceState == null) explainNotifications()
         enableEdgeToEdge()
         handleShareIntent(intent)
         setContent {
@@ -52,6 +47,29 @@ class MainActivity : ComponentActivity() {
                 ClipxApp(coreViewModel)
             }
         }
+    }
+
+    private fun explainNotifications() {
+        if (Build.VERSION.SDK_INT < 33 ||
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED ||
+            ClipxPermissions.notificationsAsked(this)
+        ) return
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Stay informed")
+            .setMessage(
+                "Allow notifications so Clipx can show transfer progress and tell you when " +
+                        "devices send you something. Clipx still works if you say no, but " +
+                        "you may miss requests while it is in the background."
+            )
+            .setPositiveButton("Continue") { _, _ ->
+                ClipxPermissions.markNotificationsAsked(this)
+                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 100)
+            }
+            .setNegativeButton("Not now") { _, _ ->
+                ClipxPermissions.markNotificationsAsked(this)
+            }
+            .show()
     }
 
     override fun onStart() {
@@ -96,7 +114,7 @@ class MainActivity : ComponentActivity() {
         grantResults: IntArray,
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        // Lets the service start Wi-Fi Direct now that the permission may exist.
+        // Lets the service post its notification now that it may.
         ClipxCoreForegroundService.start(this)
     }
 

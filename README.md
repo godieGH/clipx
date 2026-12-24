@@ -200,6 +200,8 @@ Devices on the same network find each other by themselves. When there is no usab
 | **Join by QR code or name and password** | Windows, Android | Scan the code shown by the sharing device. Joining can disconnect your current Wi-Fi. Android asks you to confirm. |
 | **Wi-Fi Direct P2P** | Android to Android | No network name or password. Open **Nearby Devices** on both phones. It can be turned off in Settings, and support varies between phones. |
 
+**Firewall.** The Windows installer asks for administrator approval to admit devices on your local subnet to Clipx, and removes that rule on uninstall. On Linux and macOS, Clipx does not change the firewall; **Diagnostics** shows the steps.
+
 Turn off any VPN, because it can stop devices from reaching each other. The Android app has a Help screen (**Can't see your device?** on Nearby Devices) with setup steps and fixes.
 
 ## Send with Clipx (Windows right-click menu)

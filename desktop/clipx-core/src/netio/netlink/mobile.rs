@@ -59,6 +59,12 @@ pub const ACTIVATION_TIMEOUT: Duration = Duration::from_secs(120);
 /// Dropping it without calling it fails the activation.
 pub type ActivationDone = Box<dyn FnOnce(Result<ActivationOutcome, PlatformNetworkError>) + Send>;
 
+/// Reports how a Wi-Fi Direct disconnect ended.
+pub type DisconnectDone = Box<dyn FnOnce(Result<(), PlatformNetworkError>) + Send>;
+
+/// How long the host has to confirm a Wi-Fi Direct disconnect.
+pub const DISCONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+
 /// Lets the host report that the network environment changed.
 ///
 /// Like [`NetworkLinkProvider::watch`], this is a bare "something changed"
@@ -116,9 +122,14 @@ pub trait MobileNetwork: Send + Sync {
         None
     }
 
-    /// See [`NetworkLinkProvider::disconnect_wifi_direct`].
-    fn disconnect_wifi_direct(&self) -> Result<(), PlatformNetworkError> {
-        Err(PlatformNetworkError::unsupported("Wi-Fi Direct disconnect"))
+    /// See [`NetworkLinkProvider::disconnect_wifi_direct`]. Returns at once.
+    /// Call `done` exactly once, when the platform has confirmed that the
+    /// group is gone or that it could not be removed. Accepting the request
+    /// is not completion.
+    fn disconnect_wifi_direct(&self, done: DisconnectDone) {
+        done(Err(PlatformNetworkError::unsupported(
+            "Wi-Fi Direct disconnect",
+        )))
     }
 
     /// Binds the socket with file descriptor `fd` to the link `link_id`.
@@ -233,8 +244,20 @@ impl NetworkLinkProvider for MobileLinkProvider {
     }
 
     async fn disconnect_wifi_direct(&self) -> Result<(), PlatformNetworkError> {
-        let native = self.native.clone();
-        blocking(move || native.disconnect_wifi_direct()).await
+        let (sender, receiver) = oneshot::channel();
+        self.native.disconnect_wifi_direct(Box::new(move |result| {
+            // The receiver is gone if the core already gave up.
+            let _ = sender.send(result);
+        }));
+        match tokio::time::timeout(DISCONNECT_TIMEOUT, receiver).await {
+            Ok(Ok(result)) => result,
+            Ok(Err(_)) => Err(PlatformNetworkError::new(
+                "the platform stopped handling the Wi-Fi Direct disconnect without a result",
+            )),
+            Err(_) => Err(PlatformNetworkError::new(
+                "timed out waiting for Wi-Fi Direct to disconnect",
+            )),
+        }
     }
 
     async fn activate(

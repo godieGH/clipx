@@ -1,10 +1,12 @@
 package com.godiegh.clipx
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.net.wifi.WifiManager
 import android.net.wifi.WpsInfo
 import android.net.wifi.p2p.WifiP2pConfig
@@ -13,8 +15,10 @@ import android.net.wifi.p2p.WifiP2pGroup
 import android.net.wifi.p2p.WifiP2pManager
 import android.net.wifi.p2p.nsd.WifiP2pDnsSdServiceInfo
 import android.net.wifi.p2p.nsd.WifiP2pDnsSdServiceRequest
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.edit
 import com.godiegh.clipx.ffi.MobileNetworkRole
@@ -22,6 +26,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import java.net.Inet4Address
+import java.net.NetworkInterface
 import kotlin.coroutines.resume
 
 /** The user's "Wi-Fi Direct" switch. On unless turned off. */
@@ -47,11 +53,20 @@ object P2pPrefs {
     }
 }
 
-enum class P2pPhase { IDLE, CONNECTING, CONNECTED }
+/**
+ * Where a Wi-Fi Direct P2P connection stands. Searching is reported separately
+ * (the core's `p2pActive`), and a discovered raw peer is never a state.
+ * CONNECTING is negotiation, SETTING_UP is a formed group without a usable
+ * address yet, and CONNECTED is a usable link.
+ */
+enum class P2pPhase { IDLE, CONNECTING, SETTING_UP, CONNECTED, DISCONNECTING }
 
 /** What the nearby devices screen shows. Peers themselves come from core discovery. */
 object P2pStatus {
     val phase = MutableStateFlow(P2pPhase.IDLE)
+
+    /** Why the last connection attempt failed, in words for the user. */
+    val error = MutableStateFlow<String?>(null)
 }
 
 /**
@@ -85,6 +100,18 @@ internal class WifiDirectP2p(
     @Volatile
     private var group: WifiP2pGroup? = null
     private var connecting = false
+    private var disconnecting = false
+
+    /** P2P addresses of devices that advertised the Clipx service. */
+    private val clipxPeers = HashSet<String>()
+
+    /** The device Clipx last asked to connect to, and until when that counts. */
+    private var pendingTarget: String? = null
+    private var pendingUntil = 0L
+
+    /** A group that formed while Clipx was searching; ours once a member proves it. */
+    private var candidateGroup: String? = null
+    private var addressChecks = 0
     private val attempts = HashMap<String, Int>()
 
     private val receiver = object : BroadcastReceiver() {
@@ -106,7 +133,15 @@ internal class WifiDirectP2p(
     private val connectTimeout = Runnable {
         if (!connecting) return@Runnable
         Log.w(TAG, "connection did not form in time")
+        P2pStatus.error.value = CONNECT_FAILED
         cancelPending()
+    }
+
+    /** A group's address arrives shortly after the group does. */
+    private val addressCheck = Runnable {
+        addressChecks++
+        publishPhase()
+        onChanged()
     }
 
     private val rediscover = object : Runnable {
@@ -133,6 +168,8 @@ internal class WifiDirectP2p(
                 addAction(WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION)
             }
             context.registerReceiver(receiver, filter)
+            // Re-adopt, or leave if turned off, a group that outlived the process.
+            refreshGroup()
         }
     }
 
@@ -149,17 +186,76 @@ internal class WifiDirectP2p(
         }
     }
 
+    /**
+     * False only when Android has told us there is no group on this interface.
+     * Without the permission to ask, the interface is taken at its word.
+     */
+    fun hasGroup(interfaceName: String): Boolean {
+        if (!canReadGroup()) return true
+        val current = group ?: return false
+        return current.`interface`.isNullOrEmpty() || current.`interface` == interfaceName
+    }
+
     fun stop(handle: String) {
         handler.post { if (handle == liveHandle) endSearch() }
     }
 
-    /** Ends the search and leaves the group, if Clipx formed it. */
-    fun disconnect() {
+    /**
+     * Ends the search and leaves the group, if Clipx formed it. [done] runs once
+     * Android confirms the group is gone (null), or with why it is not.
+     */
+    fun disconnect(done: (String?) -> Unit) {
         handler.post {
             endSearch()
             cancelPending()
-            refreshGroup(leave = true)
+            val ch = openChannel() ?: return@post done(DISCONNECT_FAILED)
+            disconnecting = true
+            publishPhase()
+            val finish = { error: String? ->
+                disconnecting = false
+                publishPhase()
+                done(error)
+            }
+            readGroup(ch, finish) { info ->
+                onGroup(info)
+                if (info == null || !isOwned(info)) {
+                    finish(null)
+                } else {
+                    // A refusal can mean a removal is already under way, so the
+                    // group itself decides the outcome, not this answer.
+                    runCatching { manager.removeGroup(ch, logged("removeGroup")) }
+                        .onFailure { Log.w(TAG, "removeGroup refused", it) }
+                    awaitRemoval(ch, 0, finish)
+                }
+            }
         }
+    }
+
+    private fun awaitRemoval(ch: WifiP2pManager.Channel, tries: Int, finish: (String?) -> Unit) {
+        handler.postDelayed({
+            readGroup(ch, finish) { info ->
+                if (info == null || !isOwned(info)) {
+                    onGroup(info)
+                    finish(null)
+                } else if (tries >= REMOVAL_CHECKS) {
+                    finish(DISCONNECT_FAILED)
+                } else {
+                    awaitRemoval(ch, tries + 1, finish)
+                }
+            }
+        }, REMOVAL_CHECK_MS)
+    }
+
+    private fun readGroup(
+        ch: WifiP2pManager.Channel,
+        onRefused: (String?) -> Unit,
+        onInfo: (WifiP2pGroup?) -> Unit,
+    ) {
+        runCatching { manager.requestGroupInfo(ch) { onInfo(it) } }
+            .onFailure {
+                Log.w(TAG, "group info not available", it)
+                onRefused(DISCONNECT_FAILED)
+            }
     }
 
     /** The provider is going away. A formed group is deliberately kept. */
@@ -167,6 +263,7 @@ internal class WifiDirectP2p(
         handler.post {
             endSearch()
             runCatching { context.unregisterReceiver(receiver) }
+            handler.removeCallbacks(addressCheck)
             releaseMulticast()
             runCatching { channel?.close() }
             channel = null
@@ -184,6 +281,7 @@ internal class WifiDirectP2p(
         val generation = ++sessions
         ownFingerprint = fingerprint
         attempts.clear()
+        P2pStatus.error.value = null
 
         val info = WifiP2pDnsSdServiceInfo.newInstance(
             INSTANCE,
@@ -251,9 +349,15 @@ internal class WifiDirectP2p(
     // ---- connecting ----
 
     private fun onPeer(peerFingerprint: String, device: WifiP2pDevice) {
-        if (liveHandle == null || connecting || !P2pPrefs.isEnabled(context)) return
-        if (!shouldInitiate(ownFingerprint, peerFingerprint)) return
+        if (liveHandle == null || !P2pPrefs.isEnabled(context)) return
         val address = normalizeDeviceAddress(device.deviceAddress) ?: return
+        if (peerFingerprint != ownFingerprint) clipxPeers.add(address)
+        // The group can form before this side hears the peer's service.
+        group?.let {
+            if (it.networkName == candidateGroup && !isOwned(it)) onGroup(it)
+        }
+        if (connecting || disconnecting) return
+        if (!shouldInitiate(ownFingerprint, peerFingerprint)) return
         val current = group
         if (current != null) {
             // Only an owner can invite, and not someone who is already in.
@@ -270,6 +374,9 @@ internal class WifiDirectP2p(
             wps.setup = WpsInfo.PBC
         }
         connecting = true
+        pendingTarget = address
+        pendingUntil = SystemClock.elapsedRealtime() + CONNECT_TIMEOUT_MS * 2
+        P2pStatus.error.value = null
         P2pStatus.phase.value = P2pPhase.CONNECTING
         handler.postDelayed(connectTimeout, CONNECT_TIMEOUT_MS)
         runCatching {
@@ -279,6 +386,8 @@ internal class WifiDirectP2p(
                 override fun onFailure(reason: Int) {
                     Log.w(TAG, "connect failed: $reason")
                     connecting = false
+                    pendingTarget = null
+                    P2pStatus.error.value = CONNECT_FAILED
                     handler.removeCallbacks(connectTimeout)
                     publishPhase()
                 }
@@ -299,36 +408,68 @@ internal class WifiDirectP2p(
 
     // ---- the group ----
 
-    private fun refreshGroup(leave: Boolean = false) {
+    private fun refreshGroup() {
         val ch = channel ?: return
         runCatching {
             manager.requestGroupInfo(ch) { info ->
                 onGroup(info)
-                if (leave || !P2pPrefs.isEnabled(context)) leaveOwnedGroup()
+                if (!P2pPrefs.isEnabled(context)) leaveOwnedGroup()
             }
         }.onFailure { Log.w(TAG, "group info not available", it) }
     }
 
-    private fun onGroup(info: WifiP2pGroup?) {
+    /** [authoritative] is false when the group is unknown rather than gone. */
+    private fun onGroup(info: WifiP2pGroup?, authoritative: Boolean = true) {
         val formedNow = group == null
         group = info
-        if (info != null) {
-            // A group formed while Clipx was looking or asking is ours. The
-            // 5 GHz password network is a different feature and is left alone.
-            val name = info.networkName
-            if (formedNow && (liveHandle != null || connecting) && !name.startsWith(
-                    PASSWORD_GROUP_PREFIX
-                )
-            ) {
-                P2pPrefs.setOwnedGroup(context, name)
+        val stored = P2pPrefs.ownedGroup(context)
+        // Forget ownership once that group no longer exists, so a later group
+        // with the same name is not mistaken for ours.
+        if (authoritative && stored != null && canReadGroup() && info?.networkName != stored) {
+            P2pPrefs.setOwnedGroup(context, null)
+        }
+        if (info == null) {
+            candidateGroup = null
+            addressChecks = 0
+        } else {
+            if (formedNow && (liveHandle != null || connecting)) candidateGroup = info.networkName
+            claim(info)
+            if (connecting) {
+                connecting = false
+                handler.removeCallbacks(connectTimeout)
             }
-            connecting = false
-            handler.removeCallbacks(connectTimeout)
         }
         // Without the lock many phones drop the UDP broadcasts discovery needs.
-        if (info != null && isOwned(info)) acquireMulticast() else releaseMulticast()
+        if (info != null && (liveHandle != null || isOwned(info))) acquireMulticast()
+        else releaseMulticast()
         publishPhase()
         onChanged()
+    }
+
+    /**
+     * A group is Clipx's if it answers Clipx's own connect request, or if it
+     * formed during a search and one of its members advertised Clipx. The
+     * 5 GHz password network is a different feature and is never claimed.
+     */
+    private fun claim(info: WifiP2pGroup) {
+        val name = info.networkName ?: return
+        if (name.startsWith(PASSWORD_GROUP_PREFIX) || isOwned(info)) return
+        val members =
+            if (info.isGroupOwner) info.clientList.toList() else listOfNotNull(info.owner)
+        val addresses = members.mapNotNull { normalizeDeviceAddress(it.deviceAddress) }
+        val target = pendingTarget?.takeIf { SystemClock.elapsedRealtime() < pendingUntil }
+        val answersUs = connecting || (target != null && target in addresses)
+        val clipxMember = name == candidateGroup && addresses.any { it in clipxPeers }
+        if (answersUs || clipxMember) {
+            P2pPrefs.setOwnedGroup(context, name)
+            pendingTarget = null
+        }
+    }
+
+    private fun canReadGroup(): Boolean {
+        val permission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.NEARBY_WIFI_DEVICES
+        else Manifest.permission.ACCESS_FINE_LOCATION
+        return context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
     }
 
     private fun isOwned(info: WifiP2pGroup) = info.networkName == P2pPrefs.ownedGroup(context)
@@ -337,25 +478,37 @@ internal class WifiDirectP2p(
         val current = group ?: return
         val ch = channel ?: return
         if (!isOwned(current)) return
-        runCatching {
-            manager.removeGroup(ch, object : WifiP2pManager.ActionListener {
-                override fun onSuccess() {
-                    P2pPrefs.setOwnedGroup(context, null)
-                }
+        // Ownership is cleared when Android reports the group gone.
+        runCatching { manager.removeGroup(ch, logged("removeGroup")) }
+            .onFailure { Log.w(TAG, "removeGroup refused", it) }
+    }
 
-                override fun onFailure(reason: Int) {
-                    Log.w(TAG, "removeGroup failed: $reason")
-                }
-            })
-        }.onFailure { Log.w(TAG, "removeGroup refused", it) }
+    private fun hasIpv4(info: WifiP2pGroup): Boolean {
+        val name = info.`interface`
+        if (name.isNullOrEmpty()) return true
+        return runCatching {
+            NetworkInterface.getByName(name)?.inetAddresses?.toList()
+                .orEmpty().any { it is Inet4Address }
+        }.getOrDefault(false)
     }
 
     private fun publishPhase() {
         val current = group
+        handler.removeCallbacks(addressCheck)
+        // An owner with no clients has nobody to talk to yet.
+        val joined = current != null && isOwned(current) &&
+                (!current.isGroupOwner || current.clientList.isNotEmpty())
         P2pStatus.phase.value = when {
-            // An owner with no clients has nobody to talk to yet.
-            current != null && isOwned(current) &&
-                    (!current.isGroupOwner || current.clientList.isNotEmpty()) -> P2pPhase.CONNECTED
+            disconnecting -> P2pPhase.DISCONNECTING
+            joined && current != null && hasIpv4(current) -> {
+                P2pStatus.error.value = null
+                P2pPhase.CONNECTED
+            }
+
+            joined -> {
+                if (addressChecks < ADDRESS_CHECKS) handler.postDelayed(addressCheck, 1_000)
+                P2pPhase.SETTING_UP
+            }
 
             connecting -> P2pPhase.CONNECTING
             else -> P2pPhase.IDLE
@@ -372,7 +525,7 @@ internal class WifiDirectP2p(
             liveHandle = null
             connecting = false
             handler.removeCallbacks(rediscover)
-            onGroup(null)
+            onGroup(null, authoritative = false)
         }
         return channel
     }
@@ -429,5 +582,12 @@ internal class WifiDirectP2p(
         private const val REDISCOVER_MS = 30_000L
         private const val CONNECT_TIMEOUT_MS = 30_000L
         private const val MAX_ATTEMPTS = 3
+        private const val ADDRESS_CHECKS = 30
+        private const val REMOVAL_CHECKS = 30
+        private const val REMOVAL_CHECK_MS = 300L
+        private const val CONNECT_FAILED =
+            "Couldn’t connect to a nearby device. Keep both phones on Nearby Devices and try again."
+        private const val DISCONNECT_FAILED =
+            "Wi-Fi Direct did not disconnect. Turn Wi-Fi off and on to end the connection."
     }
 }

@@ -401,6 +401,8 @@ pub struct ControllerState {
     p2p: Option<String>,
     /// A stop arrived while the search was still starting.
     p2p_cancelled: bool,
+    /// The platform has not yet confirmed that the group is gone.
+    p2p_disconnecting: bool,
     busy: Option<ActionKind>,
     last_error: Option<String>,
     wifi_enabled_at: Option<Instant>,
@@ -424,6 +426,7 @@ impl ControllerState {
             hosting: None,
             p2p: None,
             p2p_cancelled: false,
+            p2p_disconnecting: false,
             busy: None,
             last_error: None,
             wifi_enabled_at: None,
@@ -862,18 +865,40 @@ fn start_action(
             state.stop_p2p()
         };
         let disconnect = matches!(action, NetworkAction::DisconnectP2p);
+        if disconnect {
+            state.p2p_disconnecting = true;
+        }
         let manager = manager.clone();
+        let results_tx = results_tx.clone();
         tokio::spawn(async move {
             if let Some(handle) = handle
                 && let Err(error) = manager.deactivate(&handle).await
             {
                 tracing::debug!(%error, "could not stop the Wi-Fi Direct search");
             }
-            if disconnect && let Err(error) = manager.disconnect_wifi_direct().await {
-                tracing::debug!(%error, "could not leave the Wi-Fi Direct group");
+            if disconnect {
+                // Sent back to the loop only once the platform has finished,
+                // so a failed teardown is reported and not assumed done.
+                let result = manager
+                    .disconnect_wifi_direct()
+                    .await
+                    .map(|()| crate::netio::netlink::platform::ActivationOutcome {
+                        handle: String::new(),
+                        credentials: None,
+                        changed_system: false,
+                    })
+                    .map_err(|e| e.to_string());
+                let _ = results_tx.send(ActionResult {
+                    kind: ActionKind::DisconnectP2p,
+                    result,
+                });
             }
         });
         return Ok(());
+    }
+    // A search started now could be torn down by the pending disconnect.
+    if matches!(action, NetworkAction::StartP2p) && state.p2p_disconnecting {
+        return Err("Wi-Fi Direct is still disconnecting. Try again in a moment.".to_string());
     }
     // Asked for again while still starting: the earlier stop no longer counts.
     if matches!(action, NetworkAction::StartP2p) && state.busy() == Some(ActionKind::StartP2p) {
@@ -993,6 +1018,15 @@ fn start_action(
 
 fn handle_result(done: ActionResult, manager: &NetworkLinkManager, state: &mut ControllerState) {
     let now = Instant::now();
+    // A disconnect never holds `busy`, so it must not clear another action's.
+    if done.kind == ActionKind::DisconnectP2p {
+        state.p2p_disconnecting = false;
+        if let Err(message) = done.result {
+            tracing::warn!(%message, "could not leave the Wi-Fi Direct group");
+            state.set_error(message);
+        }
+        return;
+    }
     state.set_busy(None);
     match (done.kind, done.result) {
         (_, Err(message)) => {
