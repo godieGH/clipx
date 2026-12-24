@@ -59,7 +59,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
                 .find(|d| !this.peer_supports_transfer_control(d))
                 .map(|d| {
                     format!(
-                        "{} runs an older ClipX that can't pause or resume transfers. You can still cancel.",
+                        "{} runs an older Clipx that can't pause or resume transfers. You can still cancel.",
                         this.peer_name(d)
                     )
                 })

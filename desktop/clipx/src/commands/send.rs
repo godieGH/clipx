@@ -180,7 +180,7 @@ fn resolve_targets(refs: &[String], ipc: &mut Client) -> Result<Vec<String>, Str
                 clipx::IdentityRequest {},
             )),
         })
-        .map_err(|e| format!("Could not check the ClipX core: {e}"))?;
+        .map_err(|e| format!("Could not check the Clipx core: {e}"))?;
     match identity.response {
         Some(clipx::ipc_response::Response::Identity(i)) if i.supports_targeted_send => {}
         _ => return Err(TARGETING_UNSUPPORTED.into()),

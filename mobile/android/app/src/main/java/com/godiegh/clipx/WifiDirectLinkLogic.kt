@@ -1,7 +1,7 @@
 package com.godiegh.clipx
 
 /**
- * When two ClipX devices discover each other, only one may ask to connect:
+ * When two Clipx devices discover each other, only one may ask to connect:
  * the one with the higher fingerprint.
  */
 internal fun shouldInitiate(ownFingerprint: String, peerFingerprint: String): Boolean =

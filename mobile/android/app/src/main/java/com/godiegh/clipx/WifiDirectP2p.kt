@@ -39,7 +39,7 @@ object P2pPrefs {
         prefs(context).edit { putBoolean(KEY_ENABLED, enabled) }
     }
 
-    /** Name of the group ClipX formed, kept because a group can outlive the process. */
+    /** Name of the group Clipx formed, kept because a group can outlive the process. */
     internal fun ownedGroup(context: Context): String? = prefs(context).getString(KEY_GROUP, null)
 
     internal fun setOwnedGroup(context: Context, name: String?) {
@@ -55,7 +55,7 @@ object P2pStatus {
 }
 
 /**
- * Android's side of real Wi-Fi Direct: finds other ClipX devices with DNS-SD
+ * Android's side of real Wi-Fi Direct: finds other Clipx devices with DNS-SD
  * service discovery and connects to them without any network name or password.
  * Once the group exists it is an ordinary link, and core discovery and
  * transport run over it.
@@ -153,7 +153,7 @@ internal class WifiDirectP2p(
         handler.post { if (handle == liveHandle) endSearch() }
     }
 
-    /** Ends the search and leaves the group, if ClipX formed it. */
+    /** Ends the search and leaves the group, if Clipx formed it. */
     fun disconnect() {
         handler.post {
             endSearch()
@@ -307,7 +307,7 @@ internal class WifiDirectP2p(
         val formedNow = group == null
         group = info
         if (info != null) {
-            // A group formed while ClipX was looking or asking is ours. The
+            // A group formed while Clipx was looking or asking is ours. The
             // 5 GHz password network is a different feature and is left alone.
             val name = info.networkName
             if (formedNow && (liveHandle != null || connecting) && !name.startsWith(PASSWORD_GROUP_PREFIX)) {

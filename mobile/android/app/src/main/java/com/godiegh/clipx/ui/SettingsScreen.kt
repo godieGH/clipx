@@ -306,7 +306,7 @@ private fun JoinMethodRow() {
     var open by remember { mutableStateOf(false) }
     fun label(m: JoinMode) = when (m) {
         JoinMode.ASK -> "Ask each time"
-        JoinMode.CLIPX -> "Join with ClipX"
+        JoinMode.CLIPX -> "Join with Clipx"
         JoinMode.ANDROID -> "Join with Android"
     }
     SettingRow(

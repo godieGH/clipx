@@ -165,7 +165,7 @@ function App() {
         // Unsupported Windows versions/graphics environments must not prevent
         // startup; the ordinary theme background remains in place.
         console.debug(
-          "ClipX: native Mica unavailable; keeping the solid background.",
+          "Clipx: native Mica unavailable; keeping the solid background.",
           error,
         );
       });
@@ -414,7 +414,7 @@ function App() {
         }
       } catch (error) {
         console.debug(
-          "ClipX: could not position the window; using default placement.",
+          "Clipx: could not position the window; using default placement.",
           error,
         );
       }
@@ -845,7 +845,7 @@ function App() {
         // Rich clipboard access failed.
         // Continue and try the simpler text API below.
         console.debug(
-          "ClipX: rich clipboard read failed; trying readText().",
+          "Clipx: rich clipboard read failed; trying readText().",
           error,
         );
       }
@@ -1069,7 +1069,7 @@ function App() {
   async function handleCopyDiagnosticReport() {
     const reportLogs = shownLogs();
     const report = [
-      "ClipX diagnostic report",
+      "Clipx diagnostic report",
       `Application version: ${diagnostics?.appVersion ?? "unknown"}`,
       `Platform: ${navigator.userAgent}`,
       `Core status: ${diagnostics?.coreStatus ?? "unknown"}`,

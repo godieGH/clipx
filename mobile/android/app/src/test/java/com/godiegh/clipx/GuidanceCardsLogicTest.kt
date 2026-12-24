@@ -111,7 +111,7 @@ class GuidanceCardsLogicTest {
     @Test
     fun theShareHintFollowsWhatIsHappening() {
         assertEquals(
-            "Create a live network and share it with other ClipX devices",
+            "Create a live network and share it with other Clipx devices",
             shareHint(sharing = false, expanded = false, ssid = ""),
         )
         assertEquals(
@@ -119,7 +119,7 @@ class GuidanceCardsLogicTest {
             shareHint(sharing = true, expanded = true, ssid = "DIRECT-cx-a1b2"),
         )
         assertEquals(
-            "Scan this QR code from the other ClipX device to join this network",
+            "Scan this QR code from the other Clipx device to join this network",
             shareHint(sharing = true, expanded = true, ssid = "AndroidShare_1234"),
         )
         assertEquals(

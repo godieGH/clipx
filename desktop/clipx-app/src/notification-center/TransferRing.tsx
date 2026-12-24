@@ -60,7 +60,7 @@ export function TransferRing({
           ? "–"
           : `${percent}%`;
   const title = dimmed
-    ? "This device runs an older ClipX and can't pause or resume. You can still cancel."
+    ? "This device runs an older Clipx and can't pause or resume. You can still cancel."
     : running
       ? "Pause"
       : resumable

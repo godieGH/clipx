@@ -75,12 +75,12 @@ import kotlin.time.Duration.Companion.milliseconds
  *  - StartHotspot: supported as a local-only hotspot. Needs a runtime
  *    permission, and Android picks the SSID and password.
  *  - JoinNetwork: supported, user-mediated (system approval dialog), via
- *    WifiNetworkSpecifier. The connection is private to ClipX.
+ *    WifiNetworkSpecifier. The connection is private to Clipx.
  *  - StartWifiDirectGroup: the fast network. A Wi-Fi Direct group on the
- *    5 GHz band, with a name and password ClipX chooses, joined like any
+ *    5 GHz band, with a name and password Clipx chooses, joined like any
  *    Wi-Fi network. Offered only if this phone supports 5 GHz Wi-Fi Direct.
  *  - StartWifiDirectDiscovery: real Wi-Fi Direct through [WifiDirectP2p],
- *    which also connects to the ClipX devices it finds. Separate connect and
+ *    which also connects to the Clipx devices it finds. Separate connect and
  *    accept requests are therefore not offered.
  *
  * Every method is total: failures are returned as values, never thrown.
@@ -318,7 +318,7 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
             return MobileNetworkLink(name, name, kind, role, state, addresses, metrics)
         }
         // A p2p interface can be up before a group exists. Without an IPv4
-        // address it cannot carry ClipX traffic.
+        // address it cannot carry Clipx traffic.
         val hasIpv4 = addresses.any { '.' in it.address }
         return MobileNetworkLink(
             name,
@@ -591,7 +591,7 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
                 completion.complete(
                     failure(
                         MobileActivationFailure.UNAVAILABLE,
-                        "ClipX is shutting down."
+                        "Clipx is shutting down."
                     )
                 )
                 throw e
@@ -1000,7 +1000,7 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
             return if (elapsed < QUICK_REFUSAL_MS) {
                 failure(
                     MobileActivationFailure.FAILED,
-                    "Android refused to start joining. Keep ClipX open on the screen and try again."
+                    "Android refused to start joining. Keep Clipx open on the screen and try again."
                 )
             } else {
                 failure(MobileActivationFailure.USER_DECLINED, joinFailureMessage())
@@ -1121,6 +1121,6 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
             "5 GHz network: much faster than a hotspot, but the other device needs 5 GHz Wi-Fi. " +
                     "Some phones turn off their router Wi-Fi while it runs."
         const val WIFI_LIMIT =
-            "ClipX can turn Wi-Fi on only with your approval and cannot turn it off again."
+            "Clipx can turn Wi-Fi on only with your approval and cannot turn it off again."
     }
 }

@@ -1632,7 +1632,7 @@ mod socket_tests {
                         file_id, reply_to, ..
                     } => {
                         let _ = reply_to.send(if file_id == "old-peer" {
-                            Err("older ClipX".to_string())
+                            Err("older Clipx".to_string())
                         } else {
                             Ok("transfer paused".to_string())
                         });
@@ -1676,7 +1676,7 @@ mod socket_tests {
         match expect_response(&mut ui).await.response {
             Some(clipx::ipc_response::Response::ControlTransfer(r)) => {
                 assert!(!r.ok);
-                assert_eq!(r.message, "older ClipX");
+                assert_eq!(r.message, "older Clipx");
             }
             other => panic!("unexpected {other:?}"),
         }

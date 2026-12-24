@@ -12,7 +12,7 @@
 
           <RegistryValue
             Type="string"
-            Value="Send with ClipX"
+            Value="Send with Clipx"
             KeyPath="yes"
           />
 

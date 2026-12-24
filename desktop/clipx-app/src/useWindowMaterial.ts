@@ -20,7 +20,7 @@ export function useWindowMaterial() {
       .catch((error: unknown) => {
         if (cancelled) return;
         document.documentElement.classList.remove("window-material-active");
-        console.debug("ClipX: native Mica unavailable; keeping the solid background.", error);
+        console.debug("Clipx: native Mica unavailable; keeping the solid background.", error);
       });
 
     return () => {

@@ -351,7 +351,7 @@ pub struct MobileNetworkGuidance {
     pub can_start_group: bool,
     pub can_start_hotspot: bool,
     pub can_join_network: bool,
-    /// Nearby ClipX devices can be found over Wi-Fi Direct.
+    /// Nearby Clipx devices can be found over Wi-Fi Direct.
     pub can_wifi_direct_p2p: bool,
     /// The action in progress, or empty.
     pub busy: String,
@@ -361,7 +361,7 @@ pub struct MobileNetworkGuidance {
     /// Empty unless `group_exists`.
     pub hosted_ssid: String,
     pub hosted_passphrase: String,
-    /// ClipX is looking for nearby devices over Wi-Fi Direct.
+    /// Clipx is looking for nearby devices over Wi-Fi Direct.
     pub p2p_active: bool,
 }
 

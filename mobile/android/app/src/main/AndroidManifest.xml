@@ -42,7 +42,7 @@
         <service
             android:name=".ClipxQuickSettingsTile"
             android:exported="true"
-            android:label="ClipX Sync"
+            android:label="Clipx Sync"
             android:icon="@drawable/ic_notification_clipx"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
 
@@ -61,7 +61,7 @@
         <service
             android:name=".ClipxFloatingButtonTile"
             android:exported="true"
-            android:label="ClipX Floating Button"
+            android:label="Clipx Floating Button"
             android:icon="@drawable/ic_notification_clipx"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>

@@ -614,7 +614,7 @@ private fun GuidancePanel(
 
 /**
  * The code other devices scan to join the shared network. Drawn like the
- * desktop one: rounded, framed on light themes, with the ClipX mark over the
+ * desktop one: rounded, framed on light themes, with the Clipx mark over the
  * middle (the code's error correction covers it).
  */
 @Composable
@@ -1301,7 +1301,7 @@ fun SendScreen(
                             )
                             Spacer(Modifier.width(12.dp))
                             Text(
-                                "Auto send when ClipX opens",
+                                "Auto send when Clipx opens",
                                 modifier = Modifier.weight(1f),
                                 style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.onSurface
@@ -1318,7 +1318,7 @@ fun SendScreen(
                             )
                         }
                         Text(
-                            "Sends your copied text when you open ClipX.",
+                            "Sends your copied text when you open Clipx.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(top = 6.dp),
@@ -1364,7 +1364,7 @@ fun SendScreen(
                             )
                         }
                         Text(
-                            "Copy something in any app, then tap the ClipX button to send it. " +
+                            "Copy something in any app, then tap the Clipx button to send it. " +
                                     "Clipx only reads the clipboard when you tap.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1908,7 +1908,7 @@ fun DiagnosticsScreen(
             )
             Spacer(Modifier.height(5.dp))
             Text(
-                "This in-memory feed keeps up to 250 recent ClipX core/bridge events while the app process is running. It is not the full Android system log. Review entries before sharing them.",
+                "This in-memory feed keeps up to 250 recent Clipx core/bridge events while the app process is running. It is not the full Android system log. Review entries before sharing them.",
                 style = MaterialTheme.typography.bodySmall,
                 color = palette.mutedText
             )
@@ -1922,7 +1922,7 @@ fun DiagnosticsScreen(
         ) {
             if (logs.isEmpty()) item {
                 Text(
-                    "Waiting for ClipX events…",
+                    "Waiting for Clipx events…",
                     style = MaterialTheme.typography.bodyMedium,
                     color = palette.mutedText,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 16.dp)
@@ -2395,7 +2395,7 @@ fun JoinDialogs(model: NetworkGuidanceModel, onOpenVpnSettings: () -> Unit) {
             },
             dismissButton = {
                 TextButton(onClick = { model.chooseJoin(JoinMode.CLIPX, rememberChoice) }) {
-                    Text("Join with ClipX")
+                    Text("Join with Clipx")
                 }
             },
         )

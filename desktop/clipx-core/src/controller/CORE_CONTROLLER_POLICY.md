@@ -13,7 +13,7 @@
 
 ## 1. Purpose and invariants
 
-The Core Controller is a platform-independent coordinator inside ClipX Core. It observes state and events from other components, evaluates configured policies, and asks the component that owns a capability to act. It exists so that cross-component decisions, such as "there is no usable network, what should we offer the user?", have one place to live without any subsystem taking on another's job.
+The Core Controller is a platform-independent coordinator inside Clipx Core. It observes state and events from other components, evaluates configured policies, and asks the component that owns a capability to act. It exists so that cross-component decisions, such as "there is no usable network, what should we offer the user?", have one place to live without any subsystem taking on another's job.
 
 It is a deterministic, policy-driven coordinator. It is not an AI system (an AI-assisted policy MAY be added later, but only under the rules in section 6 and section 20), not a networking implementation, and not a replacement for the managers that do the underlying work.
 
@@ -24,7 +24,7 @@ These invariants hold for every policy, now and later:
 1. **Coordinate, don't own.** The Controller decides *that* something should be attempted. The owning component decides *how*, and validates and executes it.
 2. **Observation is not consent.** Discovering a device, a network or a peer never authorises pairing, joining, accepting or changing system state.
 3. **No silent system changes.** Automation never changes radio, hotspot, group or network state beyond what the user has specifically enabled.
-4. **Never undo user-owned state.** ClipX only reverts what ClipX changed and still owns.
+4. **Never undo user-owned state.** Clipx only reverts what Clipx changed and still owns.
 5. **Qualified claims.** Status and guidance say what was observed, not what must be true.
 6. **Bounded behaviour.** Every wait has a deadline, every retry has a limit and a backoff, and everything stops promptly on shutdown.
 
@@ -63,7 +63,7 @@ CoreService (composition root)
 
 The composition root constructs the components, connects their channels, starts their tasks and coordinates shutdown. The Controller is a sibling task, not their parent and not a hidden subtask of Netlink.
 
-The Controller observes Netlink closely because network availability matters so much to ClipX, but it stays independent of any networking implementation. Adding automation for a non-network subsystem MUST NOT require platform-specific code in the Controller.
+The Controller observes Netlink closely because network availability matters so much to Clipx, but it stays independent of any networking implementation. Adding automation for a non-network subsystem MUST NOT require platform-specific code in the Controller.
 
 ## 4. Responsibilities and boundaries
 
@@ -89,7 +89,7 @@ The Controller observes Netlink closely because network availability matters so 
 - Make UI presentation decisions or contain UI-framework code.
 - Bypass capability checks or authority checks.
 - Pair with, trust or accept an unknown device because it was discovered.
-- Treat the absence of announcements as proof that no ClipX device exists.
+- Treat the absence of announcements as proof that no Clipx device exists.
 
 It coordinates through narrow, typed messages and public component APIs, and MUST NOT gain unrestricted access to another component's internal state.
 
@@ -164,11 +164,11 @@ A general "automatic" setting MUST NOT grant permission for every possible actio
 | Operation | Default policy |
 |---|---|
 | Observe links and report readiness | Automatic. |
-| Start ordinary ClipX discovery once its startup prerequisites hold | Automatic. |
+| Start ordinary Clipx discovery once its startup prerequisites hold | Automatic. |
 | Report that no announcements have been observed on a link | Automatic, with qualified wording and a configured observation period. |
 | Enable the Wi-Fi radio | Only when the user enabled this specific behaviour, or after a user decision. Check the provider capability first, and satisfy section 7.4. |
 | Start real Wi-Fi Direct discovery / become discoverable | User-configurable. Automatic only after the user explicitly enabled this mode. |
-| Connect to a selected Wi-Fi Direct peer | User-initiated. A future opt-in for trusted peers requires a verifiable ClipX identity from the P2P provider (section 11.2). |
+| Connect to a selected Wi-Fi Direct peer | User-initiated. A future opt-in for trusted peers requires a verifiable Clipx identity from the P2P provider (section 11.2). |
 | Accept an incoming Wi-Fi Direct request | Explicit user confirmation. A future trusted-peer exception is a separate setting and requires verified identity. |
 | Start a legacy Wi-Fi Direct group and expose credentials | User-initiated or explicitly confirmed. |
 | Start a mobile hotspot or share an upstream connection | User-initiated or explicitly confirmed. |
@@ -186,20 +186,20 @@ A documentation rule such as "activation must be user-initiated" is not an enfor
 
 ### 7.4 Preserve user-owned state
 
-The Controller MUST NOT undo a network or radio state that the user had already established, and MUST NOT infer ownership from the fact that something is currently active. It relies on Netlink's activation outcome and lifecycle tracking: an activation that changed nothing is never undone by ClipX.
+The Controller MUST NOT undo a network or radio state that the user had already established, and MUST NOT infer ownership from the fact that something is currently active. It relies on Netlink's activation outcome and lifecycle tracking: an activation that changed nothing is never undone by Clipx.
 
-An activation that did change the system records that ClipX changed it, but that alone does not prove that reverting it later is still safe: the user or the OS may have started depending on the new state in the meantime.
+An activation that did change the system records that Clipx changed it, but that alone does not prove that reverting it later is still safe: the user or the OS may have started depending on the new state in the meantime.
 
 ### 7.5 Persistent settings versus temporary resources
 
-Netlink and the Controller MUST distinguish a persistent system setting from a temporary resource created for one ClipX session:
+Netlink and the Controller MUST distinguish a persistent system setting from a temporary resource created for one Clipx session:
 
-- **Temporary resources:** a ClipX-created hotspot, legacy group, or P2P advertisement. These have explicit cleanup ownership and are removed on shutdown.
-- **Persistent settings:** turning the Wi-Fi radio on. After the user has opted into automatic enablement, this is treated as a persistent system preference. It MUST NOT be turned off at shutdown merely because ClipX turned it on.
+- **Temporary resources:** a Clipx-created hotspot, legacy group, or P2P advertisement. These have explicit cleanup ownership and are removed on shutdown.
+- **Persistent settings:** turning the Wi-Fi radio on. After the user has opted into automatic enablement, this is treated as a persistent system preference. It MUST NOT be turned off at shutdown merely because Clipx turned it on.
 
 If a build chooses to restore a previous radio state instead, the provider MUST implement an ownership-aware restoration contract: it detects intervening user or system changes and declines to revert a state that is now in use.
 
-**Automatic Wi-Fi enablement MUST NOT be enabled in any build until one of these two semantics is implemented and documented**, because blanket "undo everything on shutdown" can disconnect unrelated applications and undo a connection the user made while ClipX was running.
+**Automatic Wi-Fi enablement MUST NOT be enabled in any build until one of these two semantics is implemented and documented**, because blanket "undo everything on shutdown" can disconnect unrelated applications and undo a connection the user made while Clipx was running.
 
 ## 8. Network state model
 
@@ -208,7 +208,7 @@ The Controller keeps these conditions separate and never collapses one into anot
 - **Interface exists:** the OS reports an interface.
 - **Link is ready:** Netlink derives that the link meets the readiness rule (not down, usable IPv4 address). Readiness is independent of link kind.
 - **Local-network link:** a ready link whose kind can carry local peer traffic (Ethernet, Wi-Fi, Wi-Fi Direct).
-- **Peer observed:** a valid ClipX announcement or other validated peer observation arrived through a path.
+- **Peer observed:** a valid Clipx announcement or other validated peer observation arrived through a path.
 - **Peer connected:** the normal transport and device flow established a connection.
 - **Alternative capability available:** the provider reports support for an operation such as Wi-Fi enablement, hotspot hosting, legacy Wi-Fi Direct group, or real P2P.
 
@@ -216,9 +216,9 @@ A ready link with no discovered peers is still a ready link, and MUST NOT be rep
 
 The Controller uses the current Netlink snapshot and provider capabilities as its source of truth. It MUST NOT assume a device has one usable interface, or pick one global preferred link for all peers.
 
-### 8.1 Readiness is not usability for ClipX recovery
+### 8.1 Readiness is not usability for Clipx recovery
 
-Because readiness ignores link kind, a device can be "ready" through an interface that cannot reach local peers (for example a VPN tunnel, or cellular). A device whose only ready link is a tunnel is, for ClipX's purposes, in the same position as a device with no ready link.
+Because readiness ignores link kind, a device can be "ready" through an interface that cannot reach local peers (for example a VPN tunnel, or cellular). A device whose only ready link is a tunnel is, for Clipx's purposes, in the same position as a device with no ready link.
 
 Therefore:
 
@@ -267,7 +267,7 @@ Link state can flap, for example when Wi-Fi drops and returns every few seconds,
 
 ### 10.3 When the last local-network link is lost
 
-1. After the settle window, enter a recovery state and publish that ClipX currently has no usable link.
+1. After the settle window, enter a recovery state and publish that Clipx currently has no usable link.
 2. Observe whether interfaces are returning before taking further action.
 3. Apply only the actions the user's settings permit.
 4. If an action is attempted, wait for its result and for Netlink to report the resulting link.
@@ -288,13 +288,13 @@ The Controller can guide the user through more than one way to establish a local
 
 Wi-Fi connected to a router, or Ethernet on a LAN. If a local-network link is ready but no announcement has been observed for a configured period, the Controller MAY explain:
 
-- which local link ClipX can use;
+- which local link Clipx can use;
 - that no announcement was observed on it during the observation period; and
-- that the other device may need to join the same network and have ClipX running.
+- that the other device may need to join the same network and have Clipx running.
 
 It MUST NOT claim that no compatible device exists, or that the router is misconfigured, based on silence. The other device may be off, the app may not be running, broadcast or multicast may be blocked, or the devices may be on different networks. The UI MAY also offer a direct-connection alternative when the platform supports one.
 
-ClipX MUST NOT read or reveal a saved router password to build a QR code. Sharing credentials of a user-managed network is a separate, explicit operation and is never implied by discovery guidance.
+Clipx MUST NOT read or reveal a saved router password to build a QR code. Sharing credentials of a user-managed network is a separate, explicit operation and is never implied by discovery guidance.
 
 ### 11.2 Real Wi-Fi Direct (P2P)
 
@@ -303,8 +303,8 @@ Real P2P uses the provider's peer discovery and negotiated connection, not the S
 - Starting P2P discovery does not mean a usable link exists. The Controller waits for the connection result and then for Netlink to report the link.
 - The local capability is necessary but not sufficient to prove a particular remote device can connect: drivers, OS versions and the peer's implementation all matter. Device type alone is never a guarantee.
 - P2P discovery or advertising MAY be automatic only under an explicit user preference. Connecting to a selected peer is user-controlled. Accepting an unidentified incoming request is always user-controlled.
-- Automatic negotiation with a known, trusted peer MAY be added only if the P2P provider supplies a verifiable ClipX identity for the peer and the Controller can check that device's permission. A provider peer ID plus a display name is not sufficient for that decision.
-- Normal ClipX pairing and trust still apply after network-level connectivity exists.
+- Automatic negotiation with a known, trusted peer MAY be added only if the P2P provider supplies a verifiable Clipx identity for the peer and the Controller can check that device's permission. A provider peer ID plus a display name is not sufficient for that decision.
+- Normal Clipx pairing and trust still apply after network-level connectivity exists.
 
 ### 11.3 Legacy Wi-Fi Direct group
 
@@ -359,9 +359,9 @@ Individual announcement sends can fail without discovery being unhealthy. For ex
 
 Guidance uses qualified wording, for example:
 
-> ClipX can use Wi-Fi (Home network), but has not received a ClipX announcement on this link recently. Check that the other device is on the same network and that ClipX is running.
+> Clipx can use Wi-Fi (Home network), but has not received a Clipx announcement on this link recently. Check that the other device is on the same network and that Clipx is running.
 
-It MUST NOT say "There are no ClipX devices on this network." A quiet period is evidence that no announcements arrived, not that no device exists. Timers are per link, reset by relevant observations, and rate-limited so the UI is not interrupted repeatedly. Guidance that names a medium requires a link kind the provider classified reliably (section 8.1).
+It MUST NOT say "There are no Clipx devices on this network." A quiet period is evidence that no announcements arrived, not that no device exists. Timers are per link, reset by relevant observations, and rate-limited so the UI is not interrupted repeatedly. Guidance that names a medium requires a link kind the provider classified reliably (section 8.1).
 
 ## 13. UI and IPC boundary
 
@@ -469,7 +469,7 @@ A change conforms to this policy if all of these hold. Use it in review at any s
 - [ ] Every automated activation passes through the common path with an origin and a matching permission (7.3).
 - [ ] No setting changes system state without its own specific opt-in (7.1, 7.2).
 - [ ] Automatic Wi-Fi enablement exists only if the persistent-versus-temporary semantics are implemented (7.5).
-- [ ] No code undoes state that ClipX did not change (7.4).
+- [ ] No code undoes state that Clipx did not change (7.4).
 - [ ] Recovery and guidance are keyed on local-network links, not on bare readiness, and unreliable classification degrades to Observe/Recommend (8.1).
 - [ ] Recovery has a settle window, deadlines, backoff and a retry limit (10, 14).
 - [ ] Guidance wording is qualified and names only what was observed (11.1, 12.2).
@@ -484,4 +484,4 @@ A change conforms to this policy if all of these hold. Use it in review at any s
 
 The Core Controller coordinates policy; component managers own capabilities; platform providers implement operating-system operations; and the UI presents information and gathers user decisions.
 
-The Controller makes ClipX more helpful and resilient without becoming a second owner of networking, device or transfer state. Its intelligence comes from combining trustworthy observations and applying explicit policy, not from guessing, silently changing user settings, or bypassing the boundaries that keep the core maintainable. No policy, including an AI-assisted one, may directly perform an operation owned by another component; it submits an intent through the Controller's command and authorization flow.
+The Controller makes Clipx more helpful and resilient without becoming a second owner of networking, device or transfer state. Its intelligence comes from combining trustworthy observations and applying explicit policy, not from guessing, silently changing user settings, or bypassing the boundaries that keep the core maintainable. No policy, including an AI-assisted one, may directly perform an operation owned by another component; it submits an intent through the Controller's command and authorization flow.

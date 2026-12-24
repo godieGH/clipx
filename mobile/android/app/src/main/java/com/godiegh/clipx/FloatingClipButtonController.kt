@@ -57,7 +57,7 @@ class FloatingClipButtonController(
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            title = "ClipX floating button"
+            title = "Clipx floating button"
         }
         placeFromSavedPosition(lp)
         try {
@@ -101,7 +101,7 @@ class FloatingClipButtonController(
             setStroke((2 * density).toInt(), RING_IDLE)
         }
         frame.elevation = 6 * density
-        frame.contentDescription = "Send clipboard with ClipX"
+        frame.contentDescription = "Send clipboard with Clipx"
         val pad = (3 * density).toInt()
         val icon = ImageView(context).apply {
             setImageResource(R.drawable.clipx_brand_mark)
@@ -157,7 +157,7 @@ class FloatingClipButtonController(
                 makeNonFocusable()
                 finish(
                     Visual.ERROR,
-                    "Couldn't read the clipboard from here. Open ClipX and try again."
+                    "Couldn't read the clipboard from here. Open Clipx and try again."
                 )
                 return@awaitWindowFocus
             }

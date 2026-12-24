@@ -27,10 +27,10 @@
 //! * `wifi_flow`: how turning Wi-Fi on went (working, waiting for a network,
 //!   connected, or not connected after a while).
 //! * `no_network`: no usable local-network link for a settle period.
-//! * `quiet_network`: usable links, but no ClipX announcement was heard on
+//! * `quiet_network`: usable links, but no Clipx announcement was heard on
 //!   them for a while.
 //! * `offers`: which actions this platform can do right now.
-//! * `group_exists` / `hosted`: ClipX shares a network of its own. The join
+//! * `group_exists` / `hosted`: Clipx shares a network of its own. The join
 //!   details are reported for as long as it does.
 //! * `join_may_disconnect`: joining another Wi-Fi network would replace the
 //!   connection the device has now.
@@ -84,11 +84,11 @@ pub struct ControllerSettings {
     pub wifi_wait: Duration,
     /// How often the Controller re-reads the links and re-evaluates.
     pub tick: Duration,
-    /// What the user allowed ClipX to do on its own. All off by default.
+    /// What the user allowed Clipx to do on its own. All off by default.
     pub automation: AutomationSettings,
 }
 
-/// Actions the user allowed ClipX to take without being asked. Each one has
+/// Actions the user allowed Clipx to take without being asked. Each one has
 /// its own switch; a general "automatic" setting would grant too much. All
 /// default to off, and nothing introduced later may change that default.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -169,7 +169,7 @@ pub struct GuidanceLink {
     pub kind: LinkKind,
 }
 
-/// The network ClipX shares. Carries a password.
+/// The network Clipx shares. Carries a password.
 #[derive(Clone, PartialEq, Eq)]
 pub struct HostedNetwork {
     pub ssid: String,
@@ -220,12 +220,12 @@ impl ActionKind {
     }
 }
 
-/// Something the user asked ClipX to do about the network.
+/// Something the user asked Clipx to do about the network.
 #[derive(Clone)]
 pub enum NetworkAction {
     /// Turn the Wi-Fi radio on. There is deliberately no "turn off".
     EnableWifi,
-    /// Create a network of ClipX's own as a legacy Wi-Fi Direct group. The
+    /// Create a network of Clipx's own as a legacy Wi-Fi Direct group. The
     /// join details come back in the guidance.
     StartGroup,
     /// Share a hotspot. What it needs differs by platform (Windows wants a
@@ -234,11 +234,11 @@ pub enum NetworkAction {
     /// [`Offers::can_choose_hotspot_band`] is true, and the hotspot fails
     /// to start rather than quietly using another band.
     StartHotspot { prefer_5ghz: bool },
-    /// Stop the network ClipX is sharing, whichever kind it is.
+    /// Stop the network Clipx is sharing, whichever kind it is.
     StopGroup,
     /// Join a network with the given credentials.
     Join { ssid: String, passphrase: String },
-    /// Look for nearby ClipX devices over Wi-Fi Direct, and connect to the
+    /// Look for nearby Clipx devices over Wi-Fi Direct, and connect to the
     /// ones found. Meant to run while the user is on the screen that shows
     /// nearby devices. Asking again while it runs does nothing.
     StartP2p,
@@ -277,7 +277,7 @@ impl fmt::Debug for NetworkAction {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Offers {
     pub can_enable_wifi: bool,
-    /// Create a network of ClipX's own (legacy Wi-Fi Direct group).
+    /// Create a network of Clipx's own (legacy Wi-Fi Direct group).
     pub can_start_group: bool,
     /// Share a hotspot.
     pub can_start_hotspot: bool,
@@ -327,11 +327,11 @@ pub struct NetworkGuidance {
     pub busy: Option<ActionKind>,
     /// Why the last action did not work.
     pub last_error: Option<String>,
-    /// ClipX shares a network of its own.
+    /// Clipx shares a network of its own.
     pub group_exists: bool,
     /// Its join details, for as long as `group_exists`.
     pub hosted: Option<HostedNetwork>,
-    /// ClipX is looking for nearby devices over Wi-Fi Direct.
+    /// Clipx is looking for nearby devices over Wi-Fi Direct.
     pub p2p_active: bool,
 }
 
@@ -345,7 +345,7 @@ pub struct UsableLink {
 
 /// Returns `true` for link kinds that cannot reach local peers.
 ///
-/// A device whose only ready link is a VPN tunnel or cellular is, for ClipX,
+/// A device whose only ready link is a VPN tunnel or cellular is, for Clipx,
 /// in the same position as one with no link (policy section 8.1). `Other`
 /// counts as usable: the provider could not classify it, and claiming there
 /// is no network because of that would be wrong.
@@ -898,7 +898,7 @@ fn start_action(
     // Stopping the hosted network is not an activation: it undoes one.
     if let NetworkAction::StopGroup = action {
         let Some(handle) = state.hosting_handle().map(str::to_string) else {
-            return Err("ClipX is not hosting a network.".to_string());
+            return Err("Clipx is not hosting a network.".to_string());
         };
         state.set_busy(Some(kind));
         let manager = manager.clone();

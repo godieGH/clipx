@@ -74,7 +74,7 @@ export function useLiveLogs(active: boolean) {
         pending.current.push(...feed.entries);
         setLive(true);
       } catch (error) {
-        console.debug("ClipX: live logs unavailable", error);
+        console.debug("Clipx: live logs unavailable", error);
         if (!stopped) setLive(false);
       }
     };

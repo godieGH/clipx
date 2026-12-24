@@ -1,12 +1,12 @@
-# ClipX Network Link Policy and Requirements
+# Clipx Network Link Policy and Requirements
 
 ## 1. Purpose
 
-ClipX is a cross-platform application that allows devices to discover one another and exchange clipboard content and files over local networks.
+Clipx is a cross-platform application that allows devices to discover one another and exchange clipboard content and files over local networks.
 
 The Network Link subsystem (Netlink) provides a common abstraction over the networking interfaces available on the local device.
 
-Its purpose is to discover, monitor, and manage local network links so that ClipX can use multiple networking interfaces simultaneously.
+Its purpose is to discover, monitor, and manage local network links so that Clipx can use multiple networking interfaces simultaneously.
 
 Netlink must not assume that a device has only one active network connection or that all communication must use the operating system's default network.
 
@@ -41,14 +41,14 @@ Therefore:
 
 - An interface must not be excluded merely because it has no IP address.
 - An interface must not be considered ready solely because it exists.
-- Interface state, network configuration, and ClipX readiness must be represented separately.
+- Interface state, network configuration, and Clipx readiness must be represented separately.
 - Interfaces that are currently unavailable may still be tracked so their future state changes can be detected.
 
 ### 2.3 Local link availability is different from peer reachability
 
 Netlink manages local networking resources.
 
-It does not determine whether a particular remote ClipX device is reachable.
+It does not determine whether a particular remote Clipx device is reachable.
 
 A link may be ready even when no peers have been discovered through it.
 
@@ -60,7 +60,7 @@ Peer discovery and peer-path tracking belong to the discovery or peer-management
 
 The common Netlink model must not depend on operating-system-specific networking types or APIs.
 
-Platform providers are responsible for translating native networking information into ClipX's common types.
+Platform providers are responsible for translating native networking information into Clipx's common types.
 
 The common manager should not need to know whether information came from Windows, Linux, Android, or macOS.
 
@@ -76,13 +76,13 @@ IP addresses can change during the lifetime of an interface. Such changes must n
 
 ### 3.2 Link kinds
 
-ClipX primarily uses:
+Clipx primarily uses:
 
 - Ethernet
 - Wi-Fi
 - Wi-Fi Direct
 
-Other interface types may be reported even when they are not currently used for local ClipX communication.
+Other interface types may be reported even when they are not currently used for local Clipx communication.
 
 Examples include cellular and tunnel interfaces.
 
@@ -113,11 +113,11 @@ It does not guarantee:
 - A valid route.
 - Internet connectivity.
 - Reachability to another device.
-- Successful ClipX communication.
+- Successful Clipx communication.
 
 ### 4.2 Link readiness
 
-Readiness describes whether ClipX can use the link for its networking operations.
+Readiness describes whether Clipx can use the link for its networking operations.
 
 A link may be operational but not ready because it lacks the configuration required for the intended operation.
 
@@ -153,9 +153,9 @@ IPv6 addresses are reported and tracked, but they do not yet make a link ready (
 
 ### 6.1 Multiple-link discovery
 
-ClipX should be able to perform discovery over multiple usable links simultaneously.
+Clipx should be able to perform discovery over multiple usable links simultaneously.
 
-Discovery must not assume that the default network interface is the only interface capable of reaching another ClipX device.
+Discovery must not assume that the default network interface is the only interface capable of reaching another Clipx device.
 
 ### 6.2 Multiple peer paths
 
@@ -169,7 +169,7 @@ Each path should retain its associated local link and remote socket address.
 
 ### 6.3 Link-aware communication
 
-When necessary, ClipX must be able to associate network operations with the intended local link.
+When necessary, Clipx must be able to associate network operations with the intended local link.
 
 Listening on a wildcard address does not, by itself, guarantee that an outbound connection uses a particular interface.
 
@@ -179,7 +179,7 @@ A provider that cannot bind a socket to a link must return an error. It must nev
 
 ### 6.4 No assumption of Internet access
 
-Local ClipX communication must not require Internet connectivity.
+Local Clipx communication must not require Internet connectivity.
 
 A network may be usable for local device communication even when it has no Internet access.
 
@@ -228,7 +228,7 @@ The manager must not own remote peer identities or peer discovery state.
 
 ## 9. Event Policy
 
-Platform-specific changes should be translated into common ClipX link events by the manager.
+Platform-specific changes should be translated into common Clipx link events by the manager.
 
 Events describe changes to local links, such as:
 
@@ -250,7 +250,7 @@ Consumers should not assume that events are a permanent or complete history of n
 - Do not use an interface's IP address as its identity.
 - Do not discard interfaces simply because they have no assigned addresses.
 - Do not equate interface existence with operational state.
-- Do not equate operational state with ClipX readiness.
+- Do not equate operational state with Clipx readiness.
 - Do not equate link readiness with peer reachability.
 - Do not assume DHCP is the only way an interface obtains an address.
 - Do not assume Internet access is required for local communication.
@@ -306,7 +306,7 @@ A link is ready when it is not known to be down and has at least one usable IPv4
 
 13.5 On shutdown the manager undoes the activations it made, newest first. A failure to undo one is logged and does not stop the rest.
 
-13.6 Real Wi-Fi Direct (P2P) is activated in steps: discovery, connect or accept, then the group forms. It needs no credentials. The user starts it by opening the nearby devices screen; while that screen is open a provider may connect to the ClipX devices it discovers without a further ClipX prompt, and the system's own confirmation still applies. Leaving the screen stops discovery and keeps a formed group. Turning the feature off leaves the group. Discovered devices are not links. A link exists only once the group forms, and it is then reported like any other link with kind WifiDirect and a negotiated role.
+13.6 Real Wi-Fi Direct (P2P) is activated in steps: discovery, connect or accept, then the group forms. It needs no credentials. The user starts it by opening the nearby devices screen; while that screen is open a provider may connect to the Clipx devices it discovers without a further Clipx prompt, and the system's own confirmation still applies. Leaving the screen stops discovery and keeps a formed group. Turning the feature off leaves the group. Discovered devices are not links. A link exists only once the group forms, and it is then reported like any other link with kind WifiDirect and a negotiated role.
 
 13.7 Legacy Wi-Fi Direct (StartWifiDirectGroup) remains the cross-platform mode, because it is the only one a device without P2P support can join.
 
@@ -332,7 +332,7 @@ A link is ready when it is not known to be down and has at least one usable IPv4
 
 ## 15. Design Objective
 
-Netlink should provide ClipX with an accurate, continuously maintainable view of the local networking resources available to the application.
+Netlink should provide Clipx with an accurate, continuously maintainable view of the local networking resources available to the application.
 
 It should enable discovery and transport to make use of multiple network links without coupling those subsystems to individual operating-system networking APIs.
 

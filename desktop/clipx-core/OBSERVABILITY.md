@@ -1,6 +1,6 @@
 # Core logging and diagnostics
 
-*This came with a patch that instruments the desktop `clipx-core` host. Applied on ClipX `main` at commit `7976e176a270248669f1941bdcedad22debcf549`
+*This came with a patch that instruments the desktop `clipx-core` host. Applied on Clipx `main` at commit `7976e176a270248669f1941bdcedad22debcf549`
 (2026-11-22)*. 
 
 The core uses `tracing` events with the standard five levels. The default filter
@@ -45,7 +45,7 @@ This desktop patch does not add runtime level selection to that mobile logger;
 
 ## Event-level contract
 
-| Level | Intended use in ClipX |
+| Level | Intended use in Clipx |
 | --- | --- |
 | ERROR | An operation failed in a way that prevents a required operation or persistence step from completing. |
 | WARN | A recoverable failure, invalid peer input, unavailable subsystem, rejected operation, or transfer failure needing attention. |

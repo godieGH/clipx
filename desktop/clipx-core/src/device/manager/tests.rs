@@ -358,7 +358,7 @@ async fn pausing_with_an_old_peer_is_refused_but_cancel_still_works() {
     let reply = h.mgr.control_transfer(FILE, None, TransferAction::Pause);
     let message = reply.clone().unwrap_err();
     assert!(
-        message.contains("older ClipX"),
+        message.contains("older Clipx"),
         "toast explains why: {message}"
     );
     assert!(
@@ -388,7 +388,7 @@ async fn a_peer_with_no_hello_at_all_counts_as_old() {
         h.mgr
             .control_transfer(FILE, None, TransferAction::Pause)
             .unwrap_err()
-            .contains("older ClipX")
+            .contains("older Clipx")
     );
 }
 
@@ -533,7 +533,7 @@ async fn resuming_an_upload_to_an_old_peer_is_refused() {
         },
     );
     let reply = h.mgr.control_transfer(FILE, None, TransferAction::Resume);
-    assert!(reply.unwrap_err().contains("older ClipX"));
+    assert!(reply.unwrap_err().contains("older Clipx"));
     assert!(resumes_sent(&mut h).is_empty());
 }
 

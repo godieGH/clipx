@@ -196,7 +196,7 @@ pub mod types {
         /// The action in progress, or empty.
         pub busy: String,
         pub last_error: String,
-        /// ClipX shares a network of its own.
+        /// Clipx shares a network of its own.
         pub group_exists: bool,
         /// Its join details, for as long as `group_exists`.
         pub hosted_ssid: String,
@@ -1157,7 +1157,7 @@ pub const BUILD_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Shown when a send names target devices but the running core cannot honor
 /// them (it would send to every device instead).
-pub const TARGETING_UNSUPPORTED: &str = "The running ClipX core is out of date and would send to every connected device instead of the ones you picked. Quit ClipX completely (tray icon included) and start it again.";
+pub const TARGETING_UNSUPPORTED: &str = "The running Clipx core is out of date and would send to every connected device instead of the ones you picked. Quit Clipx completely (tray icon included) and start it again.";
 
 /// A message for the user when the running core is not this build's version,
 /// or `None` when they match. A core that predates the version field reports
@@ -1172,8 +1172,8 @@ pub fn core_version_mismatch(core_version: &str) -> Option<String> {
         format!("version {core_version}")
     };
     Some(format!(
-        "The ClipX core that is running is {core}, but this is ClipX {BUILD_VERSION}. \
-         Some features may not work until they match. Quit ClipX completely \
+        "The Clipx core that is running is {core}, but this is Clipx {BUILD_VERSION}. \
+         Some features may not work until they match. Quit Clipx completely \
          (tray icon included) and start it again."
     ))
 }

@@ -1,7 +1,7 @@
 //! Cross-platform network link management and orchestration.
 //!
 //! This module provides the common architecture for managing the network
-//! links used by ClipX. It coordinates link availability, readiness,
+//! links used by Clipx. It coordinates link availability, readiness,
 //! selection, activation, monitoring, switching, and fallback.
 //!
 //! # Platform integration
@@ -59,7 +59,7 @@
 //! manager reports a usable networking state ([`NetworkStatus::HasReadyLink`]).
 //!
 //! An available network interface is not necessarily a usable link.
-//! Readiness reflects whether the link can actually be used for ClipX
+//! Readiness reflects whether the link can actually be used for Clipx
 //! communication, and is derived by the manager, never reported by
 //! platforms.
 //!
@@ -144,7 +144,7 @@ pub fn default_provider() -> Arc<dyn NetworkLinkProvider> {
 }
 
 /// A local network interface known to the operating system and tracked by
-/// ClipX.
+/// Clipx.
 ///
 /// A `NetworkLink` is a local networking resource, not necessarily an
 /// established connection to another device or even an active network
@@ -154,7 +154,7 @@ pub fn default_provider() -> Arc<dyn NetworkLinkProvider> {
 /// address. These conditions are described separately by `state`,
 /// `readiness` and `addresses`.
 ///
-/// Netlink tracks all relevant interfaces, including ones ClipX cannot use
+/// Netlink tracks all relevant interfaces, including ones Clipx cannot use
 /// right now. This lets it notice when an interface becomes available or
 /// changes configuration.
 ///
@@ -188,12 +188,12 @@ pub struct NetworkLink {
     /// reachable through it.
     pub state: LinkState,
 
-    /// Whether the interface is currently suitable for ClipX networking.
+    /// Whether the interface is currently suitable for Clipx networking.
     ///
     /// Readiness is derived by the manager and is distinct from operational
     /// state: an interface may be up but not yet configured for use.
     ///
-    /// A ready link does not imply that any ClipX peer has been discovered.
+    /// A ready link does not imply that any Clipx peer has been discovered.
     pub readiness: LinkReadiness,
 
     /// IP addresses currently assigned to this interface.
@@ -268,8 +268,8 @@ impl fmt::Display for LinkId {
 
 /// The networking technology of a local interface.
 ///
-/// ClipX primarily uses Ethernet, Wi-Fi and Wi-Fi Direct for local device
-/// communication. The platform may report other interface types that ClipX
+/// Clipx primarily uses Ethernet, Wi-Fi and Wi-Fi Direct for local device
+/// communication. The platform may report other interface types that Clipx
 /// does not currently use.
 ///
 /// A mobile hotspot is not a separate kind: it is a Wi-Fi interface whose
@@ -338,14 +338,14 @@ pub enum LinkState {
     Up,
 }
 
-/// Whether a local network interface is currently usable by ClipX.
+/// Whether a local network interface is currently usable by Clipx.
 ///
-/// Readiness is derived by Netlink from platform information and ClipX's
+/// Readiness is derived by Netlink from platform information and Clipx's
 /// networking requirements. It is separate from interface state and from
 /// peer reachability.
 ///
 /// For example, an interface may be up but not ready because it has no
-/// address ClipX can use yet.
+/// address Clipx can use yet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LinkReadiness {
     /// Readiness has not been determined.
@@ -354,10 +354,10 @@ pub enum LinkReadiness {
     /// `NotReady`.
     Unknown,
 
-    /// The interface is not currently suitable for ClipX networking.
+    /// The interface is not currently suitable for Clipx networking.
     NotReady,
 
-    /// The interface is suitable for ClipX networking.
+    /// The interface is suitable for Clipx networking.
     ///
     /// This does not guarantee that any remote peer is reachable through it.
     Ready,
@@ -431,7 +431,7 @@ pub struct LinkMetrics {
 /// a machine with no LAN could never create one.
 ///
 /// This gives core startup a chance to create a new network when none is
-/// available, so ClipX has something to work with.
+/// available, so Clipx has something to work with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NetworkStatus {
     /// The first snapshot has not been read yet.
@@ -446,7 +446,7 @@ pub enum NetworkStatus {
 
 /// A change to the local network links tracked by Netlink.
 ///
-/// These are ClipX-level events produced by [`NetworkLinkManager`] after it
+/// These are Clipx-level events produced by [`NetworkLinkManager`] after it
 /// processes provider data. They are not raw operating-system events.
 ///
 /// Events are published after the snapshot has been updated, and they are
@@ -475,7 +475,7 @@ pub enum LinkEvent {
         state: LinkState,
     },
 
-    /// The ClipX readiness of an interface changed.
+    /// The Clipx readiness of an interface changed.
     ReadinessChanged {
         /// The interface that changed.
         link_id: LinkId,
@@ -580,7 +580,7 @@ impl From<PlatformNetworkError> for NetlinkError {
     }
 }
 
-/// Derives ClipX readiness from a link's state and addresses.
+/// Derives Clipx readiness from a link's state and addresses.
 ///
 /// A link is ready when it is not known to be down and has at least one
 /// address that peers can reach (see [`is_usable`]). Link-local and
@@ -711,7 +711,7 @@ struct Inner {
     /// The platform provider that supplies links and operations.
     provider: Arc<dyn NetworkLinkProvider>,
 
-    /// Current snapshot of the network interfaces tracked by ClipX.
+    /// Current snapshot of the network interfaces tracked by Clipx.
     ///
     /// May include interfaces that are down, disconnected, or have no
     /// assigned IP addresses.
@@ -727,7 +727,7 @@ struct Inner {
     activations: Mutex<Vec<ActivationRecord>>,
 }
 
-/// Central manager for the local network interfaces known to ClipX.
+/// Central manager for the local network interfaces known to Clipx.
 ///
 /// The manager obtains raw link information from a platform provider,
 /// maintains the current link snapshot, derives readiness, publishes
