@@ -1,10 +1,5 @@
 package com.godiegh.clipx.ui
 
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.ui.graphics.Color
-import kotlinx.coroutines.delay
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,6 +16,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -36,6 +33,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,6 +47,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -61,6 +60,7 @@ import com.godiegh.clipx.P2pPrefs
 import com.godiegh.clipx.systemSaveSupported
 import com.godiegh.clipx.ui.theme.ClipxError
 import com.godiegh.clipx.ui.theme.LocalClipxPalette
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
@@ -273,28 +273,28 @@ private fun P2pRow(highlight: Boolean) {
                 else Color.Transparent,
             ),
     ) {
-    SettingRow("Wi-Fi Direct P2P", "Phone to phone, no network or password") {
-        Box(Modifier.size(width = 40.dp, height = 24.dp), contentAlignment = Alignment.Center) {
-            Switch(
-                checked = enabled,
-                onCheckedChange = { on ->
-                    P2pPrefs.setEnabled(context, on)
-                    enabled = on
-                    if (!on) {
-                        val app = context.applicationContext as ClipxApplication
-                        scope.launch {
-                            runCatching {
-                                app.bridgeService?.networkAction("disconnect_p2p", null, null)
+        SettingRow("Wi-Fi Direct P2P", "Phone to phone, no network or password") {
+            Box(Modifier.size(width = 40.dp, height = 24.dp), contentAlignment = Alignment.Center) {
+                Switch(
+                    checked = enabled,
+                    onCheckedChange = { on ->
+                        P2pPrefs.setEnabled(context, on)
+                        enabled = on
+                        if (!on) {
+                            val app = context.applicationContext as ClipxApplication
+                            scope.launch {
+                                runCatching {
+                                    app.bridgeService?.networkAction("disconnect_p2p", null, null)
+                                }
                             }
                         }
-                    }
-                },
-                modifier = Modifier
-                    .wrapContentSize(unbounded = true)
-                    .scale(.75f),
-            )
+                    },
+                    modifier = Modifier
+                        .wrapContentSize(unbounded = true)
+                        .scale(.75f),
+                )
+            }
         }
-    }
     }
 }
 

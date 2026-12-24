@@ -234,7 +234,13 @@ internal class WifiDirectP2p(
     private fun removeDiscovery() {
         val ch = channel ?: return
         runCatching {
-            serviceRequest?.let { manager.removeServiceRequest(ch, it, logged("removeServiceRequest")) }
+            serviceRequest?.let {
+                manager.removeServiceRequest(
+                    ch,
+                    it,
+                    logged("removeServiceRequest")
+                )
+            }
             serviceInfo?.let { manager.removeLocalService(ch, it, logged("removeLocalService")) }
             manager.stopPeerDiscovery(ch, logged("stopPeerDiscovery"))
         }.onFailure { Log.w(TAG, "could not stop discovery", it) }
@@ -310,7 +316,10 @@ internal class WifiDirectP2p(
             // A group formed while Clipx was looking or asking is ours. The
             // 5 GHz password network is a different feature and is left alone.
             val name = info.networkName
-            if (formedNow && (liveHandle != null || connecting) && !name.startsWith(PASSWORD_GROUP_PREFIX)) {
+            if (formedNow && (liveHandle != null || connecting) && !name.startsWith(
+                    PASSWORD_GROUP_PREFIX
+                )
+            ) {
                 P2pPrefs.setOwnedGroup(context, name)
             }
             connecting = false
