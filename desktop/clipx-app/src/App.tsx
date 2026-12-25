@@ -50,6 +50,7 @@ import {
 } from "./components/DeviceParts";
 import { ClipRow, CollapsibleList } from "./components/ClipParts";
 import { NetworkGuidanceCards } from "./components/NetworkGuidanceCards";
+import { P2pCard } from "./components/P2pCard";
 import {
   FirewallCard,
   HelpPanel,
@@ -351,6 +352,16 @@ function App() {
       const result: OwnIdentity = await invoke("get_this_device_identity");
       setOwnIdentity(result);
     } catch (e) {
+      // With automatic start off, a stopped core is expected, not fatal.
+      const app = await invoke<{ startCore: boolean }>("get_app_settings").catch(
+        () => null,
+      );
+      if (app && !app.startCore) {
+        showToast(
+          "The core is not running. Start it from the tray menu (Restart core).",
+        );
+        return;
+      }
       showToast(`${e}`, {
         variant: "error",
         onOk: () => appWindow.close(),
@@ -1187,6 +1198,12 @@ function App() {
                     onAction={handleNetworkAction}
                   />
                 )}
+                {guidance && (
+                  <P2pCard
+                    guidance={guidance}
+                    onAction={handleNetworkAction}
+                  />
+                )}
               </div>
             </ScrollFade>
           </section>
@@ -1889,7 +1906,7 @@ function App() {
             <MonitorSmartphone size={15} />
           </button>
 
-          <button className="closing-button" onClick={() => appWindow.hide()}>
+          <button className="closing-button" onClick={() => appWindow.close()}>
             <X size={16} />
           </button>
         </div>

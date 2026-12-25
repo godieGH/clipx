@@ -1,3 +1,9 @@
+import { emit, listen } from "@tauri-apps/api/event";
+import type {
+  NetworkActionName,
+  NetworkGuidance,
+  PairedDevice,
+} from "../types";
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
@@ -34,6 +40,12 @@ const CATEGORIES = [
   { name: "Privacy & Security", Icon: ShieldCheck },
   { name: "Storage & Data", Icon: HardDrive },
 ] as const;
+type AppSettings = {
+  startMinimized: boolean;
+  closeToTray: boolean;
+  startCore: boolean;
+};
+
 type Category = (typeof CATEGORIES)[number]["name"];
 
 const fail = (e: unknown) => showToast(`${e}`, { variant: "error" });
@@ -81,7 +93,74 @@ export function SettingsWindow({
 }) {
   const [category, setCategory] = useState<Category>("General");
   const [prefs, setPrefs] = useState(loadPrefs);
+
+  // Null until the core has said what this device supports.
+  const [net, setNet] = useState<NetworkGuidance | null>(null);
+  useEffect(() => {
+    const read = () =>
+      invoke<NetworkGuidance>("get_network_guidance")
+        .then(setNet)
+        .catch((e) => console.debug("Clipx: network status", e));
+    void read();
+    const unlisten = listen("network-guidance-changed", () => void read());
+    return () => void unlisten.then((stop) => stop());
+  }, []);
+  const canP2p = net?.canWifiDirectP2p ?? null;
+  const busy = !net || net.busy !== "";
+
+  const run = (action: NetworkActionName) =>
+    invoke("network_action", {
+      action,
+      fiveGhz:
+        action === "start_hotspot" &&
+        !!net?.canChooseHotspotBand &&
+        loadPrefs().hotspot5ghz,
+    }).catch(fail);
+
+  // A second press confirms; there is no undo.
+  const [confirmForget, setConfirmForget] = useState(false);
+  const forgetAll = async () => {
+    if (!confirmForget) {
+      setConfirmForget(true);
+      return;
+    }
+    setConfirmForget(false);
+    try {
+      const devices = await invoke<PairedDevice[]>("get_paired_devices");
+      for (const d of devices) {
+        await invoke("forget_device", { deviceId: d.fingerprint });
+      }
+      showToast("All paired devices were forgotten");
+    } catch (e) {
+      fail(e);
+    }
+  };
+
+  const setP2p = (enabled: boolean) => {
+    setPrefs(savePrefs({ wifiDirectP2p: enabled }));
+    void emit("p2p-pref-changed", enabled);
+    // Off also leaves the connections, not just the search.
+    if (!enabled) {
+      invoke("network_action", { action: "disconnect_p2p" }).catch((e) =>
+        console.error("Clipx: could not turn Wi-Fi Direct off", e),
+      );
+    }
+  };
   const [autostart, setAutostart] = useState<boolean | null>(null);
+
+  // Null until read: the toggles stay off limits rather than guess.
+  const [app, setApp] = useState<AppSettings | null>(null);
+  useEffect(() => {
+    invoke<AppSettings>("get_app_settings").then(setApp).catch(fail);
+  }, []);
+  const saveApp = (patch: Partial<AppSettings>) => {
+    if (!app) return;
+    invoke<AppSettings>("set_app_settings", {
+      settings: { ...app, ...patch },
+    })
+      .then(setApp)
+      .catch(fail);
+  };
 
   useEffect(() => {
     // Hides the screen underneath so the window's own background shows through.
@@ -153,18 +232,35 @@ export function SettingsWindow({
                     }
                   />
                 </Row>
-                <Row title="Start minimized to tray" soon>
-                  <Off label="Start minimized to tray" />
+                <Row title="Start minimized to tray">
+                  <Toggle
+                    label="Start minimized to tray"
+                    on={!!app?.startMinimized}
+                    disabled={!app}
+                    onChange={(startMinimized) => saveApp({ startMinimized })}
+                  />
                 </Row>
-                <Row title="Close to system tray" soon>
-                  <Off label="Close to system tray" on />
+                <Row
+                  title="Close to system tray"
+                  hint="Off: closing the window quits Clipx."
+                >
+                  <Toggle
+                    label="Close to system tray"
+                    on={app?.closeToTray ?? true}
+                    disabled={!app}
+                    onChange={(closeToTray) => saveApp({ closeToTray })}
+                  />
                 </Row>
                 <Row
                   title="Start the core when Clipx opens"
-                  hint="Sharing only works while the core is running."
-                  soon
+                  hint="Off: start it from the tray menu with Restart core."
                 >
-                  <Off label="Start the core automatically" on />
+                  <Toggle
+                    label="Start the core automatically"
+                    on={app?.startCore ?? true}
+                    disabled={!app}
+                    onChange={(startCore) => saveApp({ startCore })}
+                  />
                 </Row>
               </section>
 
@@ -307,8 +403,26 @@ export function SettingsWindow({
 
               <section className={section("Network")}>
                 <h3>Network</h3>
-                <Row title="Network links" hint="Status of detected links" soon>
-                  <Chevron label="Network links" value="View" disabled />
+                <Row title="Network links" hint="Status of detected links">
+                  <Chevron
+                    label="Network links"
+                    value={net ? `${net.links.length} ready` : "…"}
+                    disabled={!net}
+                  >
+                    {() =>
+                      net?.links.length ? (
+                        net.links.map((l) => (
+                          <div key={l.name} className="overflow-menu-item">
+                            {l.name} ({l.kind.replace("_", " ")})
+                          </div>
+                        ))
+                      ) : (
+                        <div className="overflow-menu-item">
+                          No usable network
+                        </div>
+                      )
+                    }
+                  </Chevron>
                 </Row>
                 <Row
                   title="Port"
@@ -317,43 +431,62 @@ export function SettingsWindow({
                 >
                   <Chevron label="Port" value={port || 8080} disabled />
                 </Row>
-                <Row title="Wi-Fi" soon>
-                  <Action text="Turn on" />
+                <Row
+                  title="Wi-Fi"
+                  hint={net?.wifiRadio === "on" ? "Wi-Fi is on." : undefined}
+                >
+                  <button
+                    type="button"
+                    className="word-button"
+                    disabled={busy || !net?.canEnableWifi}
+                    onClick={() => run("enable_wifi")}
+                  >
+                    Turn on
+                  </button>
                 </Row>
-                <Row title="Hotspot" soon>
-                  <Action text="Start" />
+                <Row
+                  title="Hotspot"
+                  hint="Join details appear in Nearby Devices."
+                >
+                  <button
+                    type="button"
+                    className="word-button"
+                    disabled={busy || (!net?.groupExists && !net?.canStartHotspot)}
+                    onClick={() =>
+                      run(net?.groupExists ? "stop_group" : "start_hotspot")
+                    }
+                  >
+                    {net?.groupExists ? "Stop" : "Start"}
+                  </button>
                 </Row>
-                <Row title="Wi-Fi Direct group" soon>
-                  <Action text="Create" />
+                <Row title="Wi-Fi Direct group">
+                  <button
+                    type="button"
+                    className="word-button"
+                    disabled={busy || net?.groupExists || !net?.canStartGroup}
+                    onClick={() => run("start_group")}
+                  >
+                    Create
+                  </button>
                 </Row>
                 <Row title="Another network" soon>
                   <Action text="Join" />
                 </Row>
 
-                {/**
-                 * This feature enables devices of supported hardware, 
-                 * to start and manages a real no credential WI-FI direct p2p network.
-                 * On desktop this feature has to be enabled, since it is unreliable across
-                 * Oses. On android it is enabled by default, starts discovery when user clicks 
-                 * the scan button on the main screen(opens the nearby device screen) 
-                 * and turns off when the leave the nearby device screen and no device has been
-                 * discovered.
-                 * 
-                 * On desktop when enabled, it starts only when app main window is visible
-                 * And off when not and no device has been discovered.
-                 * Note the feature doesn't care if there is already a network it just a channel
-                 * for clipx to find and try to connect other clipx device as simple and as fast
-                 * as possible.
-                 * On MacOs and Linux this feature might be unreliable, compared to android and windows.
-                 * Which have been tested to work even across windows <—> android, but doesn't say
-                 * It might work on all windows and android devices.
-                 */}
                 <Row
-                  title="Enable p2p (only on supported devices)"
-                  soon
-                  hint="Starts a WI-FI direct p2p device discovery. No joining credentials."
+                  title="Wi-Fi Direct P2P"
+                  hint={
+                    canP2p === false
+                      ? "Wi-Fi Direct P2P is not supported on this device."
+                      : "Finds and connects nearby devices directly. No joining credentials."
+                  }
                 >
-                  <Off label="enable p2p discovery" />
+                  <Toggle
+                    label="Wi-Fi Direct P2P"
+                    on={canP2p === true && prefs.wifiDirectP2p}
+                    disabled={canP2p !== true}
+                    onChange={setP2p}
+                  />
                 </Row>
               </section>
 
@@ -369,9 +502,15 @@ export function SettingsWindow({
                 <Row
                   title="Forget all paired devices"
                   hint="Removes every trusted device"
-                  soon
                 >
-                  <Action text="Forget all" critical />
+                  <button
+                    type="button"
+                    className="word-button critical"
+                    onClick={forgetAll}
+                    onBlur={() => setConfirmForget(false)}
+                  >
+                    {confirmForget ? "Confirm" : "Forget all"}
+                  </button>
                 </Row>
               </section>
 

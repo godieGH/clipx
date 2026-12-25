@@ -1,3 +1,4 @@
+mod app_settings;
 mod core_supervisor;
 mod firewall;
 mod nc_store;
@@ -249,7 +250,15 @@ pub fn run() {
     let events_rx = client.take_events();
     let ipc = Mutex::new(client);
 
-    if let Err(e) = tauri::async_runtime::block_on(supervisor.ensure_running(&ipc)) {
+    let started = tauri::async_runtime::block_on(async {
+        if app_settings::load().start_core {
+            supervisor.ensure_running(&ipc).await
+        } else {
+            supervisor.attach(&ipc).await;
+            Ok(())
+        }
+    });
+    if let Err(e) = started {
         #[cfg(windows)]
         error_dialog::show_core_error(&e);
         #[cfg(not(windows))]
@@ -534,6 +543,8 @@ pub fn run() {
             start_hidden,
             get_autostart,
             set_autostart,
+            app_settings::get_app_settings,
+            app_settings::set_app_settings,
             notification_center::nc_set_keep_on_top,
             notification_center::open_notification_center,
             notification_center::nc_list,
@@ -552,7 +563,10 @@ pub fn run() {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
 
-                if let Err(error) = window.hide() {
+                // Only the main window can quit the app.
+                if window.label() == "main" && !app_settings::load().close_to_tray {
+                    window.app_handle().exit(0);
+                } else if let Err(error) = window.hide() {
                     eprintln!("Clipx: failed to hide window on close request: {error}");
                 }
             }
@@ -1081,5 +1095,6 @@ fn dbus_name_has_owner(name: &str) -> bool {
 /// A manual launch, or a login launch without a tray, shows the window.
 #[tauri::command]
 fn start_hidden() -> bool {
-    std::env::args().any(|a| a == "--autostart") && tray_available()
+    let login_launch = std::env::args().any(|a| a == "--autostart");
+    (login_launch || app_settings::load().start_minimized) && tray_available()
 }

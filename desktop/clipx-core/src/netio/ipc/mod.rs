@@ -1084,6 +1084,15 @@ impl IpcService {
                             })
                             .await
                     }
+                    Ok(Action::StartP2p) => {
+                        controller.request_action(NetworkAction::StartP2p).await
+                    }
+                    Ok(Action::StopP2p) => controller.request_action(NetworkAction::StopP2p).await,
+                    Ok(Action::DisconnectP2p) => {
+                        controller
+                            .request_action(NetworkAction::DisconnectP2p)
+                            .await
+                    }
                     Err(_) => Err("Unknown network action.".to_string()),
                 };
                 let (accepted, message) = match outcome {
@@ -1257,6 +1266,8 @@ fn guidance_to_ipc(guidance: NetworkGuidance) -> clipx::NetworkGuidanceResponse 
             WifiFlow::NotConnected => clipx::WifiFlow::FlowNotConnected,
         } as i32,
         join_may_disconnect: guidance.join_may_disconnect,
+        can_wifi_direct_p2p: guidance.offers.can_wifi_direct_p2p,
+        p2p_active: guidance.p2p_active,
     }
 }
 

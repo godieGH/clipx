@@ -10,6 +10,8 @@ export interface Prefs {
   keepNotificationsOnTop: boolean;
   /** Ask for the 5 GHz band when starting a hotspot, where the PC allows it. */
   hotspot5ghz: boolean;
+  /** Wi-Fi Direct P2P. Off unless the user turns it on. */
+  wifiDirectP2p: boolean;
 }
 
 export const DEFAULT_ACCENT = "#396cd8";
@@ -28,6 +30,7 @@ const DEFAULTS: Prefs = {
   accent: DEFAULT_ACCENT,
   keepNotificationsOnTop: true,
   hotspot5ghz: false,
+  wifiDirectP2p: false,
 };
 
 export function loadPrefs(): Prefs {

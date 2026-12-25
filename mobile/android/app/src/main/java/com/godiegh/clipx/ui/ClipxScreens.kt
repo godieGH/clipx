@@ -1,6 +1,11 @@
 package com.godiegh.clipx.ui
 
 import android.net.Uri
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateContentSize
@@ -995,6 +1000,62 @@ fun DeviceDetailsScreen(
     }
 }
 
+/** Keep in step with HINTS in the desktop app (P2pCard.tsx). */
+private val P2P_HINTS = listOf(
+    "Searching for nearby Clipx devices…",
+    "Open Clipx on your other device too.",
+    "Keep the Nearby Devices screen open on both devices.",
+    "Keep the devices close together.",
+)
+
+/** The status under the radar. Each new line rises in as the last one leaves. */
+@Composable
+private fun P2pStatusLine(status: String) {
+    val palette = LocalClipxPalette.current
+    val step = P2P_HINTS.indexOf(status)
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        AnimatedContent(
+            targetState = status,
+            transitionSpec = {
+                (slideInVertically(tween(450)) { it / 2 } + fadeIn(tween(450))) togetherWith
+                        (slideOutVertically(tween(350)) { -it / 2 } + fadeOut(tween(250)))
+            },
+            label = "p2pStatus",
+        ) { text ->
+            Text(
+                text,
+                color = palette.mutedText,
+                style = MaterialTheme.typography.bodySmall,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 32.dp, vertical = 4.dp),
+            )
+        }
+        // Dots only while the search hints are rotating.
+        if (step >= 0) {
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                P2P_HINTS.indices.forEach { index ->
+                    val width by animateDpAsState(
+                        targetValue = if (index == step) 16.dp else 5.dp,
+                        animationSpec = tween(350),
+                        label = "p2pDot",
+                    )
+                    Box(
+                        Modifier
+                            .size(width = width, height = 5.dp)
+                            .background(
+                                if (index == step) MaterialTheme.colorScheme.primary
+                                else palette.mutedText.copy(alpha = .3f),
+                                RoundedCornerShape(3.dp),
+                            )
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun PairNewDeviceScreen(
     availableDevices: List<AvailableDeviceUi>,
@@ -1015,6 +1076,14 @@ fun PairNewDeviceScreen(
     val p2pError by P2pStatus.error.collectAsState()
     val needsPermission = ClipxPermissions.missingNearby(context).isNotEmpty() &&
             ClipxPermissions.nearbyDeclined(context)
+    var p2pHint by remember { mutableStateOf(0) }
+    LaunchedEffect(guidance?.p2pActive) {
+        p2pHint = 0
+        while (guidance?.p2pActive == true) {
+            delay(4_000.milliseconds)
+            p2pHint = (p2pHint + 1) % P2P_HINTS.size
+        }
+    }
     val p2pStatus = when {
         guidance == null -> null
         !guidance.canWifiDirectP2p -> "Wi-Fi Direct P2P is not supported on this phone."
@@ -1026,7 +1095,7 @@ fun PairNewDeviceScreen(
         needsPermission -> "Wi-Fi Direct needs your permission to find nearby devices."
         p2pError != null -> p2pError
         guidance.wifiRadio == MobileWifiRadio.OFF -> "Turn on Wi-Fi to use Wi-Fi Direct P2P."
-        guidance.p2pActive -> "Searching with Wi-Fi Direct P2P…"
+        guidance.p2pActive -> P2P_HINTS[p2pHint]
         guidance.busy == "start_p2p" -> "Starting Wi-Fi Direct P2P…"
         else -> guidance.lastError.ifEmpty { "Wi-Fi Direct P2P is not searching." }
     }
@@ -1089,15 +1158,7 @@ fun PairNewDeviceScreen(
                         textAlign = TextAlign.Center,
                         modifier = Modifier.padding(horizontal = 48.dp, vertical = 5.dp),
                     )
-                    p2pStatus?.let {
-                        Text(
-                            it,
-                            color = palette.mutedText,
-                            style = MaterialTheme.typography.bodySmall,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(horizontal = 32.dp, vertical = 4.dp),
-                        )
-                    }
+                    p2pStatus?.let { P2pStatusLine(it) }
                     if (p2pOff) {
                         TextButton(onClick = onOpenP2pSettings) { Text("Open Settings") }
                     }

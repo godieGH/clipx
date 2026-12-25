@@ -110,15 +110,21 @@ use std::{
 
 use ::windows::{
     Devices::{
-        Enumeration::DeviceInformation,
+        Enumeration::{
+            DeviceInformation, DeviceInformationCustomPairing, DevicePairingKinds,
+            DevicePairingProtectionLevel, DevicePairingRequestedEventArgs,
+            DevicePairingResultStatus,
+        },
         Radios::{Radio, RadioAccessStatus, RadioKind, RadioState},
         WiFi::{WiFiAccessStatus, WiFiAdapter, WiFiConnectionStatus, WiFiReconnectionKind},
         WiFiDirect::{
             WiFiDirectAdvertisementListenStateDiscoverability, WiFiDirectAdvertisementPublisher,
             WiFiDirectAdvertisementPublisherStatus,
-            WiFiDirectAdvertisementPublisherStatusChangedEventArgs, WiFiDirectConnectionListener,
+            WiFiDirectAdvertisementPublisherStatusChangedEventArgs, WiFiDirectConfigurationMethod,
+            WiFiDirectConnectionListener, WiFiDirectConnectionParameters,
             WiFiDirectConnectionRequest, WiFiDirectConnectionRequestedEventArgs,
             WiFiDirectConnectionStatus, WiFiDirectDevice, WiFiDirectDeviceSelectorType,
+            WiFiDirectInformationElement, WiFiDirectPairingProcedure,
         },
     },
     Foundation::{IClosable, TypedEventHandler},
@@ -133,9 +139,11 @@ use ::windows::{
         },
     },
     Security::Credentials::PasswordCredential,
+    Storage::Streams::{DataReader, DataWriter, IBuffer},
     Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx},
     core::{HSTRING, IInspectable, Interface},
 };
+use ::windows_collections::IIterable;
 use ::windows_sys::Win32::{
     Foundation::HANDLE,
     NetworkManagement::{
@@ -1009,8 +1017,13 @@ struct IncomingRequest {
 
 #[derive(Default)]
 struct P2pState {
+    /// Clipx devices this PC should connect to (see `find_peers_blocking`).
     peers: Vec<P2pPeer>,
     requests: Vec<IncomingRequest>,
+    /// Sent in this PC's tag; the lower of two nonces starts the connection.
+    nonce: [u8; 8],
+    /// Every device the last scan found carrying the Clipx tag.
+    known: HashMap<String, Agile<DeviceInformation>>,
 }
 
 struct P2pShared {
@@ -1045,6 +1058,7 @@ impl P2pShared {
             let had = !state.peers.is_empty() || !state.requests.is_empty();
             state.peers.clear();
             state.requests.clear();
+            state.known.clear();
             had
         };
         if had_any {
@@ -1699,6 +1713,7 @@ fn start_p2p_blocking(
 
     let listener =
         WiFiDirectConnectionListener::new().ctx("listening for Wi-Fi Direct requests")?;
+    let shared = p2p.clone();
     let token = listener
         .ConnectionRequested(&TypedEventHandler::<
             WiFiDirectConnectionListener,
@@ -1729,27 +1744,153 @@ fn start_p2p_blocking(
         }))
         .ctx("listening for Wi-Fi Direct requests")?;
 
+    // Without the tag the search still works; it is only how peers tell
+    // this PC apart.
+    let mut nonce = [0; 8];
+    OsRng.fill_bytes(&mut nonce);
+    lock(&shared.state).nonce = nonce;
+    if let Err(error) = add_clipx_tag(&publisher, nonce) {
+        tracing::warn!(%error, "could not add the Clipx tag to the Wi-Fi Direct advertisement");
+    }
     publisher.Start().ctx("starting Wi-Fi Direct discovery")?;
     Ok((Agile(publisher), Agile(listener), token))
 }
 
+/// Vendor tag that marks a P2P advertisement as Clipx's: `clipx` followed by
+/// a nonce. The OUI is a locally administered placeholder, not an assigned one.
+const CLIPX_OUI: [u8; 3] = [0x02, 0x63, 0x78];
+const CLIPX_OUI_TYPE: u8 = 1;
+const CLIPX_TAG: &[u8] = b"clipx";
+
+fn buffer(bytes: &[u8]) -> ::windows::core::Result<IBuffer> {
+    let writer = DataWriter::new()?;
+    writer.WriteBytes(bytes)?;
+    writer.DetachBuffer()
+}
+
+fn add_clipx_tag(
+    publisher: &WiFiDirectAdvertisementPublisher,
+    nonce: [u8; 8],
+) -> ::windows::core::Result<()> {
+    let element = WiFiDirectInformationElement::new()?;
+    element.SetOui(&buffer(&CLIPX_OUI)?)?;
+    element.SetOuiType(CLIPX_OUI_TYPE)?;
+    element.SetValue(&buffer(&[CLIPX_TAG, &nonce].concat())?)?;
+    publisher
+        .Advertisement()?
+        .InformationElements()?
+        .Append(&element)
+}
+
 /// One discovery scan. Takes several seconds.
-fn find_peers_blocking() -> Result<Vec<P2pPeer>, Error> {
+fn read_bytes(buffer: &IBuffer) -> ::windows::core::Result<Vec<u8>> {
+    let mut bytes = vec![0; buffer.Length()? as usize];
+    DataReader::FromBuffer(buffer)?.ReadBytes(&mut bytes)?;
+    Ok(bytes)
+}
+
+/// The nonce from a device's Clipx tag, if it carries one.
+fn clipx_nonce(device: &DeviceInformation) -> ::windows::core::Result<Option<[u8; 8]>> {
+    for element in WiFiDirectInformationElement::CreateFromDeviceInformation(device)? {
+        if element.OuiType()? != CLIPX_OUI_TYPE || read_bytes(&element.Oui()?)? != CLIPX_OUI {
+            continue;
+        }
+        let value = read_bytes(&element.Value()?)?;
+        if let Some(rest) = value.strip_prefix(CLIPX_TAG)
+            && let Ok(nonce) = <[u8; 8]>::try_from(rest)
+        {
+            return Ok(Some(nonce));
+        }
+    }
+    Ok(None)
+}
+
+/// One scan. Remembers every Clipx device and returns those this PC should
+/// connect to; the others are expected to connect to it.
+fn find_peers_blocking(p2p: &P2pShared) -> Result<Vec<P2pPeer>, Error> {
     let selector =
         WiFiDirectDevice::GetDeviceSelector2(WiFiDirectDeviceSelectorType::AssociationEndpoint)
             .ctx("preparing Wi-Fi Direct discovery")?;
-    let devices = DeviceInformation::FindAllAsyncAqsFilter(&selector)
-        .ctx("scanning for Wi-Fi Direct devices")?
-        .join()
-        .ctx("scanning for Wi-Fi Direct devices")?;
+    let properties: IIterable<HSTRING> = vec![HSTRING::from(
+        "System.Devices.WiFiDirect.InformationElements",
+    )]
+    .into();
+    let devices =
+        DeviceInformation::FindAllAsyncAqsFilterAndAdditionalProperties(&selector, &properties)
+            .ctx("scanning for Wi-Fi Direct devices")?
+            .join()
+            .ctx("scanning for Wi-Fi Direct devices")?;
+    let own = lock(&p2p.state).nonce;
+    let mut known = HashMap::new();
     let mut peers = Vec::new();
     for device in devices {
-        peers.push(P2pPeer {
-            id: P2pPeerId(device.Id().ctx("reading a nearby device")?.to_string()),
-            name: device.Name().ctx("reading a nearby device")?.to_string(),
-        });
+        // A device without a readable tag is not Clipx.
+        let Ok(Some(nonce)) = clipx_nonce(&device) else {
+            continue;
+        };
+        let id = device.Id().ctx("reading a nearby device")?.to_string();
+        let name = device.Name().ctx("reading a nearby device")?.to_string();
+        tracing::debug!(%name, "Wi-Fi Direct: found a Clipx device");
+        if own < nonce {
+            peers.push(P2pPeer {
+                id: P2pPeerId(id.clone()),
+                name,
+            });
+        }
+        known.insert(id, Agile(device));
     }
+    lock(&p2p.state).known = known;
     Ok(peers)
+}
+
+/// Pairs with a device that asked to connect (push button, no PIN).
+fn pair_blocking(info: &DeviceInformation) -> Result<(), Error> {
+    let pairing = info.Pairing().ctx("pairing over Wi-Fi Direct")?;
+    if pairing.IsPaired().ctx("pairing over Wi-Fi Direct")? {
+        tracing::info!("Wi-Fi Direct: already paired, skipping pairing");
+        return Ok(());
+    }
+    // Wi-Fi Direct pairing has to be told which method to use.
+    let parameters = WiFiDirectConnectionParameters::new().ctx("preparing Wi-Fi Direct pairing")?;
+    parameters
+        .PreferenceOrderedConfigurationMethods()
+        .and_then(|methods| methods.Append(WiFiDirectConfigurationMethod::PushButton))
+        .ctx("preparing Wi-Fi Direct pairing")?;
+    parameters
+        .SetPreferredPairingProcedure(WiFiDirectPairingProcedure::GroupOwnerNegotiation)
+        .ctx("preparing Wi-Fi Direct pairing")?;
+
+    let custom = pairing.Custom().ctx("pairing over Wi-Fi Direct")?;
+    let token = custom
+        .PairingRequested(&TypedEventHandler::<
+            DeviceInformationCustomPairing,
+            DevicePairingRequestedEventArgs,
+        >::new(|_, args| {
+            tracing::info!("Wi-Fi Direct: Windows asked to confirm pairing, accepting");
+            args.ok()?.Accept()
+        }))
+        .ctx("pairing over Wi-Fi Direct")?;
+    tracing::info!("Wi-Fi Direct: pairing started");
+    let result = custom
+        .PairWithProtectionLevelAndSettingsAsync(
+            DevicePairingKinds::ConfirmOnly,
+            DevicePairingProtectionLevel::Default,
+            &parameters,
+        )
+        .ctx("pairing over Wi-Fi Direct")
+        .and_then(|op| op.join().ctx("pairing over Wi-Fi Direct"));
+    let _ = custom.RemovePairingRequested(token);
+    let status = result?.Status().ctx("pairing over Wi-Fi Direct")?;
+    tracing::info!(status = status.0, "Wi-Fi Direct: pairing finished");
+    if status != DevicePairingResultStatus::Paired
+        && status != DevicePairingResultStatus::AlreadyPaired
+    {
+        return Err(Error::new(format!(
+            "Wi-Fi Direct pairing failed (status {})",
+            status.0
+        )));
+    }
+    Ok(())
 }
 
 /// Connects to a device and watches the connection. Windows negotiates the
@@ -1760,6 +1901,7 @@ fn connect_p2p_blocking(
     notifier: Notifier,
     p2p: Arc<P2pShared>,
 ) -> Result<P2pLink, Error> {
+    tracing::info!("Wi-Fi Direct: opening the connection");
     let device = WiFiDirectDevice::FromIdAsync(&HSTRING::from(device_id))
         .ctx("connecting over Wi-Fi Direct")?
         .join()
@@ -1767,6 +1909,7 @@ fn connect_p2p_blocking(
     let status = device
         .ConnectionStatus()
         .ctx("reading the Wi-Fi Direct connection")?;
+    tracing::info!(status = status.0, "Wi-Fi Direct: connection opened");
     if status != WiFiDirectConnectionStatus::Connected {
         return Err(Error::new(
             "the Wi-Fi Direct device did not accept the connection",
@@ -2289,7 +2432,8 @@ impl WindowsLinkProvider {
         let scan_cancel = cancel.clone();
         tokio::spawn(async move {
             while !scan_cancel.is_cancelled() {
-                match blocking(find_peers_blocking).await {
+                let scan = p2p.clone();
+                match blocking(move || find_peers_blocking(&scan)).await {
                     Ok(peers) => p2p.set_peers(peers),
                     Err(error) => tracing::debug!(%error, "Wi-Fi Direct scan failed"),
                 }
@@ -2342,7 +2486,21 @@ impl WindowsLinkProvider {
             ));
         };
         self.inner.p2p.signal();
-        // The request's id is the requesting device's id.
+        // The request's id is the requesting device's id. Windows will not
+        // open a connection to a device it has not paired with.
+        // The request object stays alive until the connection is made.
+        let request = blocking(move || {
+            // Pair through the request's own device object: one looked up by
+            // id is not the same kind of object.
+            let info = request
+                .request
+                .get()
+                .DeviceInformation()
+                .ctx("reading the Wi-Fi Direct request")?;
+            pair_blocking(&info)?;
+            Ok(request)
+        })
+        .await?;
         self.connect_p2p(request.id.0.clone()).await
     }
 }
@@ -2494,7 +2652,14 @@ impl NetworkLinkProvider for WindowsLinkProvider {
             ActivationRequest::StartWifiDirectGroup => self.start_legacy_group().await,
             ActivationRequest::JoinNetwork(credentials) => self.join_network(credentials).await,
             ActivationRequest::StartWifiDirectDiscovery => self.start_p2p_discovery().await,
-            ActivationRequest::ConnectWifiDirectPeer(peer) => self.connect_p2p(peer.0).await,
+            ActivationRequest::ConnectWifiDirectPeer(peer) => {
+                // The side that starts the connection pairs first.
+                let info = lock(&self.inner.p2p.state).known.get(&peer.0).cloned();
+                if let Some(info) = info {
+                    blocking(move || pair_blocking(info.get())).await?;
+                }
+                self.connect_p2p(peer.0).await
+            }
             ActivationRequest::AcceptWifiDirectRequest(id) => self.accept_p2p(id).await,
         }
     }
@@ -2558,6 +2723,31 @@ impl NetworkLinkProvider for WindowsLinkProvider {
         .flatten()
     }
 
+    /// Closes every Wi-Fi Direct P2P connection Clipx holds. Hotspots and
+    /// legacy groups are left alone.
+    async fn disconnect_wifi_direct(&self) -> Result<(), PlatformNetworkError> {
+        let links: Vec<Activation> = {
+            let mut active = lock(&self.inner.active);
+            let handles: Vec<String> = active
+                .iter()
+                .filter(|(_, a)| matches!(a, Activation::P2pLink(_)))
+                .map(|(handle, _)| handle.clone())
+                .collect();
+            handles.iter().filter_map(|h| active.remove(h)).collect()
+        };
+        let p2p = self.inner.p2p.clone();
+        let notifier = self.inner.notifier.clone();
+        blocking(move || {
+            let mut result = Ok(());
+            for link in links {
+                result = result.and(teardown(link, &p2p));
+                notify(&notifier, NetworkChange::WifiDirectGroupRemoved);
+            }
+            result
+        })
+        .await
+    }
+
     /// Subscribes to Wi-Fi Direct discovery changes (devices found or
     /// lost, requests arriving or leaving). Returns `None` if this PC has
     /// no Wi-Fi Direct support.
@@ -2577,12 +2767,28 @@ impl NetworkLinkProvider for WindowsLinkProvider {
     /// Both lists are empty unless `StartWifiDirectDiscovery` is active.
     /// Stopping discovery clears them.
     async fn p2p_snapshot(&self) -> Result<P2pSnapshot, PlatformNetworkError> {
+        // One connection at a time: nothing to do while one is up.
+        let linked = lock(&self.inner.active).values().any(|a| {
+            matches!(a, Activation::P2pLink(link) if link
+                .device
+                .get()
+                .ConnectionStatus()
+                .is_ok_and(|s| s == WiFiDirectConnectionStatus::Connected))
+        });
+        if linked {
+            return Ok(P2pSnapshot {
+                peers: Vec::new(),
+                incoming_requests: Vec::new(),
+            });
+        }
         let state = lock(&self.inner.p2p.state);
         Ok(P2pSnapshot {
             peers: state.peers.clone(),
             incoming_requests: state
                 .requests
                 .iter()
+                // Only a device seen with the Clipx tag may be accepted.
+                .filter(|r| state.known.contains_key(&r.id.0))
                 .map(|r| P2pIncomingRequest {
                     id: r.id.clone(),
                     from: r.from.clone(),

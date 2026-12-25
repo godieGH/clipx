@@ -92,6 +92,7 @@ impl CoreSupervisor {
     }
 
     pub fn attach_label(&self, item: MenuItem<Wry>) {
+        let _ = item.set_text(format!("core: {:?}", self.status()).to_lowercase());
         *self.label.lock().unwrap() = Some(item);
     }
 
@@ -104,6 +105,17 @@ impl CoreSupervisor {
         if let Some(item) = self.label.lock().unwrap().as_ref() {
             let _ = item.set_text(format!("Core: {:?}", s).to_lowercase());
         }
+    }
+
+    /// Attach to a core that is already running, without launching one.
+    pub async fn attach(&self, ipc: &Mutex<Client>) {
+        let mut c = ipc.lock().await;
+        let running = connect_with_retry(&mut c, 1).await.is_ok();
+        self.set(if running {
+            CoreStatus::Running
+        } else {
+            CoreStatus::Stopped
+        });
     }
 
     /// Attach to a running core, or launch one and attach.

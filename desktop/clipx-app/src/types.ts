@@ -143,6 +143,9 @@ export type NetworkGuidance = {
   /** Its join details, for as long as `groupExists`. */
   hostedSsid: string;
   hostedPassphrase: string;
+  canWifiDirectP2p: boolean;
+  /** A Wi-Fi Direct search is running. */
+  p2pActive: boolean;
 };
 
 export type NetworkActionName =
@@ -150,4 +153,7 @@ export type NetworkActionName =
   | "start_group"
   | "start_hotspot"
   | "stop_group"
-  | "join";
+  | "join"
+  | "start_p2p"
+  | "stop_p2p"
+  | "disconnect_p2p";

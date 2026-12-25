@@ -918,6 +918,7 @@ dependencies = [
  "uuid",
  "widestring",
  "windows",
+ "windows-collections",
  "windows-sys 0.61.2",
  "x509-parser",
 ]

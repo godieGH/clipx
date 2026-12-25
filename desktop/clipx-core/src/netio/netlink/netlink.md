@@ -308,11 +308,15 @@ A link is ready when it is not known to be down and has at least one usable IPv4
 
 13.6 Real Wi-Fi Direct (P2P).
 
-**Who does what.** Core (the Controller) owns the common lifecycle and policy: when a search is asked for, stopped or torn down. Platform providers perform the native OS operations. Android uses the Wi-Fi Direct APIs (`WifiP2pManager`, DNS-SD service discovery). P2P adds no identity, pairing or transport of its own.
+**Who does what.** Core (the Controller) owns the common lifecycle and policy: when a search is asked for, stopped or torn down. Platform providers perform the native OS operations. Android uses the Wi-Fi Direct APIs (`WifiP2pManager`, DNS-SD service discovery). Windows uses the WinRT APIs (`WiFiDirectAdvertisementPublisher`, `WiFiDirectConnectionListener`, `WiFiDirectDevice`). Availability comes from the provider's capability, never the OS name. P2P adds no identity, pairing or transport of its own.
 
 **Capability.** `can_wifi_direct_p2p` means the device can discover and connect to peers. It is separate from `can_host_wifi_direct_group`, which is hosting a legacy password network. Where P2P is unsupported the setting is disabled with an explanation and no search is started.
 
 **Search.** When the feature is enabled and supported, entering Nearby Devices starts discovery and advertising. The provider may connect to Clipx devices it finds without a further Clipx prompt; the system's own confirmation still applies. Leaving the screen stops discovery and advertising and abandons a negotiation that has not formed a group. It keeps a formed group. Nearby Devices itself stays available when P2P is off or unsupported, showing devices found by ordinary discovery, pairing and Help.
+
+**Desktop.** Off by default; the choice is kept in the UI's local preferences for now. The expanded P2P card in Nearby Devices starts the search. Collapsing it, leaving the screen or hiding the window stops the search and keeps connections. Turning the setting off also closes the connections Clipx holds. Android and desktop show the same radar and search hints.
+
+**Windows peers.** Windows recognises another Clipx PC by a vendor tag in its advertisement; the lower nonce starts the connection and the other accepts. Android uses DNS-SD, which Windows does not, so Android-to-Windows P2P is not supported.
 
 **States.** Searching, a raw peer seen, negotiating, group formed, and link usable are different things. Raw peers are never shown as devices and are never links. A link exists only once the platform confirms the group and the interface has an IPv4 address; it then has kind `WifiDirect` and the negotiated role. Normal Clipx discovery and transport run over it.
 

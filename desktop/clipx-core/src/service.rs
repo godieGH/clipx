@@ -302,6 +302,49 @@ where
         }
     }));
 
+    // Wi-Fi Direct between Windows PCs. The provider only reports Clipx
+    // devices, and only while the user's search is running.
+    #[cfg(windows)]
+    {
+        use netio::netlink::platform::ActivationRequest;
+        let manager = network_link_manager.clone();
+        let mut shutdown = shutdown_rx.clone();
+        tasks.push(tokio::spawn(async move {
+            let mut attempts = std::collections::HashMap::<String, u8>::new();
+            loop {
+                tokio::select! {
+                    () = tokio::time::sleep(std::time::Duration::from_secs(2)) => {}
+                    _ = shutdown.wait_for(|stop| *stop) => break,
+                }
+                let Ok(snapshot) = manager.p2p_snapshot().await else {
+                    continue;
+                };
+                if snapshot.peers.is_empty() && snapshot.incoming_requests.is_empty() {
+                    attempts.clear();
+                    continue;
+                }
+                let request = if let Some(incoming) = snapshot.incoming_requests.into_iter().next()
+                {
+                    ActivationRequest::AcceptWifiDirectRequest(incoming.id)
+                } else {
+                    let Some(peer) = snapshot
+                        .peers
+                        .into_iter()
+                        .find(|peer| attempts.get(&peer.id.0).copied().unwrap_or(0) < 3)
+                    else {
+                        continue;
+                    };
+                    *attempts.entry(peer.id.0.clone()).or_default() += 1;
+                    ActivationRequest::ConnectWifiDirectPeer(peer.id)
+                };
+                match manager.activate(request).await {
+                    Ok(_) => tracing::info!("Wi-Fi Direct connected"),
+                    Err(error) => tracing::warn!(%error, "Wi-Fi Direct could not connect"),
+                }
+            }
+        }));
+    }
+
     #[cfg(windows)]
     tasks.push(netio::p2p_windows::spawn(
         shutdown_rx.clone(),

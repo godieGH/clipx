@@ -46,6 +46,8 @@ arboard = { version = "3.6.1", features = ["wayland-data-control"] }
 
 [target.'cfg(windows)'.dependencies]
 tauri-winrt-notification = "0.8.1"
+windows-collections = "0.3"
+
 # Used directly (alongside tauri-winrt-notification) only for the file
 # transfer progress toast: tauri-winrt-notification's own
 # Toast::set_progress() hardcodes the WinRT update sequence number to a
@@ -73,6 +75,9 @@ windows = { version = "0.62", features = [
 
     # Security
     "Security_Credentials",
+
+    # Byte buffers for the Wi-Fi Direct vendor tag
+    "Storage_Streams",
 
     # COM
     "Win32_System_Com",

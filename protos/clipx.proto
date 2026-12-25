@@ -401,9 +401,12 @@ message NetworkGuidanceResponse {
   // The hotspot can be asked for the 5 GHz band right now (Windows, when the
   // adapter supports it for the current connection). Can change at any time.
   bool can_choose_hotspot_band = 19;
+  bool can_wifi_direct_p2p = 20;  // this device can discover and connect peers
+  bool p2p_active = 21;           // a Wi-Fi Direct search is running
 }
 message NetworkActionRequest {
-  enum Action { ENABLE_WIFI = 0; START_GROUP = 1; STOP_GROUP = 2; JOIN = 3; START_HOTSPOT = 4; }
+  enum Action { ENABLE_WIFI = 0; START_GROUP = 1; STOP_GROUP = 2; JOIN = 3; START_HOTSPOT = 4;
+                START_P2P = 5; STOP_P2P = 6; DISCONNECT_P2P = 7; }
   Action action = 1;
   string ssid = 2;        // JOIN only
   string passphrase = 3;  // JOIN only

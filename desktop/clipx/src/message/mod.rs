@@ -201,6 +201,10 @@ pub mod types {
         /// Its join details, for as long as `group_exists`.
         pub hosted_ssid: String,
         pub hosted_passphrase: String,
+        /// This device can discover and connect Wi-Fi Direct peers.
+        pub can_wifi_direct_p2p: bool,
+        /// A Wi-Fi Direct search is running.
+        pub p2p_active: bool,
     }
 
     // A derived Debug would put the shared network's password in the logs.
@@ -260,6 +264,8 @@ pub mod types {
                 group_exists: r.group_exists,
                 hosted_ssid: r.hosted_ssid,
                 hosted_passphrase: r.hosted_passphrase,
+                can_wifi_direct_p2p: r.can_wifi_direct_p2p,
+                p2p_active: r.p2p_active,
             }
         }
     }
@@ -1028,6 +1034,9 @@ impl IpcCmdBridge for crate::ipc::non_blocking::Client {
             "stop_group" => Action::StopGroup,
             "join" => Action::Join,
             "start_hotspot" => Action::StartHotspot,
+            "start_p2p" => Action::StartP2p,
+            "stop_p2p" => Action::StopP2p,
+            "disconnect_p2p" => Action::DisconnectP2p,
             other => return Err(format!("Unknown network action: {other}")),
         };
         if !self.is_running() {
