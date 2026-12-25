@@ -224,7 +224,11 @@ fun HelpScreen(
                     )
                 }
                 items(section.topics) { topic ->
-                    HelpCard(topic, palette.mutedText, topic.id.isNotEmpty() && topic.id == initialTopic)
+                    HelpCard(
+                        topic,
+                        palette.mutedText,
+                        topic.id.isNotEmpty() && topic.id == initialTopic
+                    )
                     Spacer(Modifier.height(10.dp))
                 }
             }

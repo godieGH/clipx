@@ -9,6 +9,7 @@ import android.webkit.MimeTypeMap
 import androidx.core.app.NotificationCompat
 import androidx.core.content.FileProvider
 import java.util.concurrent.ConcurrentHashMap
+import androidx.core.net.toUri
 
 /**
  * Owns the system notification for active file transfers. It is fed directly
@@ -55,7 +56,7 @@ class AndroidTransferNotificationController(private val context: Context) {
      * branch has to go through our FileProvider instead.
      */
     private fun openableUriFor(message: String): Uri? {
-        if (message.startsWith("content://")) return Uri.parse(message)
+        if (message.startsWith("content://")) return message.toUri()
         val file = java.io.File(message)
         if (!file.isFile) return null
         return runCatching {
@@ -162,11 +163,18 @@ class AndroidTransferNotificationController(private val context: Context) {
             else -> message
         }
 
+        val metrics =
+            if (NotificationPrefs.showTransferMetrics(context)) listOf(
+                TransferMetrics.speed(deviceId, fileId, state),
+                TransferMetrics.eta(deviceId, fileId, done, total, state),
+            ) else emptyList()
+
         val builder =
             NotificationCompat.Builder(context, ClipxCoreForegroundService.TRANSFER_CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_notification_clipx)
                 .setContentTitle(title)
-                .setContentText(content)
+                .setContentText((listOf(content) + metrics).filter { it.isNotEmpty() }
+                    .joinToString(" · "))
                 .setOnlyAlertOnce(true)
                 .setOngoing(active)
                 .setAutoCancel(!active && !paused)
@@ -223,9 +231,9 @@ class AndroidTransferNotificationController(private val context: Context) {
     /**
      * Pause / Resume / Cancel buttons on the transfer notification, for this one
      * transfer (device + file):
-     *  - a running transfer can be cancelled, and paused when the peer is a
+     *  - a running transfer can be canceled, and paused when the peer is a
      *    build that supports it (older peers can still transfer and cancel),
-     *  - a paused transfer can be resumed or cancelled,
+     *  - a paused transfer can be resumed or canceled,
      *  - an interrupted download can be resumed (asked for again from where it
      *    stopped).
      * "saving" has none: the bytes have all arrived and only the copy into the

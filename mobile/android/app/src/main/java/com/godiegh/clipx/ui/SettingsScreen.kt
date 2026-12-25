@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.sp
 import com.godiegh.clipx.ClipxApplication
 import com.godiegh.clipx.JoinMode
 import com.godiegh.clipx.JoinModePrefs
+import com.godiegh.clipx.NotificationPrefs
 import com.godiegh.clipx.P2pPrefs
 import com.godiegh.clipx.isWifiDirectP2pSupported
 import com.godiegh.clipx.systemSaveSupported
@@ -104,6 +105,7 @@ fun SettingsScreen(
                     first = true,
                 ) { SoonSwitch(true) }
                 SettingRow("Transfer progress") { SoonSwitch(true) }
+                TransferMetricsRow()
                 SettingRow("Notification sounds") { SoonSwitch(true) }
                 SettingRow("Notification permission") { SoonValue("Open") }
             }
@@ -250,6 +252,27 @@ private fun SettingRow(
         }
         Spacer(Modifier.width(10.dp))
         trailing()
+    }
+}
+
+/** Real setting: only affects notifications, the Transfers screen always shows both. */
+@Composable
+private fun TransferMetricsRow() {
+    val context = LocalContext.current
+    var enabled by remember { mutableStateOf(NotificationPrefs.showTransferMetrics(context)) }
+    SettingRow("Transfer speed", "Speed and time left in notifications") {
+        Box(Modifier.size(width = 40.dp, height = 24.dp), contentAlignment = Alignment.Center) {
+            Switch(
+                checked = enabled,
+                onCheckedChange = { on ->
+                    NotificationPrefs.setShowTransferMetrics(context, on)
+                    enabled = on
+                },
+                modifier = Modifier
+                    .wrapContentSize(unbounded = true)
+                    .scale(.75f),
+            )
+        }
     }
 }
 

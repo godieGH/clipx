@@ -825,6 +825,7 @@ class AndroidCoreEventListener(
         deviceName: String,
         canPause: Boolean
     ) {
+        TransferMetrics.record(deviceId, fileId, done.toLong(), state)
         application.publishCoreEvent(
             CoreUiEvent.FileTransferChanged(
                 entryId,

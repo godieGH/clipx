@@ -2,13 +2,10 @@ package com.godiegh.clipx.ui
 
 import android.net.Uri
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
@@ -18,6 +15,9 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -127,13 +127,13 @@ import androidx.compose.ui.unit.sp
 import com.godiegh.clipx.CardPhase
 import com.godiegh.clipx.ClipType
 import com.godiegh.clipx.ClipxApplication
+import com.godiegh.clipx.ClipxPermissions
 import com.godiegh.clipx.ConnectionStatus
 import com.godiegh.clipx.DeviceType
 import com.godiegh.clipx.FloatingButtonPrefs
 import com.godiegh.clipx.JoinMode
 import com.godiegh.clipx.NetworkGuidanceModel
 import com.godiegh.clipx.OutgoingFile
-import com.godiegh.clipx.ClipxPermissions
 import com.godiegh.clipx.P2pPhase
 import com.godiegh.clipx.P2pPrefs
 import com.godiegh.clipx.P2pStatus
