@@ -74,6 +74,29 @@ impl Client {
         self.attach_notification_center = true;
     }
 
+    /// Turns the notification center on or off while running. Attachment is per
+    /// connection, so a live connection is replaced to apply the choice.
+    pub async fn set_notification_center(&mut self, enabled: bool) -> Result<(), String> {
+        if self.attach_notification_center == enabled {
+            return Ok(());
+        }
+        self.attach_notification_center = enabled;
+        self.attach_failed = false;
+        if !self.is_connected() {
+            return Ok(()); // applied by the next start()
+        }
+        if let Some(sink) = self.sink.take() {
+            let _ = sink.lock().await.close().await;
+        }
+        if let Some(task) = self.reader_task.take() {
+            task.abort();
+            let _ = task.await;
+        }
+        self.pending.lock().await.take();
+        self.state = State::Down;
+        self.start().await
+    }
+
     /// Whether the core accepted the attach request on the current or last connection.
     pub fn notification_center_attached(&self) -> bool {
         self.attach_notification_center && !self.attach_failed && self.is_running()

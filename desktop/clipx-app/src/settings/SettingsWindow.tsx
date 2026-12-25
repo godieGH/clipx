@@ -4,7 +4,7 @@ import type {
   NetworkGuidance,
   PairedDevice,
 } from "../types";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   ArrowRightLeft,
@@ -28,6 +28,7 @@ import {
   loadPrefs,
   savePrefs,
 } from "./prefs";
+import { JoinNetworkForm } from "../components/NetworkGuidanceCards";
 import type { ThemeChoice } from "./prefs";
 
 const CATEGORIES = [
@@ -44,6 +45,7 @@ type AppSettings = {
   startMinimized: boolean;
   closeToTray: boolean;
   startCore: boolean;
+  useNotificationCenter: boolean;
 };
 
 type Category = (typeof CATEGORIES)[number]["name"];
@@ -83,12 +85,17 @@ export function SettingsWindow({
   port,
   historyCount,
   onClearHistory,
+  onNetworkAction,
   onClose,
 }: {
   anchor: Anchor | null;
   port: number;
   historyCount: number;
   onClearHistory: () => void;
+  onNetworkAction: (
+    action: NetworkActionName,
+    credentials?: { ssid: string; passphrase: string },
+  ) => Promise<void>;
   onClose: () => void;
 }) {
   const [category, setCategory] = useState<Category>("General");
@@ -116,6 +123,20 @@ export function SettingsWindow({
         !!net?.canChooseHotspotBand &&
         loadPrefs().hotspot5ghz,
     }).catch(fail);
+
+  const [joining, setJoining] = useState(false);
+  const closeJoin = useCallback(() => setJoining(false), []);
+  useEffect(() => {
+    if (!joining) return;
+    // Escape closes this dialog, not the settings window under it.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      closeJoin();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [joining, closeJoin]);
 
   // A second press confirms; there is no undo.
   const [confirmForget, setConfirmForget] = useState(false);
@@ -327,9 +348,19 @@ export function SettingsWindow({
                 <Row
                   title="Use app notification center"
                   hint="System notifications offer fewer features and may be unreliable on some operating systems, such as Linux."
-                  soon
                 >
-                  <Off label="Use app notification center" on />
+                  <Toggle
+                    label="Use app notification center"
+                    on={app?.useNotificationCenter ?? true}
+                    disabled={!app}
+                    onChange={(enabled) =>
+                      invoke<AppSettings>("set_use_notification_center", {
+                        enabled,
+                      })
+                        .then(setApp)
+                        .catch(fail)
+                    }
+                  />
                 </Row>
                 <Row title="Keep on top while something needs attention">
                   <Toggle
@@ -341,8 +372,14 @@ export function SettingsWindow({
                     }}
                   />
                 </Row>
-                <Row title="Play notification sounds" soon>
-                  <Off label="Play notification sounds" on />
+                <Row title="Play notification sounds">
+                  <Toggle
+                    label="Play notification sounds"
+                    on={prefs.notificationSounds}
+                    onChange={(notificationSounds) =>
+                      setPrefs(savePrefs({ notificationSounds }))
+                    }
+                  />
                 </Row>
               </section>
 
@@ -375,12 +412,17 @@ export function SettingsWindow({
 
               <section className={section("Transfers")}>
                 <h3>Transfers</h3>
-                <Row title="Download location" soon>
-                  <Chevron
-                    label="Download location"
-                    value="Downloads/Clipx"
-                    disabled
-                  />
+                <Row
+                  title="Download location"
+                  hint="Received files are saved in Downloads/Clipx"
+                >
+                  <button
+                    type="button"
+                    className="word-button"
+                    onClick={() => invoke("open_downloads_folder").catch(fail)}
+                  >
+                    Open
+                  </button>
                 </Row>
                 <Row title="Keep file offers for" soon>
                   <Fixed label="Keep file offers for" value="24 hours" />
@@ -469,8 +511,15 @@ export function SettingsWindow({
                     Create
                   </button>
                 </Row>
-                <Row title="Another network" soon>
-                  <Action text="Join" />
+                <Row title="Another network" hint="Type its name or scan its code">
+                  <button
+                    type="button"
+                    className="word-button"
+                    disabled={!net?.canJoinNetwork}
+                    onClick={() => setJoining(true)}
+                  >
+                    Join
+                  </button>
                 </Row>
 
                 <Row
@@ -539,6 +588,39 @@ export function SettingsWindow({
               </section>
             </div>
           </div>
+
+          {joining && net && (
+            <div className="settings-dialog-overlay" onClick={closeJoin}>
+              <div
+                className="settings-dialog"
+                role="dialog"
+                aria-label="Join another network"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <header className="settings-header">
+                  <h2>Join another network</h2>
+                  <button
+                    type="button"
+                    className="icon-button titlebar-icon"
+                    aria-label="Close"
+                    onClick={closeJoin}
+                  >
+                    <X size={16} />
+                  </button>
+                </header>
+                <div className="settings-dialog-body">
+                  <JoinNetworkForm
+                    guidance={net}
+                    onAction={onNetworkAction}
+                    onJoined={closeJoin}
+                  />
+                  {net.lastError && (
+                    <p className="guidance-error">{net.lastError}</p>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </Popover>

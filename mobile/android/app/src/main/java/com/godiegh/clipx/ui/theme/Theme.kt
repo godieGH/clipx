@@ -95,6 +95,9 @@ fun ClipxTheme(
         else -> LightColorScheme
     }
 
+    val accent = Color(AppPrefs.accent.argb)
+    val accented = if (dynamicColor) colorScheme else colorScheme.copy(primary = accent)
+
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {
@@ -107,9 +110,15 @@ fun ClipxTheme(
         }
     }
 
-    CompositionLocalProvider(LocalClipxPalette provides palette) {
+    CompositionLocalProvider(
+        LocalClipxPalette provides palette.copy(
+            actionContainer = accent.copy(
+                alpha = .15f
+            )
+        )
+    ) {
         MaterialTheme(
-            colorScheme = colorScheme,
+            colorScheme = accented,
             typography = Typography,
             shapes = ClipxShapes,
             content = content,
@@ -169,6 +178,8 @@ fun ClipxLiveBackground(
         label = "y2",
     )
 
+    val accent = MaterialTheme.colorScheme.primary
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -183,7 +194,7 @@ fun ClipxLiveBackground(
                 )
                 drawRect(
                     brush = Brush.radialGradient(
-                        colors = listOf(ClipxBlue.copy(alpha = .075f), Color.Transparent),
+                        colors = listOf(accent.copy(alpha = .075f), Color.Transparent),
                         center = Offset(size.width * x2, size.height * y2),
                         radius = size.minDimension * .70f,
                     )

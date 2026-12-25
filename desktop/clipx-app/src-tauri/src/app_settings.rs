@@ -9,6 +9,7 @@ pub struct AppSettings {
     pub start_minimized: bool,
     pub close_to_tray: bool,
     pub start_core: bool,
+    pub use_notification_center: bool,
 }
 
 impl Default for AppSettings {
@@ -17,6 +18,7 @@ impl Default for AppSettings {
             start_minimized: false,
             close_to_tray: true,
             start_core: true,
+            use_notification_center: true,
         }
     }
 }

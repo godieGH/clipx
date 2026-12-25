@@ -246,7 +246,9 @@ pub fn run() {
     // Show the core's prompts (pairing, code confirmation, incoming files) in the
     // notification center window instead of the OS notification system. The
     // client re-attaches by itself on every reconnect.
-    client.enable_notification_center();
+    if app_settings::load().use_notification_center {
+        client.enable_notification_center();
+    }
     let events_rx = client.take_events();
     let ipc = Mutex::new(client);
 
@@ -535,6 +537,7 @@ pub fn run() {
             copy_clipboard_entry,
             save_clipboard_image,
             reveal_file_location,
+            open_downloads_folder,
             get_diagnostic_snapshot,
             diagnostics_subscribe,
             diagnostics_unsubscribe,
@@ -545,6 +548,7 @@ pub fn run() {
             set_autostart,
             app_settings::get_app_settings,
             app_settings::set_app_settings,
+            set_use_notification_center,
             notification_center::nc_set_keep_on_top,
             notification_center::open_notification_center,
             notification_center::nc_list,
@@ -595,6 +599,54 @@ pub fn run() {
                 }
             }
         });
+}
+
+/// Saves the choice and applies it at once. Off, the core uses the system's
+/// own notifications.
+#[tauri::command]
+async fn set_use_notification_center(
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<app_settings::AppSettings, String> {
+    let mut settings = app_settings::load();
+    settings.use_notification_center = enabled;
+    let settings = app_settings::set_app_settings(settings)?;
+    state
+        .ipc
+        .lock()
+        .await
+        .set_notification_center(enabled)
+        .await?;
+    Ok(settings)
+}
+
+/// Opens the folder received files are saved in. Mirrors the core's choice
+/// (platform.rs, `dirs_fallback`).
+#[tauri::command]
+fn open_downloads_folder() -> Result<(), String> {
+    use std::path::PathBuf;
+    let dir = std::env::var_os("XDG_DOWNLOAD_DIR")
+        .map(|v| PathBuf::from(v).join("Clipx"))
+        .or_else(|| {
+            std::env::var_os("USERPROFILE")
+                .or_else(|| std::env::var_os("HOME"))
+                .map(|v| PathBuf::from(v).join("Downloads").join("Clipx"))
+        })
+        .ok_or("Could not find the Downloads folder")?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Could not create the folder: {e}"))?;
+
+    #[cfg(windows)]
+    let opener = "explorer.exe";
+    #[cfg(target_os = "macos")]
+    let opener = "open";
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let opener = "xdg-open";
+
+    std::process::Command::new(opener)
+        .arg(&dir)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("Could not open the folder: {e}"))
 }
 
 #[tauri::command]

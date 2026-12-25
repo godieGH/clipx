@@ -6,6 +6,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.drawable.Icon
+import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
@@ -69,6 +70,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.godiegh.clipx.Accent
 import com.godiegh.clipx.AppPrefs
 import com.godiegh.clipx.ClipxApplication
 import com.godiegh.clipx.ClipxCoreForegroundService
@@ -101,6 +103,10 @@ fun SettingsScreen(
     onJoinNetwork: () -> Unit,
     highlightP2p: Boolean = false,
     p2pSupported: Boolean? = null,
+    pairedCount: Int,
+    onForgetAll: () -> Unit,
+    historyCount: Int,
+    onClearHistory: () -> Unit,
 ) {
     val scroll = rememberScrollState()
     val isScrolled by remember { derivedStateOf { scroll.value > 0 } }
@@ -118,7 +124,7 @@ fun SettingsScreen(
             }
             SettingsSection("Appearance") {
                 ThemeRow()
-                SettingRow("Accent color") { SoonValue("Blue") }
+                AccentRow()
             }
             SettingsSection("Notifications") {
                 NotificationRows()
@@ -136,7 +142,7 @@ fun SettingsScreen(
                 QuickSettingsTileRow()
                 SettingRow("Send images as file offers") { SoonSwitch(false) }
                 SettingRow("Inline image limit", "Larger images become file offers") {
-                    SoonValue("8 MiB", dropdown = true)
+                    SoonValue("10 MiB", dropdown = true)
                 }
                 SettingRow("History limit") { SoonValue("200 items", dropdown = true) }
                 SettingRow("Detect links") { SoonSwitch(true) }
@@ -146,6 +152,9 @@ fun SettingsScreen(
                 SettingRow("Keep file offers for") { SoonValue("24 hours", dropdown = true) }
                 SettingRow("Simultaneous transfers", "The rest wait in a queue") {
                     SoonValue("5", dropdown = true)
+                }
+                SettingRow("Upload window", "1 MiB chunks in flight") {
+                    SoonValue("8", dropdown = true)
                 }
             }
             SettingsSection("Network") {
@@ -162,7 +171,12 @@ fun SettingsScreen(
                     SoonAction("Reset", critical = true)
                 }
                 SettingRow("Forget all devices", "Removes every trusted device") {
-                    SoonAction("Forget all", critical = true)
+                    ConfirmAction(
+                        "Forget all",
+                        "Forget all paired devices? They will need to pair again.",
+                        enabled = pairedCount > 0,
+                        onConfirm = onForgetAll,
+                    )
                 }
             }
             SettingsSection("Storage & Data") {
@@ -170,7 +184,14 @@ fun SettingsScreen(
                 SettingRow("Temporary transfer data", "Pending offers and unfinished transfers") {
                     SoonAction("Clear", critical = true)
                 }
-                SettingRow("Clipboard history") { SoonAction("Clear all", critical = true) }
+                SettingRow("Clipboard history") {
+                    ConfirmAction(
+                        "Clear all",
+                        "Clear all clipboard history? This cannot be undone.",
+                        enabled = historyCount > 0,
+                        onConfirm = onClearHistory,
+                    )
+                }
             }
         }
     }
@@ -271,6 +292,25 @@ private fun openSystemScreen(context: Context, intent: Intent) {
     }
 }
 
+/**
+ * Opens the closest thing this phone has to Clipx's own battery page: that page
+ * itself, else Clipx's app info (Battery is one tap away), else the list of all
+ * apps. Android has no public intent for the first, so it can be missing.
+ */
+private fun openBatterySettings(context: Context) {
+    (context.applicationContext as ClipxApplication).holdCore("system-settings")
+    val clipx = Uri.fromParts("package", context.packageName, null)
+    val screens = listOf(
+        Intent("android.settings.VIEW_ADVANCED_POWER_USAGE_DETAIL", clipx),
+        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, clipx),
+        Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+    )
+    // Stops at the first one that opens.
+    if (screens.none { runCatching { context.startActivity(it) }.isSuccess }) {
+        Toast.makeText(context, "Could not open Android settings", Toast.LENGTH_SHORT).show()
+    }
+}
+
 @Composable
 private fun GeneralRows() {
     val context = LocalContext.current
@@ -298,7 +338,7 @@ private fun GeneralRows() {
         }
     }
     val openBattery = {
-        openSystemScreen(context, Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+        openBatterySettings(context)
     }
     SettingRow(
         "Battery optimization",
@@ -331,6 +371,83 @@ private fun ThemeRow() {
 }
 
 @Composable
+private fun AccentRow() {
+    val context = LocalContext.current
+    var open by remember { mutableStateOf(false) }
+    SettingRow("Accent color", "Buttons, switches and highlights", onClick = { open = true }) {
+        Box {
+            LinkValue(AppPrefs.accent.label, dropdown = true)
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                Accent.entries.forEach { accent ->
+                    DropdownMenuItem(
+                        leadingIcon = {
+                            Box(
+                                Modifier
+                                    .size(16.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Color(accent.argb)),
+                            )
+                        },
+                        text = { Text(accent.label) },
+                        onClick = {
+                            AppPrefs.setAccent(context, accent)
+                            open = false
+                        },
+                    )
+                }
+                DropdownMenuItem(
+                    text = { Text("Reset to blue") },
+                    onClick = {
+                        AppPrefs.setAccent(context, Accent.BLUE)
+                        open = false
+                    },
+                )
+            }
+        }
+    }
+}
+
+/** A destructive button that asks first. */
+@Composable
+private fun ConfirmAction(
+    text: String,
+    question: String,
+    enabled: Boolean,
+    onConfirm: () -> Unit,
+) {
+    var asking by rememberSaveable { mutableStateOf(false) }
+    Button(
+        onClick = { asking = true },
+        enabled = enabled,
+        shape = RoundedCornerShape(9.dp),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = ClipxError.copy(alpha = .14f),
+            contentColor = ClipxError,
+            disabledContainerColor = ClipxError.copy(alpha = .10f),
+            disabledContentColor = ClipxError.copy(alpha = .6f),
+        ),
+        elevation = null,
+        modifier = Modifier.heightIn(min = 30.dp),
+    ) {
+        Text(text, style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp), maxLines = 1)
+    }
+    if (!asking) return
+    AlertDialog(
+        onDismissRequest = { asking = false },
+        title = { Text(text) },
+        text = { Text(question) },
+        confirmButton = {
+            TextButton(onClick = {
+                asking = false
+                onConfirm()
+            }) { Text(text, color = ClipxError) }
+        },
+        dismissButton = { TextButton(onClick = { asking = false }) { Text("Cancel") } },
+    )
+}
+
+@Composable
 private fun NotificationRows() {
     val context = LocalContext.current
     val app = context.applicationContext as ClipxApplication
@@ -343,10 +460,19 @@ private fun NotificationRows() {
         context.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
     }
 
+    val openPermission = {
+        openSystemScreen(
+            context,
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName),
+        )
+    }
+    SettingRow("Notification permission", first = true, onClick = openPermission) {
+        LinkValue(if (allowed) "Allowed" else "Off")
+    }
     SettingRow(
         "Only when in background",
         "Progress is already on screen while open",
-        first = true
     ) {
         RealSwitch(onlyBackground) {
             NotificationPrefs.setOnlyInBackground(context, it)
@@ -383,16 +509,6 @@ private fun NotificationRows() {
     }
     SettingRow("Notification sounds", "For requests from other devices", onClick = openSounds) {
         LinkValue("Open")
-    }
-    val openPermission = {
-        openSystemScreen(
-            context,
-            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName),
-        )
-    }
-    SettingRow("Notification permission", onClick = openPermission) {
-        LinkValue(if (allowed) "Allowed" else "Off")
     }
 }
 
@@ -510,6 +626,7 @@ private fun NetworkRows(
             }
         }
     }
+    SettingRow("Port", "Needs core settings") { SoonValue("8080") }
     val sharing = guidance?.groupExists == true
     val creating = network.busy == "start_group" || network.busy == "start_hotspot"
     SettingRow("Wi-Fi Direct group", "Connect without a router") {

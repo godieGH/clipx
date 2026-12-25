@@ -394,6 +394,10 @@ fun ClipxApp(viewModel: ClipxCoreViewModel) {
                                     openDevices()
                                 },
                                 onJoinNetwork = scanWifiQr,
+                                pairedCount = viewModel.pairedDevices.size,
+                                onForgetAll = viewModel::forgetAll,
+                                historyCount = viewModel.historyItems.size,
+                                onClearHistory = viewModel::clearHistory,
                             )
                         }
                     }

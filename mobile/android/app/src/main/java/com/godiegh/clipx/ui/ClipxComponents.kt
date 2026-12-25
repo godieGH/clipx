@@ -98,7 +98,6 @@ import com.godiegh.clipx.ConnectionStatus
 import com.godiegh.clipx.DeviceType
 import com.godiegh.clipx.PairedDevice
 import com.godiegh.clipx.R
-import com.godiegh.clipx.ui.theme.ClipxBlue
 import com.godiegh.clipx.ui.theme.ClipxError
 import com.godiegh.clipx.ui.theme.LocalClipxPalette
 
@@ -254,7 +253,8 @@ private fun ClipxBottomBar(
 
 @Composable
 private fun BottomTab(selected: Boolean, icon: ImageVector, label: String, onClick: () -> Unit) {
-    val color = if (selected) ClipxBlue else MaterialTheme.colorScheme.onSurfaceVariant
+    val color =
+        if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
     Column(
         modifier = Modifier
             .fillMaxHeight()
@@ -515,7 +515,7 @@ private fun RadarRing(size: Dp, alpha: Float) {
         modifier = Modifier
             .size(size)
             .clip(CircleShape)
-            .border(1.dp, ClipxBlue.copy(alpha = alpha), CircleShape)
+            .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = alpha), CircleShape)
     )
 }
 

@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { loadPrefs } from "../settings/prefs";
 
 let ctx: AudioContext | null = null;
 
@@ -7,6 +8,8 @@ let ctx: AudioContext | null = null;
  * own two-note chime.
  */
 export function playChime(): void {
+  // Read each time: the setting is changed from the main window.
+  if (!loadPrefs().notificationSounds) return;
   invoke<boolean>("nc_play_sound")
     .then((played) => {
       if (!played) playFallbackChime();

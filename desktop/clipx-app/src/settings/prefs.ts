@@ -8,6 +8,7 @@ export interface Prefs {
   theme: ThemeChoice;
   accent: string;
   keepNotificationsOnTop: boolean;
+  notificationSounds: boolean;
   /** Ask for the 5 GHz band when starting a hotspot, where the PC allows it. */
   hotspot5ghz: boolean;
   /** Wi-Fi Direct P2P. Off unless the user turns it on. */
@@ -29,6 +30,7 @@ const DEFAULTS: Prefs = {
   theme: "system",
   accent: DEFAULT_ACCENT,
   keepNotificationsOnTop: true,
+  notificationSounds: true,
   hotspot5ghz: false,
   wifiDirectP2p: false,
 };

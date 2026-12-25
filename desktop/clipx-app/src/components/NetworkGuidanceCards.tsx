@@ -93,6 +93,138 @@ function Row({
 }
 
 /**
+ * Joining another device's network, typed or scanned. Used by the share card
+ * and by Settings.
+ */
+export function JoinNetworkForm({
+  guidance,
+  onAction,
+  onJoined,
+}: Props & { onJoined: () => void }) {
+  const [scanning, setScanning] = useState(false);
+  const [ssid, setSsid] = useState("");
+  const [passphrase, setPassphrase] = useState("");
+  const [pendingJoin, setPendingJoin] = useState<Credentials | null>(null);
+  const busy = guidance.busy !== "";
+
+  const wasJoining = useRef(false);
+  useEffect(() => {
+    const joining = guidance.busy === "join";
+    if (wasJoining.current && !joining && !guidance.lastError) {
+      setSsid("");
+      setPassphrase("");
+      setPendingJoin(null);
+      onJoined();
+    }
+    wasJoining.current = joining;
+  }, [guidance.busy, guidance.lastError, onJoined]);
+
+  const join = (credentials: Credentials) => {
+    // Refusals are shown through the toast by the caller.
+    void onAction("join", credentials);
+  };
+
+  /** Joins, after asking if that would cut the current connection. */
+  const requestJoin = (credentials: Credentials) => {
+    if (credentials.ssid.trim() === "") return;
+    if (guidance.joinMayDisconnect) {
+      setPendingJoin(credentials);
+    } else {
+      join(credentials);
+    }
+  };
+
+  return (
+    <>
+      <form
+        className="guidance-panel"
+        onSubmit={(e) => {
+          e.preventDefault();
+          requestJoin({ ssid: ssid.trim(), passphrase });
+        }}
+      >
+        <input
+          className="guidance-input"
+          placeholder="Network name"
+          value={ssid}
+          autoComplete="off"
+          spellCheck={false}
+          onChange={(e) => setSsid(e.target.value)}
+        />
+        <input
+          className="guidance-input"
+          placeholder="Password"
+          type="password"
+          value={passphrase}
+          autoComplete="off"
+          onChange={(e) => setPassphrase(e.target.value)}
+        />
+        <div className="guidance-actions">
+          <button
+            className="device-action"
+            type="submit"
+            disabled={busy || ssid.trim() === ""}
+          >
+            {guidance.busy === "join" ? (
+              <>
+                <Spinner /> Joining…
+              </>
+            ) : (
+              "Join"
+            )}
+          </button>
+          <button
+            type="button"
+            className="device-action"
+            onClick={() => setScanning((open) => !open)}
+          >
+            {scanning ? "Stop scanning" : "Scan a QR code"}
+          </button>
+        </div>
+        {scanning && (
+          <QrScanner
+            onScan={(credentials) => {
+              // A code carries everything: join right away.
+              setSsid(credentials.ssid);
+              setPassphrase(credentials.passphrase);
+              setScanning(false);
+              requestJoin(credentials);
+            }}
+          />
+        )}
+      </form>
+
+      {pendingJoin && (
+        <>
+          <InfoLabel>
+            Joining <i>{pendingJoin.ssid}</i> can disconnect this device from the
+            network it is on now. Continue?
+          </InfoLabel>
+          <div className="guidance-actions">
+            <button
+              className="device-action"
+              disabled={busy}
+              onClick={() => {
+                join(pendingJoin);
+                setPendingJoin(null);
+              }}
+            >
+              Join anyway
+            </button>
+            <button
+              className="device-action"
+              onClick={() => setPendingJoin(null)}
+            >
+              Cancel
+            </button>
+          </div>
+        </>
+      )}
+    </>
+  );
+}
+
+/**
  * The network guidance cards. They are drawn from facts the core reports and
  * from this component's own memory of what the user already dealt with. They
  * sit below the list of nearby devices and never replace it.
@@ -116,10 +248,6 @@ export function NetworkGuidanceCards({ guidance, onAction }: Props) {
     panelRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }, [shareOpen, guidance.groupExists]);
   const [joinOpen, setJoinOpen] = useState(false);
-  const [scanning, setScanning] = useState(false);
-  const [ssid, setSsid] = useState("");
-  const [passphrase, setPassphrase] = useState("");
-  const [pendingJoin, setPendingJoin] = useState<Credentials | null>(null);
   // Remembered between runs. It only takes effect while the core says the
   // band can be chosen, so a stale "on" never asks for what is not offered.
   const [wantFiveGhz, setWantFiveGhz] = useState(() => loadPrefs().hotspot5ghz);
@@ -127,18 +255,6 @@ export function NetworkGuidanceCards({ guidance, onAction }: Props) {
   useEffect(() => {
     if (guidance.wifiRadio === "off") setWifiArmed(true);
   }, [guidance.wifiRadio]);
-
-  const wasJoining = useRef(false);
-  useEffect(() => {
-    const joining = guidance.busy === "join";
-    if (wasJoining.current && !joining && !guidance.lastError) {
-      setSsid("");
-      setPassphrase("");
-      setPendingJoin(null);
-      setJoinOpen(false);
-    }
-    wasJoining.current = joining;
-  }, [guidance.busy, guidance.lastError]);
 
   const busy = guidance.busy !== "";
   const run = (
@@ -154,16 +270,6 @@ export function NetworkGuidanceCards({ guidance, onAction }: Props) {
   // that button does and the PC can use the band for the current connection.
   const bandChoice = guidance.canStartHotspot && guidance.canChooseHotspotBand;
   const fiveGhz = bandChoice && wantFiveGhz;
-
-  /** Joins, after asking if that would cut the current connection. */
-  const requestJoin = (credentials: Credentials) => {
-    if (credentials.ssid.trim() === "") return;
-    if (guidance.joinMayDisconnect) {
-      setPendingJoin(credentials);
-    } else {
-      run("join", credentials);
-    }
-  };
 
   // ---- Wi-Fi card ----
   const flow = guidance.wifiFlow;
@@ -397,90 +503,11 @@ export function NetworkGuidanceCards({ guidance, onAction }: Props) {
                 </button>
 
                 {joinOpen && (
-                  <form
-                    className="guidance-panel"
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      requestJoin({ ssid: ssid.trim(), passphrase });
-                    }}
-                  >
-                    <input
-                      className="guidance-input"
-                      placeholder="Network name"
-                      value={ssid}
-                      autoComplete="off"
-                      spellCheck={false}
-                      onChange={(e) => setSsid(e.target.value)}
-                    />
-                    <input
-                      className="guidance-input"
-                      placeholder="Password"
-                      type="password"
-                      value={passphrase}
-                      autoComplete="off"
-                      onChange={(e) => setPassphrase(e.target.value)}
-                    />
-                    <div className="guidance-actions">
-                      <button
-                        className="device-action"
-                        type="submit"
-                        disabled={busy || ssid.trim() === ""}
-                      >
-                        {guidance.busy === "join" ? (
-                          <>
-                            <Spinner /> Joining…
-                          </>
-                        ) : (
-                          "Join"
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        className="device-action"
-                        onClick={() => setScanning((open) => !open)}
-                      >
-                        {scanning ? "Stop scanning" : "Scan a QR code"}
-                      </button>
-                    </div>
-                    {scanning && (
-                      <QrScanner
-                        onScan={(credentials) => {
-                          // A code carries everything: join right away.
-                          setSsid(credentials.ssid);
-                          setPassphrase(credentials.passphrase);
-                          setScanning(false);
-                          requestJoin(credentials);
-                        }}
-                      />
-                    )}
-                  </form>
-                )}
-
-                {pendingJoin && (
-                  <>
-                    <InfoLabel>
-                      Joining <i>{pendingJoin.ssid}</i> can disconnect this
-                      device from the network it is on now. Continue?
-                    </InfoLabel>
-                    <div className="guidance-actions">
-                      <button
-                        className="device-action"
-                        disabled={busy}
-                        onClick={() => {
-                          run("join", pendingJoin);
-                          setPendingJoin(null);
-                        }}
-                      >
-                        Join anyway
-                      </button>
-                      <button
-                        className="device-action"
-                        onClick={() => setPendingJoin(null)}
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  </>
+                  <JoinNetworkForm
+                    guidance={guidance}
+                    onAction={onAction}
+                    onJoined={() => setJoinOpen(false)}
+                  />
                 )}
               </>
             )}

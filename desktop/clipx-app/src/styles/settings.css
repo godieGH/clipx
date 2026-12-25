@@ -23,6 +23,7 @@
 }
 
 .settings-frame {
+  position: relative;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -155,6 +156,39 @@
 .swatch[aria-pressed="true"] {
   outline: 2px solid currentColor;
   outline-offset: 2px;
+}
+
+.settings-dialog-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 16px;
+  border-radius: inherit;
+  background: rgba(0, 0, 0, 0.3);
+}
+
+.settings-dialog {
+  width: min(340px, 100%);
+  max-height: 100%;
+  overflow-y: auto;
+  border: 1px solid rgba(0, 0, 0, 0.14);
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.2);
+}
+
+.settings-dialog-body {
+  padding: 12px;
+}
+
+@media (prefers-color-scheme: dark) {
+  .settings-dialog {
+    border-color: rgba(255, 255, 255, 0.11);
+    background: #1f232b;
+  }
 }
 
 @container (min-width: 560px) {

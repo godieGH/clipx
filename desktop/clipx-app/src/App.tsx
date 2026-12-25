@@ -1928,6 +1928,7 @@ function App() {
           port={ownIdentity.wsPort}
           historyCount={history.length}
           onClearHistory={handleClearAll}
+          onNetworkAction={handleNetworkAction}
           onClose={() => setShowSettings(false)}
         />
       )}

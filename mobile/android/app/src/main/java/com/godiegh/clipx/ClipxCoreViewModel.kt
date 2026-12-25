@@ -408,6 +408,23 @@ class ClipxCoreViewModel(
         }
     }
 
+    fun forgetAll() {
+        val ids = pairedDevices.map { it.id }
+        viewModelScope.launch {
+            bridge?.let { service ->
+                var failed = 0
+                ids.forEach { id ->
+                    runCatching { service.forgetDevice(id) }.onFailure { failed++ }
+                }
+                refreshPaired()
+                emitMessage(
+                    if (failed == 0) "All paired devices were forgotten"
+                    else "Could not forget $failed device(s)"
+                )
+            }
+        }
+    }
+
     fun refreshSystemClipboard(context: Context) {
         val item = AndroidClipboardPlatform
             .readPrimaryClipboard(context)
