@@ -105,6 +105,7 @@ class ClipxApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         initLogging()
+        AppPrefs.load(this)
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
 
             override fun onActivityCreated(
@@ -115,7 +116,9 @@ class ClipxApplication : Application() {
             override fun onActivityStarted(activity: Activity) {
                 startedActivityCount++
                 isActivityVisible = startedActivityCount > 0
-                transferNotifications.hideLiveTransfers()
+                if (NotificationPrefs.onlyInBackground(this@ClipxApplication)) {
+                    transferNotifications.hideLiveTransfers()
+                }
             }
 
             override fun onActivityResumed(activity: Activity) {

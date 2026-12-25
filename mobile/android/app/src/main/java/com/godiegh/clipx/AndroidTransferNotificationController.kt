@@ -8,8 +8,8 @@ import android.net.Uri
 import android.webkit.MimeTypeMap
 import androidx.core.app.NotificationCompat
 import androidx.core.content.FileProvider
-import java.util.concurrent.ConcurrentHashMap
 import androidx.core.net.toUri
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Owns the system notification for active file transfers. It is fed directly
@@ -92,7 +92,7 @@ class AndroidTransferNotificationController(private val context: Context) {
         else latest.remove(key)
 
         val app = context.applicationContext as ClipxApplication
-        if (app.isActivityVisible) {
+        if (app.isActivityVisible && NotificationPrefs.onlyInBackground(context)) {
             notificationManager.cancel(notificationId(deviceId, fileId))
             if (!live) titles.remove(key)
             return
@@ -136,6 +136,12 @@ class AndroidTransferNotificationController(private val context: Context) {
     ) {
         val key = transferKey(deviceId, fileId)
         val notificationId = notificationId(deviceId, fileId)
+        val inProgress =
+            state in setOf("requesting", "receiving", "sending", "saving", "paused")
+        if (inProgress && !NotificationPrefs.showTransferProgress(context)) {
+            notificationManager.cancel(notificationId)
+            return
+        }
         val percent = if (total > 0L) ((done.toDouble() / total.toDouble()) * 100.0).toInt()
             .coerceIn(0, 100) else 0
         val active =

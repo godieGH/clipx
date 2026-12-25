@@ -207,7 +207,7 @@ private fun TransferMetricsLine(row: FileTransferUi) {
  * Opens Downloads/Clipx in the file manager. Not every file manager accepts a
  * folder, so the system Downloads screen is the fallback.
  */
-private fun openDownloadsFolder(context: Context) {
+internal fun openDownloadsFolder(context: Context) {
     // Keep the core alive while the user is away, even with background sync off.
     (context.applicationContext as ClipxApplication).holdCore("open_folder")
     val folder = DocumentsContract.buildDocumentUri(

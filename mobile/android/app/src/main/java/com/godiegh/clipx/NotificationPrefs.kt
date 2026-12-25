@@ -6,6 +6,23 @@ import androidx.core.content.edit
 object NotificationPrefs {
     private const val PREFS = "clipx_notifications"
     private const val KEY_TRANSFER_METRICS = "show_transfer_metrics"
+    private const val KEY_ONLY_BACKGROUND = "only_in_background"
+    private const val KEY_TRANSFER_PROGRESS = "show_transfer_progress"
+
+    fun onlyInBackground(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_ONLY_BACKGROUND, true)
+
+    fun setOnlyInBackground(context: Context, only: Boolean) {
+        prefs(context).edit { putBoolean(KEY_ONLY_BACKGROUND, only) }
+    }
+
+    /** Live progress notifications. Finished and failed ones are always posted. */
+    fun showTransferProgress(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_TRANSFER_PROGRESS, true)
+
+    fun setShowTransferProgress(context: Context, show: Boolean) {
+        prefs(context).edit { putBoolean(KEY_TRANSFER_PROGRESS, show) }
+    }
 
     /** Speed and time left in transfer notifications. The Transfers screen always shows them. */
     fun showTransferMetrics(context: Context): Boolean =

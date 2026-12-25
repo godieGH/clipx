@@ -378,6 +378,22 @@ fun ClipxApp(viewModel: ClipxCoreViewModel) {
                                 },
                                 highlightP2p = p2pSettingsFrom != null,
                                 p2pSupported = p2pSupported,
+                                network = networkModel,
+                                autoSyncOnResume = viewModel.autoSyncOnResume,
+                                onAutoSyncChange = { viewModel.setAutoSyncOnResume(context, it) },
+                                floatingButtonEnabled = viewModel.floatingButtonEnabled,
+                                onFloatingButtonChange = {
+                                    viewModel.setFloatingButtonEnabled(context, it)
+                                },
+                                onCreateGroup = {
+                                    // The Devices screen's share card shows progress and the code.
+                                    networkModel.shareOpen = true
+                                    if (networkModel.guidance?.groupExists != true) {
+                                        networkModel.startSharing()
+                                    }
+                                    openDevices()
+                                },
+                                onJoinNetwork = scanWifiQr,
                             )
                         }
                     }

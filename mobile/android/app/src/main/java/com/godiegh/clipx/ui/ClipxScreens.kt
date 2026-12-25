@@ -1438,35 +1438,7 @@ fun SendScreen(
                     }
                 }
                 if (showOverlayExplainer) {
-                    AlertDialog(
-                        onDismissRequest = { showOverlayExplainer = false },
-                        title = { Text("Allow display over other apps") },
-                        text = {
-                            Text(
-                                "The floating button needs Android's \"Display over other apps\" " +
-                                        "permission so it can stay on screen while you use other apps. " +
-                                        "Clipx will not read your clipboard in the background; it only " +
-                                        "reads it when you tap the button."
-                            )
-                        },
-                        confirmButton = {
-                            TextButton(onClick = {
-                                showOverlayExplainer = false
-                                FloatingButtonPrefs.markPendingEnable(uiContext, true)
-                                (uiContext.applicationContext as ClipxApplication).holdCore("overlay-settings")
-                                uiContext.startActivity(
-                                    FloatingButtonPrefs.overlayPermissionIntent(
-                                        uiContext
-                                    )
-                                )
-                            }) { Text("Open settings") }
-                        },
-                        dismissButton = {
-                            TextButton(onClick = {
-                                showOverlayExplainer = false
-                            }) { Text("Cancel") }
-                        },
-                    )
+                    OverlayPermissionDialog(onDismiss = { showOverlayExplainer = false })
                 }
             }
 
@@ -2542,4 +2514,31 @@ fun JoinDialogs(model: NetworkGuidanceModel, onOpenVpnSettings: () -> Unit) {
             },
         )
     }
+}
+
+/** Explains "Display over other apps" before sending the user to Android's screen for it. */
+@Composable
+internal fun OverlayPermissionDialog(onDismiss: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Allow display over other apps") },
+        text = {
+            Text(
+                "The floating button needs Android's \"Display over other apps\" " +
+                        "permission so it can stay on screen while you use other apps. " +
+                        "Clipx will not read your clipboard in the background; it only " +
+                        "reads it when you tap the button."
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                onDismiss()
+                FloatingButtonPrefs.markPendingEnable(context, true)
+                (context.applicationContext as ClipxApplication).holdCore("overlay-settings")
+                context.startActivity(FloatingButtonPrefs.overlayPermissionIntent(context))
+            }) { Text("Open settings") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }

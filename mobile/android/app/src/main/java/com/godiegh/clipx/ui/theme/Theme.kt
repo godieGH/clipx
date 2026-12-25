@@ -31,6 +31,8 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
+import com.godiegh.clipx.AppPrefs
+import com.godiegh.clipx.ThemeMode
 
 val LocalClipxPalette = staticCompositionLocalOf { DarkClipxPalette }
 
@@ -68,9 +70,17 @@ private val LightColorScheme = lightColorScheme(
     onError = Color.White,
 )
 
+/** The theme picked in Settings; "System" follows the phone. */
+@Composable
+fun appInDarkTheme(): Boolean = when (AppPrefs.themeMode) {
+    ThemeMode.SYSTEM -> isSystemInDarkTheme()
+    ThemeMode.LIGHT -> false
+    ThemeMode.DARK -> true
+}
+
 @Composable
 fun ClipxTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    darkTheme: Boolean = appInDarkTheme(),
     dynamicColor: Boolean = false,
     content: @Composable () -> Unit,
 ) {
@@ -110,7 +120,7 @@ fun ClipxTheme(
 @Composable
 fun ClipxLiveBackground(
     modifier: Modifier = Modifier,
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    darkTheme: Boolean = appInDarkTheme(),
 ) {
     if (!darkTheme) {
         Box(
