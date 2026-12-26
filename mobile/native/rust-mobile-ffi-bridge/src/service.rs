@@ -846,10 +846,7 @@ impl BridgeService {
     }
 
     /// Changes the settings named in the `patch_json` object.
-    pub async fn update_settings(
-        &self,
-        patch_json: String,
-    ) -> Result<MobileSettings, BridgeError> {
+    pub async fn update_settings(&self, patch_json: String) -> Result<MobileSettings, BridgeError> {
         let tx = self.device_sender().await?;
         let (reply_to, reply) = tokio::sync::oneshot::channel();
         tx.send(DeviceCommands::UpdateSettings {
