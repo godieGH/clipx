@@ -757,7 +757,13 @@ impl<E: Engine + Clone + 'static, S: ClipboardSink + 'static> ClipboardManager<E
     ) {
         let settings = self.settings.get();
         let limit = settings.inline_image_limit_bytes();
-        tracing::debug!(width, height, bytes = rgba.len(), limit, "sending image as file offer");
+        tracing::debug!(
+            width,
+            height,
+            bytes = rgba.len(),
+            limit,
+            "sending image as file offer"
+        );
 
         // Asked for by the user, so only an image over the limit is news.
         if !settings.images_as_files {

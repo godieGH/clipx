@@ -102,7 +102,9 @@ impl Client {
     pub async fn settings(&mut self, patch_json: Option<String>) -> Result<(String, bool), String> {
         use clipx::ipc_request::Request;
         let request = match patch_json {
-            Some(patch_json) => Request::UpdateSettings(clipx::UpdateSettingsRequest { patch_json }),
+            Some(patch_json) => {
+                Request::UpdateSettings(clipx::UpdateSettingsRequest { patch_json })
+            }
             None => Request::GetSettings(clipx::GetSettingsRequest {}),
         };
         match self.request(request).await? {
@@ -134,7 +136,9 @@ impl Client {
             request: Some(request),
         };
         let response = self.send(request).await.map_err(|e| e.to_string())?;
-        response.response.ok_or_else(|| "Empty reply from the core".into())
+        response
+            .response
+            .ok_or_else(|| "Empty reply from the core".into())
     }
 
     /// Whether the core accepted the attach request on the current or last connection.

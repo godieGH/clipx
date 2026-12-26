@@ -13,10 +13,10 @@ pub mod manager;
 pub mod pairing;
 /// "Seen" tracking for recent peer interactions.
 pub mod seen;
-/// Trusted device allow-list management.
-pub mod trusted;
 /// Core-enforced user settings and their store.
 pub mod settings;
+/// Trusted device allow-list management.
+pub mod trusted;
 /// Shared device metadata structures.
 pub mod types;
 

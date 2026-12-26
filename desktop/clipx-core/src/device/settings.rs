@@ -76,10 +76,25 @@ impl Settings {
     fn validate(&self) -> Result<(), String> {
         let max_inline = (crate::device::config::INLINE_IMAGE_CAP_BYTES / MIB) as u32;
         let ranges = [
-            ("inline_image_limit_mib", self.inline_image_limit_mib, 1, max_inline),
+            (
+                "inline_image_limit_mib",
+                self.inline_image_limit_mib,
+                1,
+                max_inline,
+            ),
             ("history_limit", self.history_limit, 10, 2000),
-            ("file_offer_ttl_hours", self.file_offer_ttl_hours, 1, MAX_FILE_OFFER_TTL_HOURS),
-            ("max_concurrent_downloads", self.max_concurrent_downloads, 1, 20),
+            (
+                "file_offer_ttl_hours",
+                self.file_offer_ttl_hours,
+                1,
+                MAX_FILE_OFFER_TTL_HOURS,
+            ),
+            (
+                "max_concurrent_downloads",
+                self.max_concurrent_downloads,
+                1,
+                20,
+            ),
             ("upload_window", self.upload_window, 1, 64),
             ("port", u32::from(self.port), 1024, 65535),
         ];
@@ -176,13 +191,15 @@ fn read(path: &Path) -> Settings {
         tracing::warn!("settings file is invalid; using defaults");
         return Settings::default();
     };
-    saved.into_iter().fold(Settings::default(), |settings, entry| {
-        let patch = Map::from_iter([entry]);
-        settings.patched(&patch).unwrap_or_else(|error| {
-            tracing::warn!(%error, "ignoring a saved setting");
-            settings
+    saved
+        .into_iter()
+        .fold(Settings::default(), |settings, entry| {
+            let patch = Map::from_iter([entry]);
+            settings.patched(&patch).unwrap_or_else(|error| {
+                tracing::warn!(%error, "ignoring a saved setting");
+                settings
+            })
         })
-    })
 }
 
 fn save(path: &Path, settings: &Settings) -> std::io::Result<()> {
@@ -204,7 +221,11 @@ mod tests {
 
         store.update(r#"{"history_limit":50,"port":9000}"#).unwrap();
         assert!(store.restart_required());
-        assert!(store.update(r#"{"auto_share":false,"history_limit":1}"#).is_err());
+        assert!(
+            store
+                .update(r#"{"auto_share":false,"history_limit":1}"#)
+                .is_err()
+        );
         assert!(store.update(r#"{"nope":1}"#).is_err());
         assert!(store.get().auto_share);
 
@@ -217,7 +238,11 @@ mod tests {
     #[test]
     fn one_bad_saved_value_does_not_lose_the_others() {
         let path = std::env::temp_dir().join(format!("clipx-{}.json", uuid::Uuid::new_v4()));
-        fs::write(&path, r#"{"history_limit":0,"detect_links":true,"old_key":1}"#).unwrap();
+        fs::write(
+            &path,
+            r#"{"history_limit":0,"detect_links":true,"old_key":1}"#,
+        )
+        .unwrap();
         let settings = SettingsStore::load(path.clone()).get();
         assert_eq!(settings.history_limit, 200);
         assert!(settings.detect_links);

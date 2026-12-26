@@ -51,9 +51,9 @@ mod connection;
 mod download;
 mod pair;
 mod resume;
+mod settings;
 #[cfg(test)]
 mod tests;
-mod settings;
 mod transfer_control;
 mod transport;
 mod upload;
@@ -311,13 +311,13 @@ pub struct PendingPairEntry {
     pub code: Option<String>,
 }
 
+use crate::device::settings::SettingsStore;
 /// Commands accepted by the device manager from the rest of the runtime.
 ///
 /// These inputs are intentionally narrow and message-oriented so the rest of the
 /// system can ask for identity, pairing state, and connection changes without
 /// needing direct access to internals.
 pub use settings::{ActionReply, SettingsReply};
-use crate::device::settings::SettingsStore;
 
 pub enum DeviceCommands {
     GetSettings {

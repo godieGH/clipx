@@ -245,7 +245,11 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
 
     /// Drops a download that is still waiting. Returns true if there was one.
     pub(super) fn cancel_queued(&mut self, file_id: &str) -> bool {
-        let Some(index) = self.download_queue.iter().position(|q| q.file_id == file_id) else {
+        let Some(index) = self
+            .download_queue
+            .iter()
+            .position(|q| q.file_id == file_id)
+        else {
             return false;
         };
         if let Some(queued) = self.download_queue.remove(index) {
