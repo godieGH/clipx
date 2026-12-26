@@ -53,12 +53,16 @@ mod pair;
 mod resume;
 #[cfg(test)]
 mod tests;
+mod settings;
 mod transfer_control;
 mod transport;
 mod upload;
 
 fn device_command_name(command: &DeviceCommands) -> &'static str {
     match command {
+        DeviceCommands::GetSettings { .. } => "get_settings",
+        DeviceCommands::UpdateSettings { .. } => "update_settings",
+        DeviceCommands::RunAction { .. } => "run_action",
         DeviceCommands::GetSeen { .. } => "get_seen",
         DeviceCommands::Pair { .. } => "pair",
         DeviceCommands::Connect { .. } => "connect",
@@ -106,7 +110,9 @@ const DOWNLOAD_STALL_TIMEOUT: Duration = Duration::from_secs(45);
 /// Number of times a stalled download re-asks the sender before reporting the
 /// transfer as interrupted.
 const DOWNLOAD_MAX_STALL_RETRIES: u8 = 3;
-const RESUME_STATE_TTL: Duration = Duration::from_secs(24 * 60 * 60);
+/// The offer's own expiry is checked too, so this only has to outlast any offer.
+const RESUME_STATE_TTL: Duration =
+    Duration::from_secs(crate::device::settings::MAX_FILE_OFFER_TTL_HOURS as u64 * 60 * 60);
 const STALE_INCOMING_CLEANUP_INTERVAL: Duration = Duration::from_secs(15 * 60);
 
 /// How long a peer gets to answer a ping on an existing connection before a new
@@ -164,6 +170,8 @@ pub struct DeviceManager<E: Engine> {
     // device trusted store and identity do not change unless one clear/erase them explicitly and
     // not just by app updates
     effective_versions: HashMap<String, (u32, Vec<i32>)>,
+    settings: SettingsStore,
+    download_queue: std::collections::VecDeque<settings::QueuedDownload>,
 }
 
 /// A connect request that arrived while an older connection to the same device
@@ -308,7 +316,22 @@ pub struct PendingPairEntry {
 /// These inputs are intentionally narrow and message-oriented so the rest of the
 /// system can ask for identity, pairing state, and connection changes without
 /// needing direct access to internals.
+pub use settings::{ActionReply, SettingsReply};
+use crate::device::settings::SettingsStore;
+
 pub enum DeviceCommands {
+    GetSettings {
+        reply_to: tokio::sync::oneshot::Sender<SettingsReply>,
+    },
+    /// `patch_json` is an object of the settings to change.
+    UpdateSettings {
+        patch_json: String,
+        reply_to: tokio::sync::oneshot::Sender<Result<SettingsReply, String>>,
+    },
+    RunAction {
+        action: String,
+        reply_to: tokio::sync::oneshot::Sender<ActionReply>,
+    },
     GetSeen {
         mode: SeenMode,
         reply_to: oneshot::Sender<Vec<SeenDevice>>,
@@ -412,6 +435,8 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
             next_upload_id: 0,
             resume_candidates: HashMap::new(),
             effective_versions: HashMap::new(),
+            settings: SettingsStore::in_memory(),
+            download_queue: Default::default(),
         }
     }
 
@@ -502,6 +527,8 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
                 }
                 _ = incoming_cleanup_interval.tick() => { self.cleanup_stale_incoming_files(); }
             }
+            // Any of the above may have freed a download slot.
+            self.pump_download_queue();
         }
         tracing::info!("device manager stopped");
     }

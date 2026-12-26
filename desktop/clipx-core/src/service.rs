@@ -185,6 +185,9 @@ where
 {
     let mut tasks = Vec::<JoinHandle<()>>::new();
     tracing::debug!("constructing core task graph");
+    device::config::apply_pending_identity_reset()?;
+    let settings = device::settings::SettingsStore::load(device::config::settings_path());
+    device::config::set_preferred_ws_port(settings.get().port);
     let identity = Arc::new(DeviceIdentity::load_or_create(
         device::config::identity_key_path(),
     )?);
@@ -243,7 +246,8 @@ where
         clipboard_sink,
         clipboard_out_tx,
         core_events_tx.clone(),
-    );
+    )
+    .with_settings(settings.clone());
     tracing::trace!("spawning clipboard manager task");
     let shutdown_for_clipboard = shutdown_rx.clone();
     tasks.push(tokio::spawn(async move {
@@ -359,7 +363,8 @@ where
         notification_engine,
         clipboard_cmd_tx.clone(),
         core_events_tx.clone(),
-    );
+    )
+    .with_settings(settings);
     tracing::trace!("spawning device manager task");
     let shutdown_for_device_manager = shutdown_rx.clone();
     let clipboard_cmd_tx_for_device_manager = clipboard_cmd_tx.clone();

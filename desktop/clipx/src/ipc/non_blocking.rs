@@ -97,6 +97,46 @@ impl Client {
         self.start().await
     }
 
+    /// `None` reads the settings; a JSON object of changes updates them.
+    /// Returns the settings as JSON and whether a restart is needed.
+    pub async fn settings(&mut self, patch_json: Option<String>) -> Result<(String, bool), String> {
+        use clipx::ipc_request::Request;
+        let request = match patch_json {
+            Some(patch_json) => Request::UpdateSettings(clipx::UpdateSettingsRequest { patch_json }),
+            None => Request::GetSettings(clipx::GetSettingsRequest {}),
+        };
+        match self.request(request).await? {
+            clipx::ipc_response::Response::Settings(r) if r.error.is_empty() => {
+                Ok((r.settings_json, r.restart_required))
+            }
+            clipx::ipc_response::Response::Settings(r) => Err(r.error),
+            _ => Err("Unexpected reply from the core".into()),
+        }
+    }
+
+    pub async fn run_action(&mut self, action: String) -> Result<clipx::RunActionResponse, String> {
+        use clipx::ipc_request::Request;
+        let request = Request::RunAction(clipx::RunActionRequest { action });
+        match self.request(request).await? {
+            clipx::ipc_response::Response::Action(r) => Ok(r),
+            _ => Err("Unexpected reply from the core".into()),
+        }
+    }
+
+    async fn request(
+        &mut self,
+        request: clipx::ipc_request::Request,
+    ) -> Result<clipx::ipc_response::Response, String> {
+        if !self.is_running() {
+            self.start().await?;
+        }
+        let request = clipx::IpcRequest {
+            request: Some(request),
+        };
+        let response = self.send(request).await.map_err(|e| e.to_string())?;
+        response.response.ok_or_else(|| "Empty reply from the core".into())
+    }
+
     /// Whether the core accepted the attach request on the current or last connection.
     pub fn notification_center_attached(&self) -> bool {
         self.attach_notification_center && !self.attach_failed && self.is_running()

@@ -29,6 +29,12 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
         device_id: Option<&str>,
         action: TransferAction,
     ) -> Result<String, String> {
+        // A waiting download has nothing running to stop or keep.
+        if matches!(action, TransferAction::Cancel | TransferAction::Pause)
+            && self.cancel_queued(file_id)
+        {
+            return Ok("transfer cancelled".into());
+        }
         let wanted = |d: &str| device_id.is_none_or(|w| w == d);
         let mut running: Vec<String> = Vec::new();
         if let Some(p) = self.pending_downloads.get(file_id)
@@ -288,6 +294,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
                 can_pause: self.peer_supports_transfer_control(&p.device_id),
             });
         }
+        out.extend(self.queued_snapshots());
         for state in self.paused_downloads() {
             out.push(TransferSnapshot {
                 device_id: state.device_id.clone(),

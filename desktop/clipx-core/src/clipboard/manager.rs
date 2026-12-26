@@ -1,5 +1,6 @@
 use super::clipstore::{ClipItem, ClipKind, ClipboardStore};
 use crate::device::config::INLINE_IMAGE_CAP_BYTES as MAX_IMAGE_BYTES;
+use crate::device::settings::{MAX_FILE_OFFER_TTL_HOURS, SettingsStore};
 use crate::message::proto;
 use crate::notification::{
     IncomingClipboardDecision, IncomingClipboardKind, Prompt,
@@ -19,7 +20,8 @@ use std::{
 };
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 
-const FILE_TTL_MS: u64 = 24 * 60 * 60 * 1000;
+/// The longest an offer can live, whatever the setting was when it was made.
+const MAX_FILE_TTL_MS: u64 = MAX_FILE_OFFER_TTL_HOURS as u64 * 60 * 60 * 1000;
 const MAX_CLIPBOARD_TEXT_BYTES: usize = 4 * 1024 * 1024;
 const MAX_RICH_TEXT_BYTES: usize = 8 * 1024 * 1024;
 const STAGING_CLEANUP_INTERVAL: Duration = Duration::from_secs(15 * 60);
@@ -172,6 +174,10 @@ pub enum IncomingPayload {
 /// operations that need to be coordinated with the clipboard history store and the
 /// user approval flow.
 pub enum ClipboardCommand {
+    /// Removes every file this device has staged for offers.
+    ClearTransferData {
+        reply_to: tokio::sync::oneshot::Sender<()>,
+    },
     GetHistory {
         limit: Option<usize>,
         reply_to: oneshot::Sender<Vec<ClipItem>>,
@@ -267,6 +273,7 @@ pub struct ClipboardManager<E: Engine, S: ClipboardSink> {
     /// Ids whose `<id>.part` file is being written by a background task. The
     /// cleanup sweep must not touch those.
     staging_in_flight: std::collections::HashSet<String>,
+    settings: SettingsStore,
 }
 
 impl<E: Engine + Clone + 'static, S: ClipboardSink + 'static> ClipboardManager<E, S> {
@@ -315,6 +322,21 @@ impl<E: Engine + Clone + 'static, S: ClipboardSink + 'static> ClipboardManager<E
             images_dir,
             active_downloads: std::collections::HashSet::new(),
             staging_in_flight: std::collections::HashSet::new(),
+            settings: SettingsStore::in_memory(),
+        }
+    }
+
+    pub fn with_settings(mut self, settings: SettingsStore) -> Self {
+        self.settings = settings;
+        self.apply_history_limit();
+        self
+    }
+
+    fn apply_history_limit(&mut self) {
+        let limit = self.settings.get().history_limit as usize;
+        if self.store.set_capacity(limit) {
+            cleanup_orphaned_history_images(&self.images_dir, &self.store.history);
+            self.notify_clipboard_changed();
         }
     }
 
@@ -401,6 +423,7 @@ impl<E: Engine + Clone + 'static, S: ClipboardSink + 'static> ClipboardManager<E
         #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
         drop(watcher_tx);
         let mut shutdown_rx = shutdown_rx;
+        let mut settings_rx = self.settings.subscribe();
         let mut cleanup_interval = tokio::time::interval(STAGING_CLEANUP_INTERVAL);
         cleanup_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
@@ -411,6 +434,7 @@ impl<E: Engine + Clone + 'static, S: ClipboardSink + 'static> ClipboardManager<E
                 Some(resolved) = self.resolved_rx.recv() => self.on_incoming_resolved(resolved),
                 Some(staged) = self.staged_rx.recv() => self.on_file_staged(staged),
                 _ = cleanup_interval.tick() => self.cleanup_expired_files(),
+                Ok(()) = settings_rx.changed() => self.apply_history_limit(),
             }
         }
         #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
@@ -450,6 +474,20 @@ impl<E: Engine + Clone + 'static, S: ClipboardSink + 'static> ClipboardManager<E
                     self.notify_clipboard_changed();
                 }
                 let _ = reply_to.send(removed);
+            }
+            ClipboardCommand::ClearTransferData { reply_to } => {
+                if let Ok(entries) = fs::read_dir(&self.files_dir) {
+                    for path in entries.flatten().map(|e| e.path()) {
+                        let in_flight = path
+                            .file_stem()
+                            .and_then(|s| s.to_str())
+                            .is_some_and(|id| self.staging_in_flight.contains(id));
+                        if !in_flight {
+                            let _ = fs::remove_file(path);
+                        }
+                    }
+                }
+                let _ = reply_to.send(());
             }
             ClipboardCommand::ClearHistory { reply_to } => {
                 let files: Vec<(String, String)> = self
@@ -558,6 +596,15 @@ impl<E: Engine + Clone + 'static, S: ClipboardSink + 'static> ClipboardManager<E
     }
 
     fn on_local_change(&mut self, payload: ClipboardPayload) {
+        let settings = self.settings.get();
+        if !settings.auto_share {
+            tracing::trace!("automatic sharing is paused");
+            return;
+        }
+        let payload = match payload {
+            ClipboardPayload::Text(text) if settings.detect_links => detected_link(text),
+            other => other,
+        };
         if !self.validate_clipboard_payload(&payload) {
             return;
         }
@@ -678,7 +725,8 @@ impl<E: Engine + Clone + 'static, S: ClipboardSink + 'static> ClipboardManager<E
                     return;
                 }
 
-                if rgba.len() > MAX_IMAGE_BYTES {
+                let settings = self.settings.get();
+                if settings.images_as_files || rgba.len() > settings.inline_image_limit_bytes() {
                     self.send_oversized_image_as_file(width, height, rgba, origin);
                     return;
                 }
@@ -707,21 +755,20 @@ impl<E: Engine + Clone + 'static, S: ClipboardSink + 'static> ClipboardManager<E
         rgba: Vec<u8>,
         origin: SendOrigin,
     ) {
-        tracing::debug!(
-            width,
-            height,
-            bytes = rgba.len(),
-            cap = MAX_IMAGE_BYTES,
-            "image over inline cap; sending as file offer"
-        );
+        let settings = self.settings.get();
+        let limit = settings.inline_image_limit_bytes();
+        tracing::debug!(width, height, bytes = rgba.len(), limit, "sending image as file offer");
 
-        self.notify_info(
-            "Sending image as file",
-            format!(
-                "{width}×{height} exceeds the {} MiB inline image limit. Sending it as a file instead.",
-                MAX_IMAGE_BYTES >> 20
-            ),
-        );
+        // Asked for by the user, so only an image over the limit is news.
+        if !settings.images_as_files {
+            self.notify_info(
+                "Sending image as file",
+                format!(
+                    "{width}×{height} exceeds the {} MiB inline image limit. Sending it as a file instead.",
+                    limit >> 20
+                ),
+            );
+        }
 
         let file_id = uuid::Uuid::new_v4().to_string();
         self.staging_in_flight.insert(file_id.clone());
@@ -827,7 +874,7 @@ impl<E: Engine + Clone + 'static, S: ClipboardSink + 'static> ClipboardManager<E
             let _ = fs::remove_file(&part);
             return Err(error.to_string());
         }
-        let expires_at_ms = now_ms() + FILE_TTL_MS;
+        let expires_at_ms = now_ms() + self.settings.get().file_offer_ttl_ms();
         let manifest = FileOfferManifest {
             name: name.clone(),
             mime_type: mime_type.clone(),
@@ -875,7 +922,7 @@ impl<E: Engine + Clone + 'static, S: ClipboardSink + 'static> ClipboardManager<E
         let file_id = uuid::Uuid::new_v4().to_string();
         let path = self.files_dir.join(&file_id);
         fs::write(&path, &data).map_err(|e| e.to_string())?;
-        let expires_at_ms = now_ms() + FILE_TTL_MS;
+        let expires_at_ms = now_ms() + self.settings.get().file_offer_ttl_ms();
         let manifest = FileOfferManifest {
             name: name.clone(),
             mime_type: mime_type.clone(),
@@ -1685,10 +1732,10 @@ fn cleanup_staging_dir(files_dir: &Path, in_flight: &std::collections::HashSet<S
         }
     }
     // A crash can leave a staged data file without its manifest. The offer
-    // TTL is at most 24h, so an orphan older than that cannot represent a
+    // TTL is at most a week, so an orphan older than that cannot represent a
     // live offer and is safe to remove.
     let cutoff = std::time::SystemTime::now()
-        .checked_sub(Duration::from_millis(FILE_TTL_MS))
+        .checked_sub(Duration::from_millis(MAX_FILE_TTL_MS))
         .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
     if let Ok(entries) = fs::read_dir(files_dir) {
         for entry in entries.flatten() {
@@ -1771,6 +1818,17 @@ fn cleanup_orphaned_history_images(images_dir: &Path, history: &VecDeque<ClipIte
 }
 
 /// Metadata safe for logs: never includes clipboard text, image bytes, or file contents.
+/// A copied web address, written with its scheme, is sent as a link.
+fn detected_link(text: String) -> ClipboardPayload {
+    let trimmed = text.trim();
+    if (trimmed.starts_with("http://") || trimmed.starts_with("https://"))
+        && let Ok(link) = super::link::normalize_link(trimmed)
+    {
+        return ClipboardPayload::Link(link);
+    }
+    ClipboardPayload::Text(text)
+}
+
 fn payload_metrics(payload: &ClipboardPayload) -> (&'static str, usize, usize) {
     match payload {
         ClipboardPayload::Text(text) => ("text", text.len(), 1),
@@ -1785,6 +1843,7 @@ fn payload_metrics(payload: &ClipboardPayload) -> (&'static str, usize, usize) {
 
 fn clipboard_command_name(command: &ClipboardCommand) -> &'static str {
     match command {
+        ClipboardCommand::ClearTransferData { .. } => "clear_transfer_data",
         ClipboardCommand::GetHistory { .. } => "get_history",
         ClipboardCommand::RemoveEntry { .. } => "remove_entry",
         ClipboardCommand::ClearHistory { .. } => "clear_history",

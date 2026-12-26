@@ -28,6 +28,14 @@ import {
   loadPrefs,
   savePrefs,
 } from "./prefs";
+import {
+  ActionButton,
+  CoreSelect,
+  CoreToggle,
+  PortControl,
+  StorageUsage,
+  useCoreSettings,
+} from "./core";
 import { JoinNetworkForm } from "../components/NetworkGuidanceCards";
 import type { ThemeChoice } from "./prefs";
 
@@ -52,34 +60,6 @@ type Category = (typeof CATEGORIES)[number]["name"];
 
 const fail = (e: unknown) => showToast(`${e}`, { variant: "error" });
 
-// Placeholders for settings that aren't built yet.
-function Off({ label, on = false }: { label: string; on?: boolean }) {
-  return <Toggle label={label} on={on} disabled />;
-}
-
-function Fixed({ label, value }: { label: string; value: string }) {
-  return (
-    <Select
-      label={label}
-      value={value}
-      options={[{ value, label: value }]}
-      disabled
-    />
-  );
-}
-
-function Action({ text, critical }: { text: string; critical?: boolean }) {
-  return (
-    <button
-      type="button"
-      className={`word-button${critical ? " critical" : ""}`}
-      disabled
-    >
-      {text}
-    </button>
-  );
-}
-
 export function SettingsWindow({
   anchor,
   port,
@@ -100,6 +80,8 @@ export function SettingsWindow({
 }) {
   const [category, setCategory] = useState<Category>("General");
   const [prefs, setPrefs] = useState(loadPrefs);
+  const core = useCoreSettings();
+  const [cleared, setCleared] = useState(0);
 
   // Null until the core has said what this device supports.
   const [net, setNet] = useState<NetworkGuidance | null>(null);
@@ -387,26 +369,31 @@ export function SettingsWindow({
                 <h3>Clipboard</h3>
                 <Row
                   title="Automatic clipboard sharing"
-                  hint="Pause or resume sharing for all devices"
-                  soon
+                  hint="Copies are sent by themselves. Off: you can still send by hand."
                 >
-                  <Off label="Automatic clipboard sharing" on />
+                  <CoreToggle core={core} name="auto_share" label="Automatic clipboard sharing" />
                 </Row>
-                <Row title="Send images as file offers" soon>
-                  <Off label="Send images as file offers" />
+                <Row
+                  title="Send images as file offers"
+                >
+                  <CoreToggle core={core} name="images_as_files" label="Send images as file offers" />
                 </Row>
                 <Row
                   title="Inline image size limit"
                   hint="Larger images are sent as file offers"
-                  soon
                 >
-                  <Fixed label="Inline image size limit" value="10 MiB" />
+                  <CoreSelect core={core} name="inline_image_limit_mib" label="Inline image size limit" choices={[1, 2, 5, 10]} unit=" MiB" />
                 </Row>
-                <Row title="History limit" soon>
-                  <Fixed label="History limit" value="200 items" />
+                <Row
+                  title="History limit"
+                >
+                  <CoreSelect core={core} name="history_limit" label="History limit" choices={[50, 100, 200, 500, 1000]} unit=" items" />
                 </Row>
-                <Row title="Detect links in copied text" soon>
-                  <Off label="Detect links" />
+                <Row
+                  title="Detect links in copied text"
+                  hint="Web addresses starting with http are sent as links"
+                >
+                  <CoreToggle core={core} name="detect_links" label="Detect links" />
                 </Row>
               </section>
 
@@ -424,22 +411,23 @@ export function SettingsWindow({
                     Open
                   </button>
                 </Row>
-                <Row title="Keep file offers for" soon>
-                  <Fixed label="Keep file offers for" value="24 hours" />
+                <Row
+                  title="Keep file offers for"
+                  hint="Applies to new offers"
+                >
+                  <CoreSelect core={core} name="file_offer_ttl_hours" label="Keep file offers for" choices={[1, 6, 24, 72, 168]} unit=" h" />
                 </Row>
                 <Row
                   title="Simultaneous transfers"
-                  hint="The rest wait in a queue."
-                  soon
+                  hint="Downloads at once. The rest wait in a queue."
                 >
-                  <Fixed label="Simultaneous transfers" value="5" />
+                  <CoreSelect core={core} name="max_concurrent_downloads" label="Simultaneous transfers" choices={[1, 2, 3, 5, 10]} />
                 </Row>
                 <Row
                   title="Upload window"
                   hint="1 MiB chunks in flight. 1 means send and wait."
-                  soon
                 >
-                  <Fixed label="Upload window" value="8" />
+                  <CoreSelect core={core} name="upload_window" label="Upload window" choices={[1, 2, 4, 8, 16, 32]} />
                 </Row>
               </section>
 
@@ -468,11 +456,25 @@ export function SettingsWindow({
                 </Row>
                 <Row
                   title="Port"
-                  hint="A new port must be allowed through your firewall."
-                  soon
+                  hint={`Listening on ${port || 8080}. A new port must be allowed through your firewall.`}
                 >
-                  <Chevron label="Port" value={port || 8080} disabled />
+                  <PortControl core={core} />
                 </Row>
+                {core.restartRequired && (
+                  <Row title="Restart to apply" hint="Disconnects for a moment">
+                    <button
+                      type="button"
+                      className="word-button"
+                      onClick={() =>
+                        invoke("restart_core_for_settings")
+                          .then(core.reload)
+                          .catch(fail)
+                      }
+                    >
+                      Restart
+                    </button>
+                  </Row>
+                )}
                 <Row
                   title="Wi-Fi"
                   hint={net?.wifiRadio === "on" ? "Wi-Fi is on." : undefined}
@@ -543,10 +545,9 @@ export function SettingsWindow({
                 <h3>Privacy & Security</h3>
                 <Row
                   title="Reset device identity"
-                  hint="All devices will need to pair again."
-                  soon
+                  hint="All devices will need to pair again. Restarts the core."
                 >
-                  <Action text="Reset" critical />
+                  <ActionButton action="reset_identity" text="Reset" onDone={core.reload} />
                 </Row>
                 <Row
                   title="Forget all paired devices"
@@ -565,15 +566,16 @@ export function SettingsWindow({
 
               <section className={section("Storage & Data")}>
                 <h3>Storage & Data</h3>
-                <Row title="Storage usage" soon>
-                  <Chevron label="Storage usage" value="View" disabled />
+                <Row
+                  title="Storage usage"
+                >
+                  <StorageUsage refresh={`${category}:${historyCount}:${cleared}`} />
                 </Row>
                 <Row
                   title="Temporary transfer data"
                   hint="Pending offers and unfinished transfers"
-                  soon
                 >
-                  <Action text="Clear" critical />
+                  <ActionButton action="clear_transfer_data" text="Clear" onDone={() => setCleared((n) => n + 1)} />
                 </Row>
                 <Row title="Clipboard history">
                   <button

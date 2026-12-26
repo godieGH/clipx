@@ -119,6 +119,13 @@ class ClipxCoreViewModel(
         get() = application.bridgeService
     private var scanJob: Job? = null
 
+    val coreSettings = CoreSettingsModel(
+        scope = viewModelScope,
+        bridge = { bridge },
+        message = ::emitMessage,
+        restartCore = { restartServiceAndRefresh(application) },
+    )
+
     // Max files being copied/offered at once. Flash storage gets slower with many
     // parallel big copies, and each in-flight file temporarily needs its own space.
     private val sendGate = kotlinx.coroutines.sync.Semaphore(3)
@@ -129,6 +136,7 @@ class ClipxCoreViewModel(
         }
         viewModelScope.launch {
             application.bridgeFlow.filterNotNull().collect {
+                coreSettings.load()
                 refreshAll()
                 refreshAvailable()
             }

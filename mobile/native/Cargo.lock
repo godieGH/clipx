@@ -1719,6 +1719,7 @@ dependencies = [
  "clipx-core",
  "log",
  "paranoid-android",
+ "serde_json",
  "thiserror",
  "tokio",
  "tracing",

@@ -549,6 +549,9 @@ pub fn run() {
             app_settings::get_app_settings,
             app_settings::set_app_settings,
             set_use_notification_center,
+            core_settings,
+            core_run_action,
+            restart_core_for_settings,
             notification_center::nc_set_keep_on_top,
             notification_center::open_notification_center,
             notification_center::nc_list,
@@ -618,6 +621,52 @@ async fn set_use_notification_center(
         .set_notification_center(enabled)
         .await?;
     Ok(settings)
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CoreSettings {
+    settings: serde_json::Value,
+    restart_required: bool,
+}
+
+/// Reads the core's settings, or changes the ones named in `patch`.
+#[tauri::command]
+async fn core_settings(
+    state: State<'_, AppState>,
+    patch: Option<serde_json::Value>,
+) -> Result<CoreSettings, String> {
+    let patch = patch.map(|p| p.to_string());
+    let (json, restart_required) = state.ipc.lock().await.settings(patch).await?;
+    Ok(CoreSettings {
+        settings: serde_json::from_str(&json).map_err(|e| e.to_string())?,
+        restart_required,
+    })
+}
+
+/// Runs a settings action. The core is restarted here when it asks for that.
+#[tauri::command]
+async fn core_run_action(
+    state: State<'_, AppState>,
+    action: String,
+) -> Result<serde_json::Value, String> {
+    let reply = state.ipc.lock().await.run_action(action).await?;
+    if !reply.ok {
+        return Err(reply.message);
+    }
+    if reply.restart_required {
+        state.supervisor.restart(&state.ipc).await?;
+    }
+    Ok(serde_json::json!({
+        "message": reply.message,
+        "data": serde_json::from_str::<serde_json::Value>(&reply.data_json).ok(),
+    }))
+}
+
+/// Applies settings that wait for a restart, such as the port.
+#[tauri::command]
+async fn restart_core_for_settings(state: State<'_, AppState>) -> Result<(), String> {
+    state.supervisor.restart(&state.ipc).await.map(|_| ())
 }
 
 /// Opens the folder received files are saved in. Mirrors the core's choice

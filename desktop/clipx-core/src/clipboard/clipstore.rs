@@ -116,6 +116,17 @@ impl ClipboardStore {
         }
     }
 
+    /// Changes how many entries are kept. True if old ones were dropped.
+    pub fn set_capacity(&mut self, max_capacity: usize) -> bool {
+        self.max_capacity = max_capacity;
+        if self.history.len() <= max_capacity {
+            return false;
+        }
+        self.history.truncate(max_capacity);
+        self.persist();
+        true
+    }
+
     pub fn add(&mut self, item: ClipItem) -> bool {
         if self
             .history

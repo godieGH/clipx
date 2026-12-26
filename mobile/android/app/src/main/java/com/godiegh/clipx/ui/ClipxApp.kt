@@ -398,6 +398,7 @@ fun ClipxApp(viewModel: ClipxCoreViewModel) {
                                 onForgetAll = viewModel::forgetAll,
                                 historyCount = viewModel.historyItems.size,
                                 onClearHistory = viewModel::clearHistory,
+                                core = viewModel.coreSettings,
                             )
                         }
                     }

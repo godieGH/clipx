@@ -154,6 +154,9 @@ message IpcRequest {
     UiVisibilityRequest ui_visibility = 33;
     DiagnosticsSubscribeRequest diagnostics_subscribe = 34;
     DiagnosticsClearRequest diagnostics_clear = 35;
+    GetSettingsRequest get_settings = 36;
+    UpdateSettingsRequest update_settings = 37;
+    RunActionRequest run_action = 38;
   }
 }
 message IpcResponse {
@@ -190,6 +193,8 @@ message IpcResponse {
     UiVisibilityResponse ui_visibility = 30;
     DiagnosticsSubscribeResponse diagnostics_subscribe = 31;
     DiagnosticsClearResponse diagnostics_clear = 32;
+    SettingsResponse settings = 33;
+    RunActionResponse action = 34;
   }
 }
 message SeenRequest { enum Mode { ALL = 0; TRUSTED = 1; UNTRUSTED = 2; } Mode mode = 1; }
@@ -433,3 +438,25 @@ message DiagnosticsSubscribeResponse { uint64 session_id = 1; repeated LogEntry 
 message DiagnosticsClearRequest {}
 // Entries up to and including last_seq are gone.
 message DiagnosticsClearResponse { uint64 last_seq = 1; }
+
+// Settings travel as JSON so that adding one does not change this protocol.
+message GetSettingsRequest {}
+message UpdateSettingsRequest {
+  // An object holding only the settings to change.
+  string patch_json = 1;
+}
+message SettingsResponse {
+  string settings_json = 1;
+  bool restart_required = 2;
+  // Why an update was refused; empty on success.
+  string error = 3;
+}
+message RunActionRequest {
+  string action = 1;
+}
+message RunActionResponse {
+  bool ok = 1;
+  string message = 2;
+  bool restart_required = 3;
+  string data_json = 4;
+}

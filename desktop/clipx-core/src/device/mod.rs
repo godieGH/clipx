@@ -15,6 +15,8 @@ pub mod pairing;
 pub mod seen;
 /// Trusted device allow-list management.
 pub mod trusted;
+/// Core-enforced user settings and their store.
+pub mod settings;
 /// Shared device metadata structures.
 pub mod types;
 

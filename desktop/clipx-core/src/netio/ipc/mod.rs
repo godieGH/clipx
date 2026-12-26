@@ -399,6 +399,9 @@ impl IpcService {
             None => return Err(anyhow::anyhow!("Invalid Ipc request")),
         };
         let request_kind = match &req {
+            clipx::ipc_request::Request::GetSettings(_) => "get_settings",
+            clipx::ipc_request::Request::UpdateSettings(_) => "update_settings",
+            clipx::ipc_request::Request::RunAction(_) => "run_action",
             clipx::ipc_request::Request::Seen(_) => "seen",
             clipx::ipc_request::Request::Trusted(_) => "trusted",
             clipx::ipc_request::Request::Identity(_) => "identity",
@@ -708,6 +711,38 @@ impl IpcService {
                             ok: result.is_some(),
                             auto_send: result.map(|r| r.0).unwrap_or_default(),
                             send_kinds: result.map(|r| r.1).unwrap_or_default(),
+                        },
+                    )),
+                }
+            }
+            clipx::ipc_request::Request::GetSettings(_) => {
+                let (reply_to, reply) = tokio::sync::oneshot::channel();
+                let _ = device_tx.send(DeviceCommands::GetSettings { reply_to });
+                settings_response(reply.await.map_err(|_| "core is stopping".to_string()))
+            }
+            clipx::ipc_request::Request::UpdateSettings(req) => {
+                let (reply_to, reply) = tokio::sync::oneshot::channel();
+                let _ = device_tx.send(DeviceCommands::UpdateSettings {
+                    patch_json: req.patch_json,
+                    reply_to,
+                });
+                let result = reply.await.map_err(|_| "core is stopping".to_string());
+                settings_response(result.and_then(|r| r))
+            }
+            clipx::ipc_request::Request::RunAction(req) => {
+                let (reply_to, reply) = tokio::sync::oneshot::channel();
+                let _ = device_tx.send(DeviceCommands::RunAction {
+                    action: req.action,
+                    reply_to,
+                });
+                let result = reply.await.unwrap_or_default();
+                clipx::IpcResponse {
+                    response: Some(clipx::ipc_response::Response::Action(
+                        clipx::RunActionResponse {
+                            ok: result.ok,
+                            message: result.message,
+                            restart_required: result.restart_required,
+                            data_json: result.data_json,
                         },
                     )),
                 }
@@ -1268,6 +1303,25 @@ fn guidance_to_ipc(guidance: NetworkGuidance) -> clipx::NetworkGuidanceResponse 
         join_may_disconnect: guidance.join_may_disconnect,
         can_wifi_direct_p2p: guidance.offers.can_wifi_direct_p2p,
         p2p_active: guidance.p2p_active,
+    }
+}
+
+fn settings_response(
+    result: Result<crate::device::manager::SettingsReply, String>,
+) -> clipx::IpcResponse {
+    let response = match result {
+        Ok(reply) => clipx::SettingsResponse {
+            settings_json: serde_json::to_string(&reply.settings).unwrap_or_default(),
+            restart_required: reply.restart_required,
+            error: String::new(),
+        },
+        Err(error) => clipx::SettingsResponse {
+            error,
+            ..Default::default()
+        },
+    };
+    clipx::IpcResponse {
+        response: Some(clipx::ipc_response::Response::Settings(response)),
     }
 }
 

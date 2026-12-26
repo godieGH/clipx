@@ -75,6 +75,7 @@ import com.godiegh.clipx.AppPrefs
 import com.godiegh.clipx.ClipxApplication
 import com.godiegh.clipx.ClipxCoreForegroundService
 import com.godiegh.clipx.ClipxFloatingButtonTile
+import com.godiegh.clipx.CoreSettingsModel
 import com.godiegh.clipx.ClipxQuickSettingsTile
 import com.godiegh.clipx.FloatingButtonPrefs
 import com.godiegh.clipx.JoinMode
@@ -107,7 +108,10 @@ fun SettingsScreen(
     onForgetAll: () -> Unit,
     historyCount: Int,
     onClearHistory: () -> Unit,
+    core: CoreSettingsModel,
 ) {
+    val values = core.values
+    LaunchedEffect(core) { core.load() }
     val scroll = rememberScrollState()
     val isScrolled by remember { derivedStateOf { scroll.value > 0 } }
     Column(Modifier.fillMaxSize()) {
@@ -130,35 +134,47 @@ fun SettingsScreen(
                 NotificationRows()
             }
             SettingsSection("Clipboard") {
-                SettingRow(
-                    "Automatic sharing",
-                    "Pause or resume for all devices",
-                    first = true
-                ) { SoonSwitch(true) }
+                CoreSwitchRow(
+                    core, "Automatic sharing", "auto_share", values?.autoShare,
+                    hint = "Off: you can still send by hand", first = true,
+                )
                 SettingRow("Sync when Clipx opens", "Android reads the clipboard only in front") {
                     RealSwitch(autoSyncOnResume, onCheckedChange = onAutoSyncChange)
                 }
                 FloatingButtonRow(floatingButtonEnabled, onFloatingButtonChange)
                 QuickSettingsTileRow()
-                SettingRow("Send images as file offers") { SoonSwitch(false) }
-                SettingRow("Inline image limit", "Larger images become file offers") {
-                    SoonValue("10 MiB", dropdown = true)
-                }
-                SettingRow("History limit") { SoonValue("200 items", dropdown = true) }
-                SettingRow("Detect links") { SoonSwitch(true) }
+                CoreSwitchRow(core, "Send images as file offers", "images_as_files", values?.imagesAsFiles)
+                CoreChoiceRow(
+                    core, "Inline image limit", "inline_image_limit_mib", values?.inlineImageLimitMib,
+                    listOf(1, 2, 5, 10), " MiB", hint = "Larger images become file offers",
+                )
+                CoreChoiceRow(
+                    core, "History limit", "history_limit", values?.historyLimit,
+                    listOf(50, 100, 200, 500, 1000), " items",
+                )
+                CoreSwitchRow(
+                    core, "Detect links", "detect_links", values?.detectLinks,
+                    hint = "Send copied web addresses as links",
+                )
             }
             SettingsSection("Transfers") {
                 DownloadLocationRow()
-                SettingRow("Keep file offers for") { SoonValue("24 hours", dropdown = true) }
-                SettingRow("Simultaneous transfers", "The rest wait in a queue") {
-                    SoonValue("5", dropdown = true)
-                }
-                SettingRow("Upload window", "1 MiB chunks in flight") {
-                    SoonValue("8", dropdown = true)
-                }
+                CoreChoiceRow(
+                    core, "Keep file offers for", "file_offer_ttl_hours", values?.fileOfferTtlHours,
+                    listOf(1, 6, 24, 72, 168), " h", hint = "Applies to new offers",
+                )
+                CoreChoiceRow(
+                    core, "Simultaneous transfers", "max_concurrent_downloads",
+                    values?.maxConcurrentDownloads, listOf(1, 2, 3, 5, 10),
+                    hint = "Downloads at once; the rest wait",
+                )
+                CoreChoiceRow(
+                    core, "Upload window", "upload_window", values?.uploadWindow,
+                    listOf(1, 2, 4, 8, 16, 32), hint = "1 MiB chunks in flight",
+                )
             }
             SettingsSection("Network") {
-                NetworkRows(network, onCreateGroup, onJoinNetwork)
+                NetworkRows(network, core, onCreateGroup, onJoinNetwork)
                 JoinMethodRow()
                 P2pRow(highlightP2p, p2pSupported)
             }
@@ -168,7 +184,12 @@ fun SettingsScreen(
                     "All devices will need to pair again",
                     first = true,
                 ) {
-                    SoonAction("Reset", critical = true)
+                    ConfirmAction(
+                        "Reset",
+                        "Reset this device's identity? Every device will need to pair again, and Clipx restarts.",
+                        enabled = values != null,
+                        onConfirm = { core.run("reset_identity") },
+                    )
                 }
                 SettingRow("Forget all devices", "Removes every trusted device") {
                     ConfirmAction(
@@ -180,9 +201,14 @@ fun SettingsScreen(
                 }
             }
             SettingsSection("Storage & Data") {
-                SettingRow("Storage usage", first = true) { SoonValue("View") }
+                StorageUsageRow(core, historyCount)
                 SettingRow("Temporary transfer data", "Pending offers and unfinished transfers") {
-                    SoonAction("Clear", critical = true)
+                    ConfirmAction(
+                        "Clear",
+                        "Clear temporary transfer data? Running transfers are cancelled.",
+                        enabled = values != null,
+                        onConfirm = { core.run("clear_transfer_data") },
+                    )
                 }
                 SettingRow("Clipboard history") {
                     ConfirmAction(
@@ -220,7 +246,7 @@ private fun SettingsSection(title: String, content: @Composable ColumnScope.() -
 }
 
 @Composable
-private fun SettingRow(
+internal fun SettingRow(
     title: String,
     hint: String? = null,
     first: Boolean = false,
@@ -594,6 +620,7 @@ private fun DownloadLocationRow() {
 @Composable
 private fun NetworkRows(
     network: NetworkGuidanceModel,
+    core: CoreSettingsModel,
     onCreateGroup: () -> Unit,
     onJoinNetwork: () -> Unit,
 ) {
@@ -626,7 +653,7 @@ private fun NetworkRows(
             }
         }
     }
-    SettingRow("Port", "Needs core settings") { SoonValue("8080") }
+    PortRows(core)
     val sharing = guidance?.groupExists == true
     val creating = network.busy == "start_group" || network.busy == "start_hotspot"
     SettingRow("Wi-Fi Direct group", "Connect without a router") {
@@ -642,7 +669,7 @@ private fun NetworkRows(
 }
 
 @Composable
-private fun RealSwitch(
+internal fun RealSwitch(
     checked: Boolean,
     enabled: Boolean = true,
     onCheckedChange: (Boolean) -> Unit,
@@ -661,7 +688,7 @@ private fun RealSwitch(
 
 /** A value that leads somewhere: the row or the menu around it does the work. */
 @Composable
-private fun LinkValue(value: String, dropdown: Boolean = false) {
+internal fun LinkValue(value: String, dropdown: Boolean = false) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
             value,
@@ -679,7 +706,7 @@ private fun LinkValue(value: String, dropdown: Boolean = false) {
 }
 
 @Composable
-private fun SettingAction(text: String, enabled: Boolean, onClick: () -> Unit) {
+internal fun SettingAction(text: String, enabled: Boolean, onClick: () -> Unit) {
     val tone = MaterialTheme.colorScheme.primary
     Button(
         onClick = onClick,
@@ -803,59 +830,5 @@ private fun JoinMethodRow() {
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun SoonSwitch(on: Boolean) {
-    Box(Modifier.size(width = 40.dp, height = 24.dp), contentAlignment = Alignment.Center) {
-        Switch(
-            checked = on,
-            onCheckedChange = null,
-            enabled = false,
-            modifier = Modifier
-                .wrapContentSize(unbounded = true)
-                .scale(.75f),
-        )
-    }
-}
-
-@Composable
-private fun SoonValue(value: String, dropdown: Boolean = false) {
-    Row(
-        modifier = Modifier.alpha(.55f),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            value,
-            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-        )
-        Icon(
-            if (dropdown) Icons.Filled.ExpandMore else Icons.Filled.ChevronRight,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.size(16.dp),
-        )
-    }
-}
-
-@Composable
-private fun SoonAction(text: String, critical: Boolean = false) {
-    val tone = if (critical) ClipxError else MaterialTheme.colorScheme.primary
-    Button(
-        onClick = {},
-        enabled = false,
-        shape = RoundedCornerShape(9.dp),
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-        colors = ButtonDefaults.buttonColors(
-            disabledContainerColor = tone.copy(alpha = .10f),
-            disabledContentColor = tone.copy(alpha = .6f),
-        ),
-        elevation = null,
-        modifier = Modifier.heightIn(min = 30.dp),
-    ) {
-        Text(text, style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp), maxLines = 1)
     }
 }

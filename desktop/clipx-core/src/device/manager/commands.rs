@@ -165,6 +165,20 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
                 }
                 let _ = reply_to.send(result);
             }
+            DeviceCommands::GetSettings { reply_to } => {
+                let _ = reply_to.send(self.settings_reply());
+            }
+            DeviceCommands::UpdateSettings {
+                patch_json,
+                reply_to,
+            } => {
+                let result = self.settings.update(&patch_json);
+                let _ = reply_to.send(result.map(|_| self.settings_reply()));
+            }
+            DeviceCommands::RunAction { action, reply_to } => {
+                let reply = self.run_action(&action).await;
+                let _ = reply_to.send(reply);
+            }
             DeviceCommands::ForgetDevice {
                 device_id,
                 reply_to,

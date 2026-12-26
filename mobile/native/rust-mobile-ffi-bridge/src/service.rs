@@ -68,6 +68,27 @@ pub struct MobilePairedDevice {
     pub send_kinds: u32,
 }
 
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct MobileSettings {
+    pub settings_json: String,
+    pub restart_required: bool,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct MobileActionResult {
+    pub ok: bool,
+    pub message: String,
+    pub restart_required: bool,
+    pub data_json: String,
+}
+
+fn mobile_settings(reply: clipx_core::device::manager::SettingsReply) -> MobileSettings {
+    MobileSettings {
+        settings_json: serde_json::to_string(&reply.settings).unwrap_or_default(),
+        restart_required: reply.restart_required,
+    }
+}
+
 /// Auto-send settings now in effect for a paired device.
 #[derive(uniffi::Record, Clone)]
 pub struct MobileSendPrefs {
@@ -810,6 +831,53 @@ impl BridgeService {
             .await
             .map_err(|_| "core device manager is stopped".to_string())
             .map_err(BridgeError::from)
+    }
+
+    /// The core settings as JSON.
+    pub async fn get_settings(&self) -> Result<MobileSettings, BridgeError> {
+        let tx = self.device_sender().await?;
+        let (reply_to, reply) = tokio::sync::oneshot::channel();
+        tx.send(DeviceCommands::GetSettings { reply_to })
+            .map_err(|_| "core device manager is stopped".to_string())?;
+        let reply = reply
+            .await
+            .map_err(|_| "core device manager is stopped".to_string())?;
+        Ok(mobile_settings(reply))
+    }
+
+    /// Changes the settings named in the `patch_json` object.
+    pub async fn update_settings(
+        &self,
+        patch_json: String,
+    ) -> Result<MobileSettings, BridgeError> {
+        let tx = self.device_sender().await?;
+        let (reply_to, reply) = tokio::sync::oneshot::channel();
+        tx.send(DeviceCommands::UpdateSettings {
+            patch_json,
+            reply_to,
+        })
+        .map_err(|_| "core device manager is stopped".to_string())?;
+        let reply = reply
+            .await
+            .map_err(|_| "core device manager is stopped".to_string())??;
+        Ok(mobile_settings(reply))
+    }
+
+    /// Runs a settings action. If `restart_required`, stop and start the service.
+    pub async fn run_action(&self, action: String) -> Result<MobileActionResult, BridgeError> {
+        let tx = self.device_sender().await?;
+        let (reply_to, reply) = tokio::sync::oneshot::channel();
+        tx.send(DeviceCommands::RunAction { action, reply_to })
+            .map_err(|_| "core device manager is stopped".to_string())?;
+        let reply = reply
+            .await
+            .map_err(|_| "core device manager is stopped".to_string())?;
+        Ok(MobileActionResult {
+            ok: reply.ok,
+            message: reply.message,
+            restart_required: reply.restart_required,
+            data_json: reply.data_json,
+        })
     }
 
     pub async fn get_clipboard_history(
