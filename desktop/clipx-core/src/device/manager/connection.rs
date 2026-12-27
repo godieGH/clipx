@@ -136,7 +136,9 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
         // A device that has used TLS with us is always dialed over TLS, no
         // matter what its (unauthenticated) announcement says.
         let tls_required = self.trusted.get(device_id).is_some_and(|d| d.tls_required);
-        let use_tls = tls_required
+        // Release builds always dial with TLS.
+        let use_tls = !cfg!(debug_assertions)
+            || tls_required
             || self
                 .seen
                 .get(device_id)
