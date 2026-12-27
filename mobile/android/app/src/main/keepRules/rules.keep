@@ -16,3 +16,6 @@
 -keep class * implements com.sun.jna.** { *; }
 -keep class com.godiegh.clipx.ffi.** { *; }
 -dontwarn java.awt.**
+
+# QR scanner: Google's library creates these by name
+-keep class * implements com.google.firebase.components.ComponentRegistrar { <init>(); }
