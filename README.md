@@ -614,6 +614,21 @@ On Linux, the tray app decides whether to start hidden at login by asking the se
 
 (The Android app reads `VERSION` directly.) CI runs `node scripts/sync-version.mjs --check` and fails if anything has drifted, so never edit these by hand.
 
+### Breaking protocol change (v0.2.0)
+
+The pairing handshake was reworked from a single plaintext nonce to a
+commit-then-reveal exchange, closing an issue where an on-path party could
+pick its own nonce after seeing both devices' public keys and grind a
+confirmation code that matched the one already shown to the other side.
+
+**Builds before v0.2.0 and builds from v0.2.0 onward cannot pair or connect
+with each other at all.** This isn't a feature gap — `PROTO_VERSION` and
+`MINI_PROTO_VERSION` were both bumped to 2, so a v1 and a v2 build will
+refuse the connection outright and each side is shown a message explaining
+the other one needs to be updated. There is no fallback and no partial
+compatibility: update both devices to the same era of build before pairing
+them together.
+
 ## Making a release
 
 Use the release script from the repository root:

@@ -90,7 +90,13 @@ message Announce {
 }
 message PeerPairRequest { string name = 1; bytes public_key = 2; bytes fingerprint = 3; Hello hello = 4; }
 message PeerPairResponse { bytes public_key = 1; string name = 2; Hello hello = 3; }
-message PeerPairChallenge { bytes nonce = 1; }
+// Commit-then-reveal (vs a single plaintext nonce): the initiator commits to
+// its nonce before it can see the responder's, so neither side can choose a
+// nonce that steers the confirmation code toward a value it wants. See
+// netlink.md section on pairing-code forgery for the attack this closes.
+message PeerPairChallenge { bytes commit = 1; }
+message PeerPairChallengeAck { bytes nonce_r = 1; }
+message PeerPairReveal { bytes nonce_i = 1; }
 message PeerPairChallengeResponse { bytes signature = 1; }
 message PairAck {}
 message PeerConnectChallenge { bytes nonce = 1; bytes initiator_fingerprint = 2; Hello hello = 3; }
@@ -104,6 +110,8 @@ message PeerMessage {
     PeerPairChallenge pair_challenge = 3;
     PeerPairChallengeResponse pair_challenge_response = 4;
     PairAck pair_ack = 5;
+    PeerPairChallengeAck pair_challenge_ack = 17;
+    PeerPairReveal pair_reveal = 18;
     PeerConnectChallenge connect_challenge = 6;
     PeerConnectChallengeResponse connect_challenge_response = 7;
     ConnectAck connect_ack = 8;

@@ -55,11 +55,17 @@ pub type ThisDeviceCapabilities = Vec<PeerCapabilities>;
 // capability and leaves both versions alone, so old builds keep pairing and transferring and only
 // lose that feature. Bump versions only for changes an old peer would mishandle, and raise
 // MINI_PROTO_VERSION only when old builds should stop being supported at all.
-pub const PROTO_VERSION: u32 = 1;
+// v2: pairing handshake reworked to commit-then-reveal (PeerPairChallenge now
+// carries a commit, not a plaintext nonce; two new messages, PeerPairChallengeAck
+// and PeerPairReveal). Closes a forgery where an on-path party picked its own
+// nonce after seeing both public keys and could grind a matching confirmation
+// code. v1 and v2 builds cannot pair or connect with each other at all — see
+// README "Breaking protocol change" note and device/pairing.rs.
+pub const PROTO_VERSION: u32 = 2;
 // Bump when proto message field is removed, retyped, renumbered, reused a field number
 // semantic change would make peer misbehave not just ignoring. The old protocol is unsafe
 // just to limit which min old builds this current build can support
-pub const MINI_PROTO_VERSION: u32 = 1;
+pub const MINI_PROTO_VERSION: u32 = 2;
 
 /// For mobile Oses — Android/Ios have a real human-readable device name
 /// that only the platform layer can resolve, so it's supplied here the

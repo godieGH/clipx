@@ -530,7 +530,11 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
                 self.on_pair_request(device_id, connection_id, req, notify_tx)
             }
             Some(Body::PairResponse(res)) => self.on_pair_response(device_id, res, notify_tx),
-            Some(Body::PairChallenge(c)) => self.on_pair_challenge(device_id, c, notify_tx),
+            Some(Body::PairChallenge(c)) => self.on_pair_challenge(device_id, c),
+            Some(Body::PairChallengeAck(ack)) => {
+                self.on_pair_challenge_ack(device_id, ack, notify_tx)
+            }
+            Some(Body::PairReveal(r)) => self.on_pair_reveal(device_id, r, notify_tx),
             Some(Body::PairChallengeResponse(r)) => {
                 self.on_pair_challenge_response(device_id.clone(), r);
                 if tls {

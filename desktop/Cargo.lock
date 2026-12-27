@@ -843,7 +843,7 @@ dependencies = [
 
 [[package]]
 name = "clipx"
-version = "0.1.11"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -863,7 +863,7 @@ dependencies = [
 
 [[package]]
 name = "clipx-app"
-version = "0.1.11"
+version = "0.2.0"
 dependencies = [
  "clipx",
  "directories",
@@ -883,7 +883,7 @@ dependencies = [
 
 [[package]]
 name = "clipx-core"
-version = "0.1.11"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "arboard",

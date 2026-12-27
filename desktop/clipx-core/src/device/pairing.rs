@@ -25,6 +25,10 @@ pub mod control {
     /// its own attempt instead of treating this as a hard failure.
     pub const CONNECT_IN_PROGRESS: u32 = 4008;
     pub const PROTOCOL_VERSION_COMPATIBILITY_ERROR: u32 = 4009;
+    /// The revealed initiator nonce doesn't hash to the commit it sent
+    /// earlier — either a bug, or a peer trying to change its nonce after
+    /// learning ours. Treated the same as a bad signature: abort, don't trust.
+    pub const COMMIT_MISMATCH: u32 = 4010;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,10 +42,14 @@ pub enum PairStage {
     Dialing,               // initiator only: Connect sent, waiting for the socket
     AwaitingPeerResponse,  // initiator: Request sent, waiting Response
     AwaitingLocalApproval, // responder: Request received, waiting user's allow/deny
-    AwaitingChallenge,     // responder: Response sent, waiting Challenge
-    AwaitingSignature,     // initiator: Challenge sent, waiting ChallengeResponse
-    AwaitingCodeConfirm,   // both: waiting local user to confirm the displayed code
-    AwaitingAck,           // responder: signed + confirmed, waiting Ack
+    AwaitingChallenge,     // responder: Response sent, waiting Challenge (the commit)
+    // --- commit-then-reveal: neither nonce is known to both sides until
+    // after the initiator has locked in (committed to) its own ---
+    AwaitingChallengeAck, // initiator: commit sent, waiting responder's nonce_r
+    AwaitingReveal,       // responder: nonce_r sent, waiting initiator's nonce_i reveal
+    AwaitingSignature,    // initiator: reveal sent, waiting ChallengeResponse
+    AwaitingCodeConfirm,  // both: waiting local user to confirm the displayed code
+    AwaitingAck,          // responder: signed + confirmed, waiting Ack
 }
 
 #[derive(Debug)]
@@ -53,7 +61,19 @@ pub struct PairSession {
     pub peer_public_key: Option<[u8; 32]>,
     pub peer_name: Option<String>,
     pub peer_device_type: DeviceType,
-    pub nonce: Option<[u8; 32]>,
+    /// Initiator's nonce. On the initiator this is generated early, kept
+    /// locally, and only sent (revealed) after the responder's nonce_r is
+    /// in hand. On the responder this is only populated once the reveal
+    /// arrives and its hash has been checked against `commit`.
+    pub nonce_i: Option<[u8; 32]>,
+    /// Responder's nonce, generated fresh per session and sent in the
+    /// ChallengeAck — plain, since the responder never commits-then-reveals
+    /// its half: by the time it picks nonce_r it has already received the
+    /// initiator's commit, so there is nothing left for it to game.
+    pub nonce_r: Option<[u8; 32]>,
+    /// Responder only: the commit hash received in the initiator's
+    /// Challenge, checked against the revealed nonce_i later.
+    pub commit: Option<[u8; 32]>,
     pub code: Option<u32>,
     /// Held between "we signed" and "user confirmed the code" — released
     /// (sent) only on confirmation, per the design: nothing crosses the
@@ -75,7 +95,9 @@ impl PairSession {
             peer_public_key: None,
             peer_name: None,
             peer_device_type,
-            nonce: None,
+            nonce_i: None,
+            nonce_r: None,
+            commit: None,
             code: None,
             pending_signature: None,
             code_confirmed: false,
@@ -96,7 +118,9 @@ impl PairSession {
             peer_public_key: Some(peer_public_key),
             peer_name: Some(peer_name),
             peer_device_type,
-            nonce: None,
+            nonce_i: None,
+            nonce_r: None,
+            commit: None,
             code: None,
             pending_signature: None,
             code_confirmed: false,
@@ -108,19 +132,49 @@ impl PairSession {
     }
 
     /// Order-independent so both sides compute the same code regardless of
-    /// who's initiator — sorts the two public keys before hashing.
-    pub fn compute_code(nonce: &[u8], pk_a: &[u8; 32], pk_b: &[u8; 32]) -> u32 {
-        let (first, second) = if pk_a <= pk_b {
+    /// who's initiator — sorts the two public keys, and the two nonces,
+    /// before hashing.
+    ///
+    /// Takes both nonces (not one) so that neither party alone determines
+    /// the code: commit-then-reveal only closes the forgery if the final
+    /// code actually depends on both contributions. A single-nonce version
+    /// of this function is exactly what let an on-path party grind a
+    /// matching code against a nonce it got to pick after seeing a target —
+    /// see control::COMMIT_MISMATCH and the Challenge/ChallengeAck/Reveal
+    /// exchange in device/manager/pair.rs.
+    pub fn compute_code(
+        nonce_i: &[u8; 32],
+        nonce_r: &[u8; 32],
+        pk_a: &[u8; 32],
+        pk_b: &[u8; 32],
+    ) -> u32 {
+        let (first_pk, second_pk) = if pk_a <= pk_b {
             (pk_a, pk_b)
         } else {
             (pk_b, pk_a)
         };
+        let (first_nonce, second_nonce) = if nonce_i <= nonce_r {
+            (nonce_i, nonce_r)
+        } else {
+            (nonce_r, nonce_i)
+        };
         let mut hasher = Sha256::new();
-        hasher.update(nonce);
-        hasher.update(first);
-        hasher.update(second);
+        hasher.update(first_nonce);
+        hasher.update(second_nonce);
+        hasher.update(first_pk);
+        hasher.update(second_pk);
         let digest = hasher.finalize();
         u32::from_be_bytes(digest[0..4].try_into().unwrap()) % 1_000_000
+    }
+
+    /// The initiator's half of commit-then-reveal: a value it can publish
+    /// now that locks in `nonce_i` without revealing it, so it cannot later
+    /// swap `nonce_i` for a different one once it learns `nonce_r`.
+    pub fn commit_to(nonce_i: &[u8; 32]) -> [u8; 32] {
+        let mut hasher = Sha256::new();
+        hasher.update(nonce_i);
+        hasher.update(b"clipx-pair-commit-v1"); // domain-separate from compute_code's hashing
+        hasher.finalize().into()
     }
 }
 

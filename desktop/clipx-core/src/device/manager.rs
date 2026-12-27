@@ -85,6 +85,8 @@ fn peer_message_name(body: &Body) -> &'static str {
         Body::PairRequest(_) => "pair_request",
         Body::PairResponse(_) => "pair_response",
         Body::PairChallenge(_) => "pair_challenge",
+        Body::PairChallengeAck(_) => "pair_challenge_ack",
+        Body::PairReveal(_) => "pair_reveal",
         Body::PairChallengeResponse(_) => "pair_challenge_response",
         Body::PairAck(_) => "pair_ack",
         Body::ConnectChallenge(_) => "connect_challenge",
