@@ -10,3 +10,9 @@
 #-keepclassmembers class fqcn.of.javascript.interface.for.webview {
 #   public *;
 #}
+
+# Rust bridge: found by name at runtime, so don't remove or rename
+-keep class com.sun.jna.** { *; }
+-keep class * implements com.sun.jna.** { *; }
+-keep class com.godiegh.clipx.ffi.** { *; }
+-dontwarn java.awt.**
