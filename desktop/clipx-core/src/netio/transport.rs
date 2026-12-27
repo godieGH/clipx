@@ -790,6 +790,9 @@ impl Transport {
                         return;
                     }
                 }
+            } else if cfg!(debug_assertions) {
+                // Debug only: tests/emulator has no TLS.
+                (Box::new(stream), None)
             } else {
                 tracing::warn!("plaintext connection from {addr} refused; TLS is required");
                 return;

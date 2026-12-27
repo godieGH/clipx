@@ -42,6 +42,7 @@ Clipx keeps the clipboards of your own devices in sync over your local network. 
   - [Contributing](#contributing)
 - [Maintainer guide](#maintainer-guide)
   - [Versioning](#versioning)
+    - [Breaking protocol change (v0.2.0)](#breaking-protocol-change-v020)
   - [Making a release](#making-a-release)
   - [What CI does](#what-ci-does)
   - [Signing and secrets](#signing-and-secrets)
@@ -231,7 +232,7 @@ Clipx is meant to keep running quietly so syncing just works.
 
 **Who can connect.** Every device has its own secret key. Two devices only exchange clipboard data after you've paired them, and they prove who they are with that key each time they connect. A stranger on the same Wi-Fi can see that Clipx is running, but they can't pair without you approving it.
 
-**Encryption.** Connections between your devices are encrypted with TLS 1.3, and each side proves its identity during the handshake. A device running an older Clipx that doesn't support TLS still connects **without encryption**, so keep your devices up to date. Once a device has paired over TLS, it can't fall back to plain.
+**Encryption.** Connections between your devices are encrypted with TLS 1.3, and each side proves its identity during the handshake. Release builds refuse incoming connections that aren't encrypted.
 
 **What is not encrypted.** The discovery messages that devices broadcast to find each other (name, ID, device type and port) are readable by others on the network. So use Clipx on networks you know and trust.
 
@@ -533,7 +534,7 @@ Read `protos/clipx.proto` first. It is the canonical contract for both device-to
 
 **Connecting.** Every connection between trusted devices starts with a signed challenge, so each side proves it holds the key it paired with. *Auto-connect* is triggered when a trusted device newly appears on the network (not on every reconnect). Both sides may try at once. The handshake settles the overlap: a request that arrives before the other side has sent its own wins, and if both are truly simultaneous the random nonces break the tie, so exactly one connection survives. Failed or dropped attempts are retried a limited number of times. ([Issue 0001](issues/items/7f716d6727c7-auto-connect-overlap-between-two-trusted-devices.md) still describes, as its first fix, an earlier fingerprint tie-breaker that the code no longer uses; its update explains the change.)
 
-**Transport.** Peers talk Protobuf `PeerMessage`s over a WebSocket on TCP, inside mutual TLS 1.3 when both advertise `CAPABILITY_TLS`. There is no CA: each device wraps its Ed25519 identity key in a self-signed certificate, and the trusted-device pin decides who it belongs to (`netio/tls.rs`). One port also accepts plain connections from older peers.
+**Transport.** Peers talk Protobuf `PeerMessage`s over a WebSocket on TCP, inside mutual TLS 1.3 when both advertise `CAPABILITY_TLS`. There is no CA: each device wraps its Ed25519 identity key in a self-signed certificate, and the trusted-device pin decides who it belongs to (`netio/tls.rs`). Release builds refuse incoming plain connections; debug builds still accept them for `tests/emulator`.
 
 **Network links.** `netio/netlink/` tracks interfaces and performs network actions through a provider per platform, and `controller/` decides what to offer the user. See [`netlink.md`](desktop/clipx-core/src/netio/netlink/netlink.md) and [`CORE_CONTROLLER_POLICY.md`](desktop/clipx-core/src/controller/CORE_CONTROLLER_POLICY.md).
 
@@ -580,7 +581,7 @@ On Linux, the tray app decides whether to start hidden at login by asking the se
 
 ## Known limitations
 
-- **Plain connections are still accepted** from older versions without TLS, and discovery messages are not encrypted.
+- **Discovery messages are not encrypted.** Outgoing connections can still be plain if the other device doesn't advertise TLS.
 - **Linux:** no native system notifications (a placeholder engine, see above), so pairing and file prompts only work while the desktop app is running and shows them in its notification window; no tools to share or join a network.
 - **Wi-Fi Direct** (groups and Android P2P) is experimental and varies between devices.
 - **Installers aren't code-signed** on Windows and macOS.
