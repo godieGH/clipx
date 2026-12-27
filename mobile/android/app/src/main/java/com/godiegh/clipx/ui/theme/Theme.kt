@@ -31,6 +31,8 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
+import com.godiegh.clipx.AppPrefs
+import com.godiegh.clipx.ThemeMode
 
 val LocalClipxPalette = staticCompositionLocalOf { DarkClipxPalette }
 
@@ -68,9 +70,17 @@ private val LightColorScheme = lightColorScheme(
     onError = Color.White,
 )
 
+/** The theme picked in Settings; "System" follows the phone. */
+@Composable
+fun appInDarkTheme(): Boolean = when (AppPrefs.themeMode) {
+    ThemeMode.SYSTEM -> isSystemInDarkTheme()
+    ThemeMode.LIGHT -> false
+    ThemeMode.DARK -> true
+}
+
 @Composable
 fun ClipxTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    darkTheme: Boolean = appInDarkTheme(),
     dynamicColor: Boolean = false,
     content: @Composable () -> Unit,
 ) {
@@ -80,9 +90,13 @@ fun ClipxTheme(
             val context = LocalContext.current
             if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
+
         darkTheme -> DarkColorScheme
         else -> LightColorScheme
     }
+
+    val accent = Color(AppPrefs.accent.argb)
+    val accented = if (dynamicColor) colorScheme else colorScheme.copy(primary = accent)
 
     val view = LocalView.current
     if (!view.isInEditMode) {
@@ -96,9 +110,15 @@ fun ClipxTheme(
         }
     }
 
-    CompositionLocalProvider(LocalClipxPalette provides palette) {
+    CompositionLocalProvider(
+        LocalClipxPalette provides palette.copy(
+            actionContainer = accent.copy(
+                alpha = .15f
+            )
+        )
+    ) {
         MaterialTheme(
-            colorScheme = colorScheme,
+            colorScheme = accented,
             typography = Typography,
             shapes = ClipxShapes,
             content = content,
@@ -109,10 +129,14 @@ fun ClipxTheme(
 @Composable
 fun ClipxLiveBackground(
     modifier: Modifier = Modifier,
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    darkTheme: Boolean = appInDarkTheme(),
 ) {
     if (!darkTheme) {
-        Box(modifier = modifier.fillMaxSize().background(LightClipxPalette.background))
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .background(LightClipxPalette.background)
+        )
         return
     }
 
@@ -120,27 +144,41 @@ fun ClipxLiveBackground(
     val x1 by transition.animateFloat(
         initialValue = .08f,
         targetValue = .82f,
-        animationSpec = infiniteRepeatable(tween(16000, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        animationSpec = infiniteRepeatable(
+            tween(16000, easing = FastOutSlowInEasing),
+            RepeatMode.Reverse
+        ),
         label = "x1",
     )
     val y1 by transition.animateFloat(
         initialValue = .80f,
         targetValue = .16f,
-        animationSpec = infiniteRepeatable(tween(19000, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        animationSpec = infiniteRepeatable(
+            tween(19000, easing = FastOutSlowInEasing),
+            RepeatMode.Reverse
+        ),
         label = "y1",
     )
     val x2 by transition.animateFloat(
         initialValue = .90f,
         targetValue = .18f,
-        animationSpec = infiniteRepeatable(tween(22000, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        animationSpec = infiniteRepeatable(
+            tween(22000, easing = FastOutSlowInEasing),
+            RepeatMode.Reverse
+        ),
         label = "x2",
     )
     val y2 by transition.animateFloat(
         initialValue = .18f,
         targetValue = .82f,
-        animationSpec = infiniteRepeatable(tween(17000, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        animationSpec = infiniteRepeatable(
+            tween(17000, easing = FastOutSlowInEasing),
+            RepeatMode.Reverse
+        ),
         label = "y2",
     )
+
+    val accent = MaterialTheme.colorScheme.primary
 
     Box(
         modifier = modifier
@@ -156,7 +194,7 @@ fun ClipxLiveBackground(
                 )
                 drawRect(
                     brush = Brush.radialGradient(
-                        colors = listOf(ClipxBlue.copy(alpha = .075f), Color.Transparent),
+                        colors = listOf(accent.copy(alpha = .075f), Color.Transparent),
                         center = Offset(size.width * x2, size.height * y2),
                         radius = size.minDimension * .70f,
                     )

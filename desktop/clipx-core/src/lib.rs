@@ -8,6 +8,8 @@
 
 /// Clipboard synchronization and persistence logic.
 pub mod clipboard;
+/// Cross-component coordination: network guidance for the user.
+pub mod controller;
 /// Peer and device state management, pairing metadata, and trust configuration.
 pub mod device;
 /// Process-wide logging setup for the core service.

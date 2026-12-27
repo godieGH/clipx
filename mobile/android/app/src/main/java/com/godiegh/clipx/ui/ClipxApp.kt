@@ -22,14 +22,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import com.godiegh.clipx.AndroidClipboardPlatform
+import com.godiegh.clipx.ClipType
 import com.godiegh.clipx.ClipxApplication
 import com.godiegh.clipx.ClipxCoreViewModel
-import com.godiegh.clipx.ClipType
-import com.godiegh.clipx.AndroidClipboardPlatform
+import com.godiegh.clipx.saveNetworkIntent
 import com.godiegh.clipx.ui.theme.ClipxLiveBackground
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 
 private enum class AppRoute {
-    DEVICES, HISTORY, PAIR_NEW, THIS_DEVICE, DEVICE_DETAILS, SYNC, CANT_SEE_DEVICE, DIAGNOSTICS, TRANSFERS,
+    DEVICES, HISTORY, PAIR_NEW, THIS_DEVICE, DEVICE_DETAILS, SYNC, CANT_SEE_DEVICE, DIAGNOSTICS, TRANSFERS, SETTINGS,
 }
 
 enum class RootTab { DEVICES, HISTORY }
@@ -42,9 +47,40 @@ fun ClipxApp(viewModel: ClipxCoreViewModel) {
     var selectedHistory by remember { mutableStateOf<ClipxHistoryItem?>(null) }
     var searchHistory by remember { mutableStateOf(false) }
     var forgetDeviceId by remember { mutableStateOf<String?>(null) }
+    // Set when Settings was opened to point at the P2P switch; back returns there.
+    var p2pSettingsFrom by remember { mutableStateOf<AppRoute?>(null) }
     val context = LocalContext.current
     val application = context.applicationContext as ClipxApplication
     val clipxSheetController = application.sheetController
+    // A Wi-Fi code carries everything needed, so scanning one joins the network.
+    val scanWifiQr: () -> Unit = remember {
+        {
+            application.holdCore("qrcode-scan")
+            GmsBarcodeScanning.getClient(context).startScan()
+                .addOnSuccessListener { barcode ->
+                    viewModel.networkGuidance.joinFromQr(barcode.rawValue)
+                }
+                .addOnFailureListener { e ->
+                    android.util.Log.d("ClipxQr", "scan failed: ${e.message}")
+                }
+        }
+    }
+    // Android's own "save network" screen, for joining like Wi-Fi settings does.
+    val networkModel = viewModel.networkGuidance
+    val saveNetwork =
+        rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            networkModel.systemSaveFinished(result.resultCode, result.data)
+        }
+    LaunchedEffect(networkModel.systemSave) {
+        networkModel.systemSave?.let { (ssid, passphrase) ->
+            networkModel.systemSaveStarted()
+            application.holdCore("wifi-save")
+            runCatching { saveNetwork.launch(saveNetworkIntent(ssid, passphrase)) }.onFailure {
+                Toast.makeText(context, "Could not open Android's Wi-Fi screen", Toast.LENGTH_SHORT)
+                    .show()
+            }
+        }
+    }
     val pickFiles =
         rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
             if (uris.isNotEmpty()) viewModel.enqueueFiles(context, uris)
@@ -65,6 +101,22 @@ fun ClipxApp(viewModel: ClipxCoreViewModel) {
     LaunchedEffect(route) {
         if (route == AppRoute.PAIR_NEW) viewModel.startActiveScan()
         else viewModel.stopActiveScan()
+    }
+
+    // Wi-Fi Direct runs only while Nearby Devices is on screen.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var p2pRetry by remember { mutableStateOf(0) }
+    val wifiRadio = networkModel.guidance?.wifiRadio
+    val p2pSupported = networkModel.guidance?.canWifiDirectP2p
+    var helpTopic by remember { mutableStateOf<String?>(null) }
+    var helpFrom by remember { mutableStateOf(AppRoute.PAIR_NEW) }
+    var diagnosticsFrom by remember { mutableStateOf(AppRoute.DEVICES) }
+    LaunchedEffect(route, wifiRadio, p2pSupported, p2pRetry, lifecycleOwner) {
+        if (route == AppRoute.PAIR_NEW) {
+            lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                networkModel.searchNearby()
+            }
+        }
     }
 
     LaunchedEffect(route) {
@@ -114,13 +166,15 @@ fun ClipxApp(viewModel: ClipxCoreViewModel) {
                                 },
                                 onOpenPair = { route = AppRoute.PAIR_NEW },
                                 onOpenThisDevice = { route = AppRoute.THIS_DEVICE },
-                                onOpenDiagnostics = { route = AppRoute.DIAGNOSTICS },
+                                onOpenDiagnostics = {
+                                    diagnosticsFrom = AppRoute.DEVICES
+                                    route = AppRoute.DIAGNOSTICS
+                                },
                                 activeTransfers = viewModel.activeTransferCount,
                                 onOpenTransfers = { route = AppRoute.TRANSFERS },
                                 onOpenSettings = {
-                                    Toast.makeText(
-                                        context, "This feature is not implemented yet.", Toast.LENGTH_SHORT
-                                    ).show()
+                                    p2pSettingsFrom = null
+                                    route = AppRoute.SETTINGS
                                 },
                                 onOpenSync = {
                                     viewModel.clearSyncClipboardItem()
@@ -132,6 +186,11 @@ fun ClipxApp(viewModel: ClipxCoreViewModel) {
                                 },
                                 onPair = viewModel::pair,
                                 onConnect = viewModel::connect,
+                                networkGuidance = viewModel.networkGuidance,
+                                onOpenVpnSettings = {
+                                    viewModel.networkGuidance.openVpnSettings(context)
+                                },
+                                onScanQrCode = scanWifiQr,
                             )
 
                             AppRoute.DEVICE_DETAILS -> {
@@ -169,7 +228,18 @@ fun ClipxApp(viewModel: ClipxCoreViewModel) {
                                 onBack = ::openDevices,
                                 requestId = viewModel.requestingPairId,
                                 onPair = viewModel::pair,
-                                onCantSeeDevice = { route = AppRoute.CANT_SEE_DEVICE },
+                                onCantSeeDevice = {
+                                    helpTopic = "discovery"
+                                    helpFrom = AppRoute.PAIR_NEW
+                                    route = AppRoute.CANT_SEE_DEVICE
+                                },
+                                onScanQrCode = scanWifiQr,
+                                guidance = networkModel.guidance,
+                                onRetryNearby = { p2pRetry++ },
+                                onOpenP2pSettings = {
+                                    p2pSettingsFrom = AppRoute.PAIR_NEW
+                                    route = AppRoute.SETTINGS
+                                },
                             )
 
                             AppRoute.THIS_DEVICE -> ThisDeviceScreen(
@@ -199,6 +269,7 @@ fun ClipxApp(viewModel: ClipxCoreViewModel) {
                                 canSendAsLink = viewModel::canSendAsLink,
                                 onSendLink = viewModel::sendLink,
                                 onPickFiles = {
+                                    application.holdCore("file-picker")
                                     pickFiles.launch(arrayOf("*/*"))
                                 },
                                 onRemovePendingFile = viewModel::removePendingFile,
@@ -220,9 +291,19 @@ fun ClipxApp(viewModel: ClipxCoreViewModel) {
                                 onClearTargets = viewModel::clearSendTargets,
                             )
 
-                            AppRoute.CANT_SEE_DEVICE -> CantSeeDeviceScreen(onBack = {
-                                route = AppRoute.PAIR_NEW
-                            })
+                            AppRoute.CANT_SEE_DEVICE -> HelpScreen(
+                                onBack = { route = helpFrom },
+                                initialTopic = helpTopic,
+                                onOpenDiagnostics = {
+                                    diagnosticsFrom = AppRoute.CANT_SEE_DEVICE
+                                    // Back from Diagnostics returns to the same topic.
+                                    route = AppRoute.DIAGNOSTICS
+                                },
+                                onOpenP2pSettings = {
+                                    p2pSettingsFrom = AppRoute.CANT_SEE_DEVICE
+                                    route = AppRoute.SETTINGS
+                                },
+                            )
 
                             AppRoute.TRANSFERS -> TransfersScreen(
                                 transfers = viewModel.transfers.values.toList(),
@@ -235,7 +316,24 @@ fun ClipxApp(viewModel: ClipxCoreViewModel) {
 
                             AppRoute.DIAGNOSTICS -> DiagnosticsScreen(
                                 logs = viewModel.diagnosticLogs,
-                                onBack = ::openDevices,
+                                guidance = networkModel.guidance,
+                                vpnActive = networkModel.vpnActive,
+                                onOpenHelp = { topic ->
+                                    helpTopic = topic
+                                    // Help opened from Help's own Diagnostics keeps its way out.
+                                    if (diagnosticsFrom != AppRoute.CANT_SEE_DEVICE) {
+                                        helpFrom = AppRoute.DIAGNOSTICS
+                                    }
+                                    route = AppRoute.CANT_SEE_DEVICE
+                                },
+                                onBack = {
+                                    if (diagnosticsFrom == AppRoute.CANT_SEE_DEVICE) {
+                                        route = AppRoute.CANT_SEE_DEVICE
+                                        diagnosticsFrom = AppRoute.DEVICES
+                                    } else {
+                                        openDevices()
+                                    }
+                                },
                                 onRefresh = viewModel::refreshDiagnosticLogs,
                                 onClear = viewModel::clearDiagnosticLogs,
                             )
@@ -272,11 +370,45 @@ fun ClipxApp(viewModel: ClipxCoreViewModel) {
                                         }
                                     }
                                 },
-                                )
+                            )
+
+                            AppRoute.SETTINGS -> SettingsScreen(
+                                onBack = {
+                                    p2pSettingsFrom?.let { route = it } ?: openDevices()
+                                },
+                                highlightP2p = p2pSettingsFrom != null,
+                                p2pSupported = p2pSupported,
+                                network = networkModel,
+                                autoSyncOnResume = viewModel.autoSyncOnResume,
+                                onAutoSyncChange = { viewModel.setAutoSyncOnResume(context, it) },
+                                floatingButtonEnabled = viewModel.floatingButtonEnabled,
+                                onFloatingButtonChange = {
+                                    viewModel.setFloatingButtonEnabled(context, it)
+                                },
+                                onCreateGroup = {
+                                    // The Devices screen's share card shows progress and the code.
+                                    networkModel.shareOpen = true
+                                    if (networkModel.guidance?.groupExists != true) {
+                                        networkModel.startSharing()
+                                    }
+                                    openDevices()
+                                },
+                                onJoinNetwork = scanWifiQr,
+                                pairedCount = viewModel.pairedDevices.size,
+                                onForgetAll = viewModel::forgetAll,
+                                historyCount = viewModel.historyItems.size,
+                                onClearHistory = viewModel::clearHistory,
+                                core = viewModel.coreSettings,
+                            )
                         }
                     }
                 }
             }
+
+            JoinDialogs(
+                model = networkModel,
+                onOpenVpnSettings = { networkModel.openVpnSettings(context) },
+            )
 
             selectedHistory?.let { item ->
                 HistoryActionsSheet(

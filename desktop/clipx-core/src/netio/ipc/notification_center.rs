@@ -322,7 +322,7 @@ mod tests {
                     let refuse = action == TransferAction::Pause;
                     seen.push((device_id, file_id, action));
                     let _ = reply_to.send(if refuse {
-                        Err("older ClipX".to_string())
+                        Err("older Clipx".to_string())
                     } else {
                         Ok("transfer cancelled".to_string())
                     });
@@ -356,7 +356,7 @@ mod tests {
         )
         .await;
         assert!(!refused.ok);
-        assert_eq!(refused.message, "older ClipX");
+        assert_eq!(refused.message, "older Clipx");
 
         let seen = manager.await.unwrap();
         assert_eq!(

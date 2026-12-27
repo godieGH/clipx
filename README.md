@@ -21,6 +21,7 @@ Clipx keeps the clipboards of your own devices in sync over your local network. 
     - [Verify your download (recommended)](#verify-your-download-recommended)
   - [Pairing two devices](#pairing-two-devices)
   - [Everyday use](#everyday-use)
+  - [Getting connected without a router](#getting-connected-without-a-router)
   - [Send with Clipx (Windows right-click menu)](#send-with-clipx-windows-right-click-menu)
   - [Running in the background](#running-in-the-background)
   - [Privacy and security](#privacy-and-security)
@@ -41,6 +42,7 @@ Clipx keeps the clipboards of your own devices in sync over your local network. 
   - [Contributing](#contributing)
 - [Maintainer guide](#maintainer-guide)
   - [Versioning](#versioning)
+    - [Breaking protocol change (v0.2.0)](#breaking-protocol-change-v020)
   - [Making a release](#making-a-release)
   - [What CI does](#what-ci-does)
   - [Signing and secrets](#signing-and-secrets)
@@ -82,7 +84,7 @@ Under the hood, Clipx is a shared Rust engine (the "core") with thin apps around
 
 | Platform | Status | Notes |
 |---|---|---|
-| **Windows** (10/11) | Main platform, full feature set | Includes notifications, the right-click "Send with Clipx" entry, and Wi-Fi Direct (experimental). Installers are not code-signed yet. |
+| **Windows** (10/11) | Main platform, full feature set | Includes notifications, the right-click "Send with Clipx" entry, and tools to share or join a network. Installers are not code-signed yet. |
 | **Android** (10 or newer, 64-bit ARM) | Supported | Signed release APKs are attached to each release. |
 | **Linux** | Early | The app and core run. Pairing approval, code confirmation and file offers are answered in the app's own notification window, because Clipx has no native system notifications on Linux yet. Wi-Fi Direct isn't available. |
 | **macOS** | Builds, not tested | Built by the release pipeline but not covered by regular checks. Treat as experimental. |
@@ -188,6 +190,21 @@ Pairing requests expire after about a minute and a half. If you miss it, just st
 
 **Size limits.** Very large items can be rejected. Roughly: text up to 4 MB, formatted text and images up to 8 MB. For anything bigger, send it as a file.
 
+## Getting connected without a router
+
+Devices on the same network find each other by themselves. When there is no usable network, Clipx can help make one. What you are offered depends on your device.
+
+| Way | Where | What to know |
+|---|---|---|
+| **Hotspot** | Windows, Android | The other device joins it like any Wi-Fi. On Windows it shares your current connection, so it needs one, and you can require 5 GHz where supported. On Android it has no Internet. |
+| **New network (Wi-Fi Direct group)** | Windows, Android | A password network. On Android it is offered as **Fast 5 GHz network**, and both devices need 5 GHz Wi-Fi. |
+| **Join by QR code or name and password** | Windows, Android | Scan the code shown by the sharing device. Joining can disconnect your current Wi-Fi. Android asks you to confirm. |
+| **Wi-Fi Direct P2P** | Android to Android | No network name or password. Open **Nearby Devices** on both phones. It can be turned off in Settings, and support varies between phones. |
+
+**Firewall.** The Windows installer asks for administrator approval to admit devices on your local subnet to Clipx, and removes that rule on uninstall. On Linux and macOS, Clipx does not change the firewall; **Diagnostics** shows the steps.
+
+Turn off any VPN, because it can stop devices from reaching each other. The Android app has a Help screen (**Can't see your device?** on Nearby Devices) with setup steps and fixes.
+
 ## Send with Clipx (Windows right-click menu)
 
 The Windows installer adds a **Send with Clipx** entry to the file right-click menu.
@@ -215,13 +232,9 @@ Clipx is meant to keep running quietly so syncing just works.
 
 **Who can connect.** Every device has its own secret key. Two devices only exchange clipboard data after you've paired them, and they prove who they are with that key each time they connect. A stranger on the same Wi-Fi can see that Clipx is running, but they can't pair without you approving it.
 
-**An important limit.** At the moment, the connection between your devices is **not encrypted**. That means someone who can watch traffic on your network could read what you send. So:
+**Encryption.** Connections between your devices are encrypted with TLS 1.3, and each side proves its identity during the handshake. Release builds refuse incoming connections that aren't encrypted.
 
-- Use Clipx on networks you trust, like your home Wi-Fi.
-- Avoid it on public or shared Wi-Fi (cafes, airports, hotels).
-- Be careful copying passwords or other secrets while it's running on an untrusted network.
-
-Encrypting the connection is planned future work.
+**What is not encrypted.** The discovery messages that devices broadcast to find each other (name, ID, device type and port) are readable by others on the network. So use Clipx on networks you know and trust.
 
 **Reporting a security problem.** Please don't post it publicly. Contact the maintainer directly.
 
@@ -232,8 +245,9 @@ Encrypting the connection is planned future work.
 - Make sure both devices are on the same Wi-Fi or network, and Clipx is running on both.
 - Press **Scan** again.
 - Some networks (guest Wi-Fi, offices, public hotspots) block devices from seeing each other. Try your home network or a phone hotspot.
-- Check your firewall. On Windows, allow Clipx on **private** networks when asked. Devices find each other using UDP port 9999, and connect using TCP port 8080 (it can pick another port if 8080 is taken, so allowing the app is better than allowing one port).
+- Check your firewall. On Windows, allow Clipx on **private** networks when asked. Devices find each other using UDP port 9999, and connect using TCP port 8080 by default, which you can change in Settings on desktop (it can pick another port if 8080 is taken, so allowing the app is better than allowing one port).
 - Turn off VPNs while testing. They often hide you from the local network.
+- No usable network? See [Getting connected without a router](#getting-connected-without-a-router).
 
 **Pairing never completes.**
 
@@ -520,7 +534,9 @@ Read `protos/clipx.proto` first. It is the canonical contract for both device-to
 
 **Connecting.** Every connection between trusted devices starts with a signed challenge, so each side proves it holds the key it paired with. *Auto-connect* is triggered when a trusted device newly appears on the network (not on every reconnect). Both sides may try at once. The handshake settles the overlap: a request that arrives before the other side has sent its own wins, and if both are truly simultaneous the random nonces break the tie, so exactly one connection survives. Failed or dropped attempts are retried a limited number of times. ([Issue 0001](issues/items/7f716d6727c7-auto-connect-overlap-between-two-trusted-devices.md) still describes, as its first fix, an earlier fingerprint tie-breaker that the code no longer uses; its update explains the change.)
 
-**Transport.** Peers talk Protobuf `PeerMessage`s over a plain WebSocket on TCP. The connection is not encrypted (see [Known limitations](#known-limitations)).
+**Transport.** Peers talk Protobuf `PeerMessage`s over a WebSocket on TCP, inside mutual TLS 1.3 when both advertise `CAPABILITY_TLS`. There is no CA: each device wraps its Ed25519 identity key in a self-signed certificate, and the trusted-device pin decides who it belongs to (`netio/tls.rs`). Release builds refuse incoming plain connections; debug builds still accept them for `tests/emulator`.
+
+**Network links.** `netio/netlink/` tracks interfaces and performs network actions through a provider per platform, and `controller/` decides what to offer the user. See [`netlink.md`](desktop/clipx-core/src/netio/netlink/netlink.md) and [`CORE_CONTROLLER_POLICY.md`](desktop/clipx-core/src/controller/CORE_CONTROLLER_POLICY.md).
 
 **Clipboard sync.** A watcher polls the local clipboard (text, rich text via HTML, images, and `file://` lists). Changes are broadcast to connected trusted peers; incoming content is applied through the platform's clipboard sink and recorded in history (the 200 most recent entries).
 
@@ -552,7 +568,8 @@ The core compiles for Windows, Linux, and macOS, with platform pieces behind `cf
 | Area | Windows | Linux / macOS |
 |---|---|---|
 | Notifications (pair prompts, "clipboard received", progress) | `notification/windows_engine.rs` | `notification/stub_engine.rs`: logs the prompt and auto-denies / ignores it |
-| Wi-Fi Direct | `netio/p2p_windows.rs` | not implemented |
+| Network links, hotspot, Wi-Fi Direct group | `netio/netlink/windows.rs` | not implemented |
+| Legacy automatic Wi-Fi Direct (off unless `CLIPX_WIFI_DIRECT_LEGACY=enable`) | `netio/p2p_windows.rs` | n/a |
 | Clipboard | `arboard` | `arboard` |
 | App window effect | Mica backdrop | opaque background |
 | Explorer right-click entry | installer fragment (`src-tauri/windows/`) | n/a |
@@ -564,9 +581,9 @@ On Linux, the tray app decides whether to start hidden at login by asking the se
 
 ## Known limitations
 
-- **No encryption in transit.** Devices authenticate each other, but traffic is plain WebSocket. This is the most important thing to fix before recommending Clipx on untrusted networks.
-- **Linux:** no native system notifications (a placeholder engine, see above), so pairing and file prompts only work while the desktop app is running and shows them in its notification window; no Wi-Fi Direct.
-- **Wi-Fi Direct (Windows and Android)** is experimental, and the offline link can be unstable.
+- **Discovery messages are not encrypted.** Outgoing connections can still be plain if the other device doesn't advertise TLS.
+- **Linux:** no native system notifications (a placeholder engine, see above), so pairing and file prompts only work while the desktop app is running and shows them in its notification window; no tools to share or join a network.
+- **Wi-Fi Direct** (groups and Android P2P) is experimental and varies between devices.
 - **Installers aren't code-signed** on Windows and macOS.
 - **macOS** is built by the release workflow but not tested by regular CI.
 - **Android** builds only `arm64-v8a` by default.
@@ -597,6 +614,21 @@ On Linux, the tray app decides whether to start hidden at login by asking the se
 - `desktop/clipx-app/package.json`
 
 (The Android app reads `VERSION` directly.) CI runs `node scripts/sync-version.mjs --check` and fails if anything has drifted, so never edit these by hand.
+
+### Breaking protocol change (v0.2.0)
+
+The pairing handshake was reworked from a single plaintext nonce to a
+commit-then-reveal exchange, closing an issue where an on-path party could
+pick its own nonce after seeing both devices' public keys and grind a
+confirmation code that matched the one already shown to the other side.
+
+**Builds before v0.2.0 and builds from v0.2.0 onward cannot pair or connect
+with each other at all.** This isn't a feature gap — `PROTO_VERSION` and
+`MINI_PROTO_VERSION` were both bumped to 2, so a v1 and a v2 build will
+refuse the connection outright and each side is shown a message explaining
+the other one needs to be updated. There is no fallback and no partial
+compatibility: update both devices to the same era of build before pairing
+them together.
 
 ## Making a release
 

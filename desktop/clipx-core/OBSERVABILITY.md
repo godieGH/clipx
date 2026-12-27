@@ -1,6 +1,6 @@
 # Core logging and diagnostics
 
-*This came with a patch that instruments the desktop `clipx-core` host. Applied on ClipX `main` at commit `7976e176a270248669f1941bdcedad22debcf549`
+*This came with a patch that instruments the desktop `clipx-core` host. Applied on Clipx `main` at commit `7976e176a270248669f1941bdcedad22debcf549`
 (2026-11-22)*. 
 
 The core uses `tracing` events with the standard five levels. The default filter
@@ -29,6 +29,13 @@ $env:RUST_LOG = "clipx_core::netio::transport=trace,clipx_core=info"
 
 The same environment variable works in a POSIX shell with `export RUST_LOG=...`.
 
+## Live feed (desktop)
+
+The core also keeps its last 1000 DEBUG-and-up events in memory and streams them
+to Help & diagnostics. This now overrides the `info` default described above:
+without `RUST_LOG`, core events are written at DEBUG. Sensitive field values and
+IP addresses are redacted in the file and the feed, not in debug-build stderr.
+
 ## Host scope
 
 The Android FFI bridge has a separate logger in
@@ -38,7 +45,7 @@ This desktop patch does not add runtime level selection to that mobile logger;
 
 ## Event-level contract
 
-| Level | Intended use in ClipX |
+| Level | Intended use in Clipx |
 | --- | --- |
 | ERROR | An operation failed in a way that prevents a required operation or persistence step from completing. |
 | WARN | A recoverable failure, invalid peer input, unavailable subsystem, rejected operation, or transfer failure needing attention. |

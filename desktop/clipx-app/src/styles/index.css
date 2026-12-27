@@ -2,6 +2,7 @@
 @import "./scroll.css";
 @import "./titlebar.css";
 @import "./devices.css";
+@import "./guidance.css";
 @import "./history.css";
 @import "./modals.css";
 @import "./popover.css"; /* after modals.css so --panel-bg wins */
@@ -9,4 +10,5 @@
 @import "./sync.css";
 @import "./diagnostics.css";
 @import "./splash.css";
+@import "./settings.css";
 @import "./legacy.css";

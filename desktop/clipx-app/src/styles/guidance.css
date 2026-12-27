@@ -1,0 +1,503 @@
+/* ---- network guidance card (replaces the nearby list when needed) ---- */
+
+.guidance-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  /* background: color-mix(in srgb, currentColor 5%, transparent); */
+}
+
+.guidance-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.guidance-title {
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.guidance-text {
+  margin: 0;
+  font-size: 0.72rem;
+  line-height: 1.2;
+  opacity: 0.8;
+}
+
+.guidance-text > i {
+  text-decoration: underline;
+}
+
+.guidance-error {
+  margin: 0;
+  font-size: 0.6rem;
+  color: #e5484d;
+  line-height: 1.6;
+  display: flex;
+  gap: 5px;
+}
+
+.guidance-actions {
+  display: flex;
+  gap: 5px;
+  justify-content: flex-end;
+}
+
+.guidance-tabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 15%, transparent);
+}
+
+.guidance-tab {
+  font-size: 0.75rem;
+  padding: 0.4em 0.8em;
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  box-shadow: none;
+  opacity: 0.65;
+}
+
+.guidance-tab:hover {
+  border-color: transparent;
+  opacity: 1;
+}
+
+.guidance-tab.active {
+  border-bottom-color: var(--accent);
+  opacity: 1;
+}
+
+.guidance-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.guidance-input {
+  font-size: 0.8rem;
+  padding: 0.45em 0.7em;
+  box-shadow: none;
+  border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+  background: transparent;
+  color: inherit;
+}
+
+.guidance-qr {
+  display: flex;
+  justify-content: center;
+}
+
+.guidance-qr svg {
+  border-radius: 6px;
+}
+
+@media (prefers-color-scheme: light) {
+  .guidance-qr svg {
+    outline: 1px solid #bebebe;
+    outline-offset: 4px;
+    box-shadow: 0 0 0 5px #fff;
+  }
+}
+
+.guidance-hint {
+  margin: 0;
+  font-size: 0.7rem;
+  line-height: 1.35;
+  text-align: left;
+  opacity: 0.7;
+}
+
+.guidance-credentials {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2px 10px;
+  margin: 0 auto;
+  padding: 0 0 10px 0;
+  max-width: 100%;
+  font-size: 0.7rem;
+  line-height: 1.3;
+}
+
+.guidance-credentials dt {
+  opacity: 0.6;
+}
+
+.guidance-credentials dd {
+  margin: 0;
+  word-break: break-all;
+  font-family: ui-monospace, Consolas, monospace;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* ---- readable message blocks, status and scanner ---- */
+
+/* The main message: looks like an information label, not body text. */
+.guidance-info {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border-left: 3px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  font-size: 0.78rem;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.guidance-info > svg,
+.guidance-info > .guidance-spinner {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--accent);
+}
+
+.guidance-info i {
+  font-style: normal;
+  font-weight: 600;
+}
+
+/* Supporting text under the label. */
+.guidance-hint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 0.72rem;
+  line-height: 1.45;
+  opacity: 0.75;
+}
+
+/* Something is happening in the background. */
+.guidance-spinner {
+  display: inline-block;
+  flex-shrink: 0;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, currentColor 25%, transparent);
+  border-top-color: var(--accent);
+  animation: guidance-spin 0.8s linear infinite;
+}
+
+@keyframes guidance-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .guidance-spinner {
+    animation-duration: 2.4s;
+  }
+}
+
+.guidance-actions .device-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.guidance-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  align-self: flex-start;
+  padding: 0.2em 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: inherit;
+  font-size: 0.72rem;
+  opacity: 0.8;
+}
+
+.guidance-toggle:hover {
+  border-color: transparent;
+  opacity: 1;
+}
+
+.guidance-scanner {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.guidance-camera-select {
+  font-size: 0.72rem;
+  padding: 0.3em 0.5em;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+  background: transparent;
+  color: inherit;
+}
+
+.guidance-video {
+  width: 100%;
+  max-height: 180px;
+  border-radius: 8px;
+  background: #000;
+  object-fit: cover;
+  align-self: center;
+}
+
+.guidance-viewfinder {
+  position: relative;
+  border-radius: 8px;
+  overflow: hidden;
+  line-height: 0;
+  background: #000;
+}
+
+.guidance-frame {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  height: 78%;
+  aspect-ratio: 1 / 1;
+  /* dims everything outside the frame */
+  box-shadow: 0 0 0 999px rgba(0, 0, 0, 0.4);
+  pointer-events: none;
+}
+
+.guidance-frame i {
+  position: absolute;
+  width: 20px;
+  height: 20px;
+  border: 3px solid #fff;
+}
+.guidance-frame i:nth-child(1) { top: 0; left: 0; border-right: 0; border-bottom: 0; border-top-left-radius: 8px; }
+.guidance-frame i:nth-child(2) { top: 0; right: 0; border-left: 0; border-bottom: 0; border-top-right-radius: 8px; }
+.guidance-frame i:nth-child(3) { bottom: 0; left: 0; border-right: 0; border-top: 0; border-bottom-left-radius: 8px; }
+.guidance-frame i:nth-child(4) { bottom: 0; right: 0; border-left: 0; border-top: 0; border-bottom-right-radius: 8px; }
+
+.guidance-sweep {
+  position: absolute;
+  left: 6%;
+  right: 6%;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--accent, #3b82f6);
+  box-shadow: 0 0 10px 2px var(--accent, #3b82f6);
+  animation: guidance-sweep 1.8s ease-in-out infinite alternate;
+}
+
+@keyframes guidance-sweep {
+  from { top: 4%; }
+  to   { top: 96%; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .guidance-sweep { animation: none; top: 50%; }
+}
+
+ul {
+  margin: 4px 0;
+  padding-left: 20px;
+}
+
+.link-button {
+  display: block;
+  padding: 0.2em 0.4em;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--accent, #3b82f6);
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+
+.link-button:hover {
+  border-color: transparent;
+  text-decoration-thickness: 2px;
+}
+/* ---- stacked cards below the nearby devices ---- */
+
+.guidance-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.guidance-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  background: color-mix(in srgb, currentColor 5%, transparent);
+  color: inherit;
+  text-align: left;
+  box-shadow: none;
+}
+
+button.guidance-row-button:hover {
+  border-color: var(--accent);
+}
+
+/* A row inside the share card is part of it, not a card of its own. */
+.guidance-card > .guidance-row {
+  padding: 0;
+  border: none;
+  background: transparent;
+}
+
+.guidance-row-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.guidance-row-text .guidance-hint {
+  margin-top: 2px;
+}
+
+.guidance-trailing {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  opacity: 0.85;
+}
+
+.guidance-done {
+  color: var(--accent);
+}
+
+/* ---- Wi-Fi Direct P2P radar (mirrors ScanRadar on Android) ---- */
+
+.p2p-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.p2p-radar {
+  position: relative;
+  width: 160px;
+  height: 160px;
+  display: grid;
+  place-items: center;
+}
+
+.p2p-radar > * {
+  grid-area: 1 / 1;
+}
+
+.p2p-ring {
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
+  width: 145px;
+  height: 145px;
+}
+
+.p2p-ring:nth-child(2) {
+  width: 124px;
+  height: 124px;
+  animation: p2p-pulse 1.8s ease-in-out infinite alternate;
+}
+
+.p2p-ring:nth-child(3) {
+  width: 102px;
+  height: 102px;
+  animation: p2p-pulse 1.8s ease-in-out infinite alternate;
+}
+
+.p2p-radar img {
+  width: 72px;
+  height: 72px;
+}
+
+.p2p-status {
+  margin: 0;
+  text-align: center;
+  animation: p2p-fade 0.4s ease;
+}
+
+.p2p-hints {
+  display: grid;
+  width: 100%;
+}
+
+/* Waits below, rises into place, then leaves upward. */
+.p2p-hint {
+  grid-area: 1 / 1;
+  margin: 0;
+  text-align: center;
+  opacity: 0;
+  transform: translateY(10px);
+  filter: blur(3px);
+  transition: opacity 0.45s ease, transform 0.45s ease, filter 0.45s ease;
+}
+
+.p2p-hint.is-on {
+  opacity: 0.9;
+  transform: none;
+  filter: none;
+}
+
+.p2p-hint.is-gone {
+  transform: translateY(-10px);
+}
+
+.p2p-dots {
+  display: flex;
+  gap: 5px;
+}
+
+.p2p-dots span {
+  width: 5px;
+  height: 5px;
+  border-radius: 3px;
+  background: color-mix(in srgb, currentColor 22%, transparent);
+  transition: width 0.35s ease, background-color 0.35s ease;
+}
+
+.p2p-dots span.is-on {
+  width: 16px;
+  background: var(--accent);
+}
+
+.p2p-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+@keyframes p2p-pulse {
+  from { transform: scale(0.84); }
+  to { transform: scale(1.12); }
+}
+
+@keyframes p2p-fade {
+  from { opacity: 0; transform: translateY(6px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .p2p-ring,
+  .p2p-status {
+    animation: none !important;
+  }
+
+  .p2p-hint,
+  .p2p-dots span {
+    transition: none;
+    transform: none;
+    filter: none;
+  }
+}

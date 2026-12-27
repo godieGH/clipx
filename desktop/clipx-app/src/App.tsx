@@ -25,7 +25,6 @@ import {
   Link2,
   MonitorSmartphone,
   PencilLine,
-  RefreshCw,
   Send,
   Settings,
   Trash2,
@@ -33,6 +32,17 @@ import {
   Upload,
   X,
 } from "lucide-react";
+import { useLiveLogs } from "./diagnostics/useLiveLogs";
+import {
+  fileRows,
+  liveRows,
+  LogLines,
+  rowToLine,
+} from "./diagnostics/LogLines";
+import type { LogLevel } from "./diagnostics/useLiveLogs";
+import { Select } from "./settings/controls";
+import { SettingsWindow } from "./settings/SettingsWindow";
+import { loadPrefs } from "./settings/prefs";
 import { showToast, subscribeToast, ToastState } from "./components/toast";
 import { Toast } from "./components/Toast.tsx";
 import { ScrollFade, ScrollFadeTextarea } from "./components/ScrollFade";
@@ -44,12 +54,22 @@ import {
   PairedRow,
 } from "./components/DeviceParts";
 import { ClipRow, CollapsibleList } from "./components/ClipParts";
+import { NetworkGuidanceCards } from "./components/NetworkGuidanceCards";
+import { P2pCard } from "./components/P2pCard";
+import {
+  FirewallCard,
+  HelpPanel,
+  useFirewallGuidance,
+} from "./components/HelpPanel";
+import type { HelpTopicId } from "./components/HelpPanel";
 import { OWN_IDENTITY, PAIRING_STATE } from "./types";
 import type {
   AvailableDevice,
   ClipItem,
   DeviceType,
   DiagnosticSnapshot,
+  NetworkActionName,
+  NetworkGuidance,
   OwnIdentity,
   PairedDevice,
   PairingEventPayload,
@@ -65,6 +85,7 @@ function App() {
   const [screen, setScreen] = useState<Screen>("devices");
   const [paired, setPaired] = useState<PairedDevice[]>([]);
   const [available, setAvailable] = useState<AvailableDevice[]>([]);
+  const [guidance, setGuidance] = useState<NetworkGuidance | null>(null);
   const [history, setHistory] = useState<ClipItem[]>([]);
   const [showIdentity, setShowIdentity] = useState(false);
   const [showIdentityDisabled, setShowIdentityDisabled] = useState(true);
@@ -114,11 +135,19 @@ function App() {
   const [diagnosticsClearMarker, setDiagnosticsClearMarker] = useState<
     string | null
   >(null);
-  const [diagnosticsLoading, setDiagnosticsLoading] = useState(false);
   const [diagnosticsError, setDiagnosticsError] = useState<string | null>(null);
 
   const [toasts, setToasts] = useState<ToastState[]>([]);
   const [ownIdentity, setOwnIdentity] = useState<OwnIdentity>(OWN_IDENTITY);
+  const [settingsAnchor, setSettingsAnchor] = useState<Anchor | null>(null);
+  const [showSettings, setShowSettings] = useState(false);
+  // Moving to another screen (title bar or tray) leaves settings.
+  useEffect(() => setShowSettings(false), [screen]);
+  useEffect(() => {
+    invoke("nc_set_keep_on_top", {
+      enabled: loadPrefs().keepNotificationsOnTop,
+    }).catch(() => {});
+  }, []);
   const [identityAnchor, setIdentityAnchor] = useState<Anchor | null>(null);
   const [detailAnchor, setDetailAnchor] = useState<Anchor | null>(null);
 
@@ -147,7 +176,7 @@ function App() {
         // Unsupported Windows versions/graphics environments must not prevent
         // startup; the ordinary theme background remains in place.
         console.debug(
-          "ClipX: native Mica unavailable; keeping the solid background.",
+          "Clipx: native Mica unavailable; keeping the solid background.",
           error,
         );
       });
@@ -194,8 +223,14 @@ function App() {
         const deviceAt = (): string | null => {
           if (screen !== "devices" || !("position" in p)) return null;
           const dpr = window.devicePixelRatio || 1;
-          const el = document.elementFromPoint(p.position.x / dpr, p.position.y / dpr);
-          return el?.closest<HTMLElement>("[data-device-fp]")?.dataset.deviceFp ?? null;
+          const el = document.elementFromPoint(
+            p.position.x / dpr,
+            p.position.y / dpr,
+          );
+          return (
+            el?.closest<HTMLElement>("[data-device-fp]")?.dataset.deviceFp ??
+            null
+          );
         };
         if (p.type === "enter" || p.type === "over") {
           if (screen === "devices") setDropTargetFp(deviceAt());
@@ -243,6 +278,39 @@ function App() {
     }
   }, []);
 
+  // The core's network controller says when the user needs guidance (no
+  // network, or a network with nobody on it). It only pushes "it changed";
+  // the details, which can include a hosted network's password, are fetched.
+  const refreshGuidance = useCallback(async () => {
+    try {
+      setGuidance(await invoke<NetworkGuidance>("get_network_guidance"));
+    } catch (e) {
+      console.error("failed to read network guidance", e);
+    }
+  }, []);
+
+  const handleNetworkAction = useCallback(
+    async (
+      action: NetworkActionName,
+      credentials?: { ssid: string; passphrase: string },
+      options?: { fiveGhz?: boolean },
+    ) => {
+      try {
+        await invoke("network_action", {
+          action,
+          ssid: credentials?.ssid,
+          passphrase: credentials?.passphrase,
+          fiveGhz: options?.fiveGhz,
+        });
+      } catch (e) {
+        // Refused (not supported, another action running, ...).
+        showToast(`${e}`, { variant: "error" });
+      }
+      void refreshGuidance();
+    },
+    [refreshGuidance],
+  );
+
   const refreshAvailable = useCallback(async () => {
     try {
       const result: {
@@ -288,12 +356,39 @@ function App() {
       const result: OwnIdentity = await invoke("get_this_device_identity");
       setOwnIdentity(result);
     } catch (e) {
+      // With automatic start off, a stopped core is expected, not fatal.
+      const app = await invoke<{ startCore: boolean }>(
+        "get_app_settings",
+      ).catch(() => null);
+      if (app && !app.startCore) {
+        showToast(
+          "The core is not running. Start it from the tray menu (Restart core).",
+        );
+        return;
+      }
       showToast(`${e}`, {
         variant: "error",
         onOk: () => appWindow.close(),
         okLabel: "Close App",
       });
     }
+  }, []);
+
+  // Tell the core whether the user can see the window, so its network
+  // controller stays quiet while nobody is looking (minimised, hidden to the
+  // tray, or another virtual desktop).
+  useEffect(() => {
+    const report = () => {
+      void invoke("set_ui_visible", {
+        visible: document.visibilityState === "visible",
+      }).catch(() => {});
+    };
+    report();
+    document.addEventListener("visibilitychange", report);
+    return () => {
+      document.removeEventListener("visibilitychange", report);
+      void invoke("set_ui_visible", { visible: false }).catch(() => {});
+    };
   }, []);
 
   useEffect(() => {
@@ -304,6 +399,7 @@ function App() {
       refreshPaired(),
       refreshAvailable(),
       refreshHistory(),
+      refreshGuidance(),
     ];
 
     async function positionAppWindow() {
@@ -339,7 +435,7 @@ function App() {
         }
       } catch (error) {
         console.debug(
-          "ClipX: could not position the window; using default placement.",
+          "Clipx: could not position the window; using default placement.",
           error,
         );
       }
@@ -371,6 +467,9 @@ function App() {
       }),
       listen("clipboard-changed", () => {
         if (!cancelled) refreshHistory();
+      }),
+      listen("network-guidance-changed", () => {
+        if (!cancelled) void refreshGuidance();
       }),
       listen<{
         entry_id: string;
@@ -640,7 +739,8 @@ function App() {
     connectedDevices.some((d) => d.fingerprint === fp),
   );
   // Devices were picked, but none of them is connected any more.
-  const targetsUnavailable = sendTargets.length > 0 && activeTargets.length === 0;
+  const targetsUnavailable =
+    sendTargets.length > 0 && activeTargets.length === 0;
   const targetNames = connectedDevices
     .filter((d) => activeTargets.includes(d.fingerprint))
     .map((d) => d.name)
@@ -662,7 +762,9 @@ function App() {
     try {
       const files = await invoke<PickedFile[]>("get_dropped_files", { paths });
       if (!files.length) {
-        showToast("Only files can be dropped on a device", { variant: "error" });
+        showToast("Only files can be dropped on a device", {
+          variant: "error",
+        });
         return;
       }
       for (const file of files) {
@@ -764,7 +866,7 @@ function App() {
         // Rich clipboard access failed.
         // Continue and try the simpler text API below.
         console.debug(
-          "ClipX: rich clipboard read failed; trying readText().",
+          "Clipx: rich clipboard read failed; trying readText().",
           error,
         );
       }
@@ -945,6 +1047,21 @@ function App() {
   const detailDevice =
     paired.find((d) => d.fingerprint === detailFingerprint) ?? null;
 
+  const liveLogs = useLiveLogs(screen === "diagnostics");
+  const [helpTopic, setHelpTopic] = useState<HelpTopicId | null>(null);
+  useEffect(() => {
+    if (screen !== "diagnostics") setHelpTopic(null);
+  }, [screen]);
+  const firewall = useFirewallGuidance(
+    screen === "diagnostics" || !!guidance?.quietNetwork,
+  );
+  const [logLevel, setLogLevel] = useState<LogLevel>("INFO");
+  // The live feed, or the saved file's tail when the core can't be reached.
+  const shownRows = () =>
+    liveLogs.live
+      ? liveRows(liveLogs.entries, logLevel)
+      : fileRows(visibleDiagnosticLogs(diagnostics, diagnosticsClearMarker));
+
   const refreshDiagnostics = useCallback(async () => {
     try {
       setDiagnostics(
@@ -953,14 +1070,11 @@ function App() {
       setDiagnosticsError(null);
     } catch (error) {
       setDiagnosticsError(String(error));
-    } finally {
-      setDiagnosticsLoading(false);
     }
   }, []);
 
   useEffect(() => {
     if (screen !== "diagnostics") return;
-    setDiagnosticsLoading(true);
     void refreshDiagnostics();
     const timer = window.setInterval(() => {
       void refreshDiagnostics();
@@ -978,12 +1092,9 @@ function App() {
   }
 
   async function handleCopyDiagnosticReport() {
-    const reportLogs = visibleDiagnosticLogs(
-      diagnostics,
-      diagnosticsClearMarker,
-    );
+    const reportLogs = shownRows().map(rowToLine);
     const report = [
-      "ClipX diagnostic report",
+      "Clipx diagnostic report",
       `Application version: ${diagnostics?.appVersion ?? "unknown"}`,
       `Platform: ${navigator.userAgent}`,
       `Core status: ${diagnostics?.coreStatus ?? "unknown"}`,
@@ -1002,7 +1113,16 @@ function App() {
     }
   }
 
-  function handleClearDiagnosticView() {
+  async function handleClearDiagnosticView() {
+    if (liveLogs.live) {
+      try {
+        await liveLogs.clear();
+        showToast("Cleared the live logs. Saved log files were not changed.");
+      } catch (error) {
+        showToast(String(error), { variant: "error" });
+      }
+      return;
+    }
     const logs = diagnostics?.recentLogs ?? [];
     setDiagnosticsClearMarker(logs.length ? logs[logs.length - 1] : null);
     showToast(
@@ -1038,24 +1158,52 @@ function App() {
             <div className="section-header">
               <h2 className="section-title">Nearby Devices</h2>
             </div>
-            {available.length === 0 ? (
-              <EmptyState
-                title="No nearby devices yet"
-                hint={"Discovered devices will appear here automatically."}
-              />
-            ) : (
-              <ScrollFade className="devices-scroll">
-                <div className="device-list">
-                  {available.map((d) => (
-                    <AvailableRow
-                      key={d.fingerprint}
-                      device={d}
-                      onPair={handlePair}
-                    />
-                  ))}
-                </div>
-              </ScrollFade>
-            )}
+            {/* The list and the guidance cards scroll together, so a card that
+                grows (the share card with its code) is never cut off. */}
+            <ScrollFade className="nearby-scroll">
+              <div className="nearby-body">
+                {available.length === 0 ? (
+                  <EmptyState
+                    title="No nearby devices yet"
+                    hint={"Discovered devices will appear here automatically."}
+                  />
+                ) : (
+                  <div className="device-list">
+                    {available.map((d) => (
+                      <AvailableRow
+                        key={d.fingerprint}
+                        device={d}
+                        onPair={handlePair}
+                      />
+                    ))}
+                  </div>
+                )}
+                {guidance?.quietNetwork &&
+                  firewall &&
+                  firewall.platform === "linux" && (
+                    <button
+                      className="word-button"
+                      onClick={() => {
+                        setScreen("diagnostics");
+                        setHelpTopic("firewall");
+                      }}
+                    >
+                      Can’t be found? Check the firewall
+                    </button>
+                  )}
+                {/* Below the list, never instead of it: sharing a network is
+                    useful even when devices are already listed. */}
+                {guidance && (
+                  <NetworkGuidanceCards
+                    guidance={guidance}
+                    onAction={handleNetworkAction}
+                  />
+                )}
+                {guidance && (
+                  <P2pCard guidance={guidance} onAction={handleNetworkAction} />
+                )}
+              </div>
+            </ScrollFade>
           </section>
         </div>
       </ScrollFade>
@@ -1070,12 +1218,12 @@ function App() {
       : sendAsLink
         ? "Link"
         : sendContent.source === "written"
-        ? "Written text"
-        : sendContent.clipboard.kind === "image"
-          ? "Image"
-          : sendContent.clipboard.kind === "rich_text"
-            ? "Rich text"
-            : "Text";
+          ? "Written text"
+          : sendContent.clipboard.kind === "image"
+            ? "Image"
+            : sendContent.clipboard.kind === "rich_text"
+              ? "Rich text"
+              : "Text";
 
     return (
       <section
@@ -1419,19 +1567,21 @@ function App() {
                     </div>
                   </div>
 
-                  <button
-                    className="sync-send-button"
-                    onClick={sendReadyItems}
-                    disabled={
-                      sendingReadyItems ||
-                      connectedCount === 0 ||
-                      targetsUnavailable ||
-                      readyCount === 0
-                    }
-                  >
-                    <span>{sendingReadyItems ? "Preparing…" : "Send now"}</span>
-                    <Send size={15} className="sync-send-arrow" />
-                  </button>
+                  <div className="sync-send-action">
+                    <button
+                      className="sync-send-button"
+                      onClick={sendReadyItems}
+                      disabled={
+                        sendingReadyItems ||
+                        connectedCount === 0 ||
+                        targetsUnavailable ||
+                        readyCount === 0
+                      }
+                    >
+                      <Send size={15} className="sync-send-arrow" />
+                      <span>{sendingReadyItems ? "Preparing…" : "Send"}</span>
+                    </button>
+                  </div>
 
                   <div className="sync-summary-note">
                     Files are offered as downloadable content and remain
@@ -1447,36 +1597,52 @@ function App() {
   }
 
   function renderDiagnosticsScreen() {
-    const visibleLogs = visibleDiagnosticLogs(
-      diagnostics,
-      diagnosticsClearMarker,
-    );
-    const visibleLogText = visibleLogs.length
-      ? visibleLogs.join("\n")
-      : "No visible log entries. New events will appear here.";
+    if (helpTopic) {
+      return <HelpPanel topic={helpTopic} onBack={() => setHelpTopic(null)} />;
+    }
+    // What is wrong, in the user's terms, and the Help topic that explains it.
+    const problems: [string, HelpTopicId][] = [];
+    if (guidance?.wifiRadio === "off") {
+      problems.push(["Wi-Fi is off.", "no-network"]);
+    }
+    if (guidance?.noNetwork) {
+      problems.push(["Not connected to a local network.", "no-network"]);
+    }
+    if (guidance?.quietNetwork) {
+      problems.push(["No other Clipx device has been heard.", "discovery"]);
+    }
+    if (guidance?.lastError) problems.push([guidance.lastError, "discovery"]);
+    if (firewall?.configured === false) {
+      problems.push([
+        "Other devices may be unable to reach Clipx through the firewall.",
+        "firewall",
+      ]);
+    }
+    // Windows needs no card once set up; Linux and macOS are set up by hand.
+    const showFirewall =
+      !!firewall &&
+      firewall.platform !== "windows" &&
+      (firewall.platform === "linux"
+        ? firewall.manager !== null || !!guidance?.quietNetwork
+        : !!guidance?.quietNetwork);
+    const visibleLogs = shownRows();
 
     return (
       <section className="diagnostics-screen">
         <div className="diagnostics-heading">
           <div>
-            <h2>Help & diagnostics</h2>
+            <h2>Diagnostics</h2>
             <p>
-              Inspect recent core logs. Clear view hides entries here only;
-              saved log files are kept.
+              Watch what the core is doing. Clear empties this view; saved log
+              files are kept.
             </p>
           </div>
           <div className="diagnostics-actions">
             <button
-              className="diagnostics-action-button"
-              onClick={() => {
-                setDiagnosticsLoading(true);
-                void refreshDiagnostics();
-              }}
-              disabled={diagnosticsLoading}
-              title="Refresh recent logs"
-              aria-label="Refresh recent logs"
+              className="word-button"
+              onClick={() => setHelpTopic("discovery")}
             >
-              <RefreshCw size={16} aria-hidden="true" />
+              Help
             </button>
             <button
               className="diagnostics-action-button"
@@ -1506,6 +1672,15 @@ function App() {
             </button>
           </div>
         </div>
+        {problems.map(([text, topic]) => (
+          <div className="diagnostics-card" key={text}>
+            <strong>{text}</strong>
+            <button className="word-button" onClick={() => setHelpTopic(topic)}>
+              Learn more
+            </button>
+          </div>
+        ))}
+        {showFirewall && firewall && <FirewallCard guidance={firewall} />}
         <div className="diagnostics-summary">
           <div className="diagnostics-card">
             <span>Application version</span>
@@ -1528,17 +1703,31 @@ function App() {
         </div>
         <section className="diagnostics-log-panel">
           <div className="diagnostics-log-heading">
-            <h3>Recent logs</h3>
-            <span>Live · refreshes every 2 seconds</span>
+            <h3>{liveLogs.live ? "Live logs" : "Saved logs"}</h3>
+            {liveLogs.live ? (
+              <Select<LogLevel>
+                label="Log level"
+                value={logLevel}
+                options={[
+                  { value: "ERROR", label: "Errors" },
+                  { value: "WARN", label: "Warnings" },
+                  { value: "INFO", label: "Info" },
+                  { value: "DEBUG", label: "Debug" },
+                ]}
+                onChange={setLogLevel}
+              />
+            ) : (
+              <span>From the log file, core not reachable</span>
+            )}
           </div>
           {diagnosticsError && (
             <p className="diagnostics-error">{diagnosticsError}</p>
           )}
           <ScrollFade
             className="diagnostics-log-scroll"
-            autoScrollKey={visibleLogText}
+            autoScrollKey={visibleLogs.map(rowToLine).join("\n")}
           >
-            <pre className="diagnostics-log">{visibleLogText}</pre>
+            <LogLines rows={visibleLogs} />
           </ScrollFade>
         </section>
         <p className="diagnostics-privacy">
@@ -1610,8 +1799,18 @@ function App() {
             <button
               className="icon-button titlebar-icon"
               title="settings"
-              onClick={() => {
-                showToast("This feature is not implemented yet.");
+              onClick={(e) => {
+                const bar = e.currentTarget.closest<HTMLElement>(".title-bar");
+                const top = bar?.offsetHeight ?? 36;
+                document.documentElement.style.setProperty(
+                  "--titlebar-h",
+                  `${top}px`,
+                );
+                // The overlay starts below the title bar, so shift the origin.
+                const anchor = anchorOf(e.currentTarget);
+                setSettingsAnchor(anchor && { ...anchor, y: anchor.y - top });
+                void getThisDeviceIdentity();
+                setShowSettings(true);
               }}
             >
               <Settings size={15} />
@@ -1690,7 +1889,7 @@ function App() {
             <MonitorSmartphone size={15} />
           </button>
 
-          <button className="closing-button" onClick={() => appWindow.hide()}>
+          <button className="closing-button" onClick={() => appWindow.close()}>
             <X size={16} />
           </button>
         </div>
@@ -1705,6 +1904,17 @@ function App() {
               ? renderHistoryScreen()
               : renderDiagnosticsScreen()}
       </main>
+
+      {showSettings && (
+        <SettingsWindow
+          anchor={settingsAnchor}
+          port={ownIdentity.wsPort}
+          historyCount={history.length}
+          onClearHistory={handleClearAll}
+          onNetworkAction={handleNetworkAction}
+          onClose={() => setShowSettings(false)}
+        />
+      )}
 
       {showIdentity && (
         <DeviceIdentity

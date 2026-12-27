@@ -15,7 +15,15 @@ use tokio_tungstenite::tungstenite::Message as WsMessage;
 pub struct SessionInfo {
     pub peer_public_key: Option<[u8; 32]>,
     pub peer_name: Option<String>,
+    /// Connect-challenge nonce only — that handshake is unchanged by the
+    /// pairing rework and still uses a single plaintext nonce.
     pub nonce: Option<[u8; 32]>,
+    /// Pairing's commit-then-reveal fields (see PairChallenge/
+    /// PairChallengeAck/PairReveal). Captured opportunistically like
+    /// `nonce` above — nothing here is enforced or order-checked.
+    pub pair_commit: Option<[u8; 32]>,
+    pub pair_nonce_i: Option<[u8; 32]>,
+    pub pair_nonce_r: Option<[u8; 32]>,
 }
 
 pub struct ConnHandle {

@@ -1,11 +1,6 @@
 use super::*;
 use std::collections::VecDeque;
 
-/// Default number of 1 MiB chunks the sender keeps in flight before it waits
-/// for the receiver. Override at runtime with CLIPX_UPLOAD_WINDOW (1..=64);
-/// 1 behaves like the old stop-and-wait.
-const UPLOAD_WINDOW_CHUNKS: usize = 8;
-
 /// What one acknowledgement meant for an upload stream.
 enum UploadAck {
     /// Stale or duplicate; nothing changed.
@@ -83,6 +78,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
         let peer_name = self.peer_name(&device_id);
         let can_pause = self.peer_supports_transfer_control(&device_id);
 
+        let window = Self::upload_window(self.settings.get().upload_window);
         let done_tx = self.upload_done_tx.clone();
         let events_tx = self.events_tx.clone();
         let notification = self.notification.clone();
@@ -106,7 +102,6 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
                     .await
                     .map_err(|e| e.to_string())?;
 
-                let window = Self::upload_window();
                 // next_offset: next byte to read and send. confirmed: highest
                 // offset the receiver has acknowledged. inflight: chunks sent
                 // but not yet acknowledged, as (end offset, queued-at).
@@ -415,11 +410,12 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
         });
     }
 
-    fn upload_window() -> usize {
+    /// The environment variable stays as a developer override.
+    fn upload_window(setting: u32) -> usize {
         std::env::var("CLIPX_UPLOAD_WINDOW")
             .ok()
             .and_then(|v| v.trim().parse::<usize>().ok())
-            .unwrap_or(UPLOAD_WINDOW_CHUNKS)
+            .unwrap_or(setting as usize)
             .clamp(1, 64)
     }
 
@@ -511,6 +507,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
     }
 
     pub(super) fn cancel_local_transfer(&mut self, file_id: &str) {
+        self.cancel_queued(file_id);
         let keys: Vec<(String, String)> = self
             .upload_sessions
             .keys()

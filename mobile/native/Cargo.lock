@@ -154,6 +154,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "async-trait"
+version = "0.1.92"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "82f6aeea286b8eb4dd3431a1be1b59d290ace00f5bfd8e2a159bc2a05e2c1667"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.3",
+]
+
+[[package]]
 name = "autocfg"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -342,10 +353,11 @@ dependencies = [
 
 [[package]]
 name = "clipx-core"
-version = "0.1.11"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "arboard",
+ "async-trait",
  "directories",
  "ed25519-dalek",
  "futures-util",
@@ -376,6 +388,7 @@ dependencies = [
  "uuid",
  "widestring",
  "windows",
+ "windows-collections",
  "windows-sys 0.61.2",
  "x509-parser",
 ]
@@ -1700,12 +1713,13 @@ dependencies = [
 
 [[package]]
 name = "rust-mobile-ffi-bridge"
-version = "0.1.11"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "clipx-core",
  "log",
  "paranoid-android",
+ "serde_json",
  "thiserror",
  "tokio",
  "tracing",

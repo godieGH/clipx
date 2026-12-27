@@ -24,7 +24,9 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
         let Some(seen) = self.seen.get(device_id).cloned() else {
             return "device not found".to_string();
         };
-        let addr = SocketAddr::new(seen.addr, seen.ws_port as u16);
+        let Some(addr) = seen.dial_addr() else {
+            return "device not found".to_string();
+        };
 
         self.pair_sessions.insert(
             device_id.to_string(),
@@ -102,7 +104,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
 
         let seen = self.seen.get(&device_id);
         let addr = seen
-            .map(|d| SocketAddr::new(d.addr, d.ws_port as u16))
+            .and_then(|d| d.dial_addr())
             .unwrap_or_else(|| SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0));
         let device_type = seen
             .map(|d| d.device_type)
@@ -127,33 +129,90 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
         });
     }
 
-    pub(super) fn on_pair_challenge(
-        &mut self,
-        device_id: String,
-        c: proto::PeerPairChallenge,
-        notify_tx: &mpsc::UnboundedSender<NotifyResult>,
-    ) {
+    pub(super) fn on_pair_challenge(&mut self, device_id: String, c: proto::PeerPairChallenge) {
         let Some(sess) = self.pair_sessions.get_mut(&device_id) else {
             return;
         };
         if sess.role != Role::Responder || sess.stage != PairStage::AwaitingChallenge {
             return;
         }
-        let Ok(nonce_arr): Result<[u8; 32], _> = c.nonce.as_slice().try_into() else {
+        let Ok(commit): Result<[u8; 32], _> = c.commit.as_slice().try_into() else {
             self.abort_pair(
                 &device_id,
                 pairing::control::PROTOCOL_ERROR,
-                "malformed nonce",
+                "malformed commit",
             );
             return;
         };
-        let peer_pub = sess.peer_public_key.unwrap();
-        let own_pub = self.identity.public_key_bytes();
-        let code = PairSession::compute_code(&nonce_arr, &own_pub, &peer_pub);
-        let signature = self.identity.sign(&nonce_arr);
+
+        // Commit-then-reveal, responder's step: we only ever see a commit
+        // here, never the initiator's actual nonce — so there is nothing
+        // left for the peer to grind against once we pick nonce_r. We
+        // cannot compute or show a code yet; that waits for the reveal.
+        let nonce_r_vec = self.identity.random_nonce();
+        let nonce_r: [u8; 32] = nonce_r_vec
+            .as_slice()
+            .try_into()
+            .expect("nonce must be 32 bytes");
 
         let sess = self.pair_sessions.get_mut(&device_id).unwrap();
-        sess.nonce = Some(nonce_arr);
+        sess.commit = Some(commit);
+        sess.nonce_r = Some(nonce_r);
+        sess.stage = PairStage::AwaitingReveal;
+
+        self.send_peer(
+            &device_id,
+            Body::PairChallengeAck(proto::PeerPairChallengeAck {
+                nonce_r: nonce_r_vec,
+            }),
+        );
+    }
+
+    /// Commit-then-reveal, responder's final step: the initiator has now
+    /// revealed nonce_i. Check it actually matches the commit it sent
+    /// earlier — a mismatch means it tried to change its mind after
+    /// learning nonce_r, which is exactly what this scheme exists to catch.
+    /// Only then compute the code, sign, and ask the user to confirm.
+    pub(super) fn on_pair_reveal(
+        &mut self,
+        device_id: String,
+        r: proto::PeerPairReveal,
+        notify_tx: &mpsc::UnboundedSender<NotifyResult>,
+    ) {
+        let Some(sess) = self.pair_sessions.get_mut(&device_id) else {
+            return;
+        };
+        if sess.role != Role::Responder || sess.stage != PairStage::AwaitingReveal {
+            return;
+        }
+        let Ok(nonce_i): Result<[u8; 32], _> = r.nonce_i.as_slice().try_into() else {
+            self.abort_pair(
+                &device_id,
+                pairing::control::PROTOCOL_ERROR,
+                "malformed nonce_i",
+            );
+            return;
+        };
+        if PairSession::commit_to(&nonce_i) != sess.commit.unwrap() {
+            self.abort_pair(
+                &device_id,
+                pairing::control::COMMIT_MISMATCH,
+                "revealed nonce does not match the earlier commit",
+            );
+            return;
+        }
+
+        let nonce_r = sess.nonce_r.unwrap();
+        let peer_pub = sess.peer_public_key.unwrap();
+        let own_pub = self.identity.public_key_bytes();
+        let code = PairSession::compute_code(&nonce_i, &nonce_r, &own_pub, &peer_pub);
+        let mut signed = Vec::with_capacity(64);
+        signed.extend_from_slice(&nonce_i);
+        signed.extend_from_slice(&nonce_r);
+        let signature = self.identity.sign(&signed);
+
+        let sess = self.pair_sessions.get_mut(&device_id).unwrap();
+        sess.nonce_i = Some(nonce_i);
         sess.code = Some(code);
         sess.pending_signature = Some(signature);
         sess.stage = PairStage::AwaitingCodeConfirm;
@@ -196,7 +255,9 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
         &mut self,
         device_id: String,
         res: proto::PeerPairResponse,
-        notify_tx: &mpsc::UnboundedSender<NotifyResult>,
+        // ConfirmCode now waits for on_pair_challenge_ack (we don't have
+        // nonce_r yet to compute a code), so this stage doesn't notify.
+        _notify_tx: &mpsc::UnboundedSender<NotifyResult>,
     ) {
         let Some(sess) = self.pair_sessions.get_mut(&device_id) else {
             return;
@@ -228,32 +289,75 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
             );
             return;
         }
+        // Commit-then-reveal, step 1: pick nonce_i now but only publish a
+        // commitment to it. We cannot show (or even compute) a code yet —
+        // that needs the responder's nonce_r too — so this stage ends with
+        // a Challenge{commit}, not a ConfirmCode prompt. See pairing.rs.
         let nonce_vec = self.identity.random_nonce();
-        let nonce_arr: [u8; 32] = nonce_vec
+        let nonce_i: [u8; 32] = nonce_vec
             .as_slice()
             .try_into()
             .expect("nonce must be 32 bytes");
-
-        // Compute our own code and show it now, on our own nonce/key —
-        // don't wait for the challengeResponse to come back, The responder
-        // will land on this same value once it processes the Challenge.
-        let own_pub = self.identity.public_key_bytes();
-        let code = PairSession::compute_code(&nonce_arr, &own_pub, &pubkey);
+        let commit = PairSession::commit_to(&nonce_i);
 
         let sess = self.pair_sessions.get_mut(&device_id).unwrap();
         sess.peer_public_key = Some(pubkey);
         sess.peer_name = Some(res.name.clone());
-        sess.nonce = Some(nonce_arr);
-        sess.code = Some(code);
-        sess.stage = PairStage::AwaitingSignature;
+        sess.nonce_i = Some(nonce_i);
+        sess.stage = PairStage::AwaitingChallengeAck;
 
         self.send_peer(
             &device_id,
-            Body::PairChallenge(proto::PeerPairChallenge { nonce: nonce_vec }),
+            Body::PairChallenge(proto::PeerPairChallenge {
+                commit: commit.to_vec(),
+            }),
+        );
+    }
+
+    /// Commit-then-reveal, step 2 (initiator side): the responder's nonce_r
+    /// has arrived, so both halves of the code are now fixed — nothing we
+    /// reveal from here on can change it. Compute the code, show it to the
+    /// user, and reveal nonce_i so the responder can do the same.
+    pub(super) fn on_pair_challenge_ack(
+        &mut self,
+        device_id: String,
+        ack: proto::PeerPairChallengeAck,
+        notify_tx: &mpsc::UnboundedSender<NotifyResult>,
+    ) {
+        let Some(sess) = self.pair_sessions.get_mut(&device_id) else {
+            return;
+        };
+        if sess.role != Role::Initiator || sess.stage != PairStage::AwaitingChallengeAck {
+            return;
+        }
+        let Ok(nonce_r): Result<[u8; 32], _> = ack.nonce_r.as_slice().try_into() else {
+            self.abort_pair(
+                &device_id,
+                pairing::control::PROTOCOL_ERROR,
+                "malformed nonce_r",
+            );
+            return;
+        };
+
+        let nonce_i = sess.nonce_i.unwrap();
+        let peer_pub = sess.peer_public_key.unwrap();
+        let own_pub = self.identity.public_key_bytes();
+        let code = PairSession::compute_code(&nonce_i, &nonce_r, &own_pub, &peer_pub);
+
+        let sess = self.pair_sessions.get_mut(&device_id).unwrap();
+        sess.nonce_r = Some(nonce_r);
+        sess.code = Some(code);
+        sess.stage = PairStage::AwaitingSignature;
+        let peer_name = sess.peer_name.clone().unwrap_or_default();
+
+        self.send_peer(
+            &device_id,
+            Body::PairReveal(proto::PeerPairReveal {
+                nonce_i: nonce_i.to_vec(),
+            }),
         );
 
         let notify_engine = self.notification.clone();
-        let peer_name = res.name;
         let tx = notify_tx.clone();
         tokio::spawn(async move {
             let decision = notify_engine
@@ -318,8 +422,12 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
             .pending_signature
             .expect("finalize_initiator_pair called before signature arrived");
         let pubkey = sess.peer_public_key.unwrap();
-        let nonce = sess.nonce.unwrap();
-        if !identity::verify(&pubkey, &nonce, &sig) {
+        let nonce_i = sess.nonce_i.unwrap();
+        let nonce_r = sess.nonce_r.unwrap();
+        let mut signed = Vec::with_capacity(64);
+        signed.extend_from_slice(&nonce_i);
+        signed.extend_from_slice(&nonce_r);
+        if !identity::verify(&pubkey, &signed, &sig) {
             self.abort_pair(
                 device_id,
                 pairing::control::INVALID_SIGNATURE,

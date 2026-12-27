@@ -2,9 +2,9 @@ package com.godiegh.clipx
 
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.provider.Settings
 import androidx.core.content.edit
+import androidx.core.net.toUri
 
 object FloatingButtonPrefs {
     private const val PREFS = "clipx_floating_button"
@@ -26,7 +26,7 @@ object FloatingButtonPrefs {
     fun isActive(context: Context): Boolean = isEnabled(context) && canDrawOverlays(context)
 
     fun overlayPermissionIntent(context: Context): Intent =
-        Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
+        Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, "package:${context.packageName}".toUri())
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
     fun markPendingEnable(context: Context, pending: Boolean) {

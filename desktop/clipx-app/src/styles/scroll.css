@@ -59,7 +59,7 @@
 
 .scroll-fade-thumb:active {
   cursor: grabbing;
-  background: #396cd8; /* Accent color when dragging */
+  background: var(--accent); /* Accent color when dragging */
 }
 
 @media (prefers-color-scheme: dark) {
@@ -70,7 +70,7 @@
     background: rgba(255, 255, 255, 0.5);
   }
   .scroll-fade-thumb:active {
-    background: #396cd8;
+    background: var(--accent);
   }
 }
 

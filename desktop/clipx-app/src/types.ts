@@ -112,3 +112,48 @@ export const OWN_IDENTITY: OwnIdentity = {
 };
 
 export const COLLAPSE_THRESHOLD = 4;
+
+// ---- Network guidance (facts from the core's network controller) -----------
+// The core reports what it observed. How that looks on screen is up to the UI.
+
+export type GuidanceLinkKind = "ethernet" | "wifi" | "wifi_direct" | "other";
+
+export type NetworkGuidance = {
+  wifiRadio: "unknown" | "on" | "off" | "unavailable";
+  /** How turning Wi-Fi on went. */
+  wifiFlow: "idle" | "enabling" | "waiting" | "connected" | "notConnected";
+  /** No usable network for longer than the settle window. */
+  noNetwork: boolean;
+  /** Usable networks, but no Clipx device was heard on them. */
+  quietNetwork: boolean;
+  /** Joining another Wi-Fi network would replace the current connection. */
+  joinMayDisconnect: boolean;
+  links: { name: string; kind: GuidanceLinkKind }[];
+  canEnableWifi: boolean;
+  canStartGroup: boolean;
+  canStartHotspot: boolean;
+  /** The hotspot can be asked for the 5 GHz band right now. */
+  canChooseHotspotBand: boolean;
+  canJoinNetwork: boolean;
+  /** The action in progress, or "". */
+  busy: "" | NetworkActionName;
+  lastError: string;
+  /** Clipx shares a network of its own. */
+  groupExists: boolean;
+  /** Its join details, for as long as `groupExists`. */
+  hostedSsid: string;
+  hostedPassphrase: string;
+  canWifiDirectP2p: boolean;
+  /** A Wi-Fi Direct search is running. */
+  p2pActive: boolean;
+};
+
+export type NetworkActionName =
+  | "enable_wifi"
+  | "start_group"
+  | "start_hotspot"
+  | "stop_group"
+  | "join"
+  | "start_p2p"
+  | "stop_p2p"
+  | "disconnect_p2p";

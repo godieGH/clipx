@@ -13,6 +13,8 @@ use crate::device::pairing::{ConnectSession, ConnectStage, PairSession, PairStag
 use crate::device::{config, pairing};
 use crate::message::proto::Hello;
 use crate::message::proto::{self, clipboard_message, peer_message::Body};
+use crate::netio::discovery::DiscoveredPeer;
+use crate::netio::netlink::LinkEvent;
 use crate::netio::transport::{TransportCommand, TransportEvent};
 use crate::notification::{PairDecision, Prompt, platform::NotificationEngine as Engine};
 use crate::platform::CoreEvent;
@@ -49,6 +51,7 @@ mod connection;
 mod download;
 mod pair;
 mod resume;
+mod settings;
 #[cfg(test)]
 mod tests;
 mod transfer_control;
@@ -57,6 +60,9 @@ mod upload;
 
 fn device_command_name(command: &DeviceCommands) -> &'static str {
     match command {
+        DeviceCommands::GetSettings { .. } => "get_settings",
+        DeviceCommands::UpdateSettings { .. } => "update_settings",
+        DeviceCommands::RunAction { .. } => "run_action",
         DeviceCommands::GetSeen { .. } => "get_seen",
         DeviceCommands::Pair { .. } => "pair",
         DeviceCommands::Connect { .. } => "connect",
@@ -79,6 +85,8 @@ fn peer_message_name(body: &Body) -> &'static str {
         Body::PairRequest(_) => "pair_request",
         Body::PairResponse(_) => "pair_response",
         Body::PairChallenge(_) => "pair_challenge",
+        Body::PairChallengeAck(_) => "pair_challenge_ack",
+        Body::PairReveal(_) => "pair_reveal",
         Body::PairChallengeResponse(_) => "pair_challenge_response",
         Body::PairAck(_) => "pair_ack",
         Body::ConnectChallenge(_) => "connect_challenge",
@@ -104,8 +112,14 @@ const DOWNLOAD_STALL_TIMEOUT: Duration = Duration::from_secs(45);
 /// Number of times a stalled download re-asks the sender before reporting the
 /// transfer as interrupted.
 const DOWNLOAD_MAX_STALL_RETRIES: u8 = 3;
-const RESUME_STATE_TTL: Duration = Duration::from_secs(24 * 60 * 60);
+/// The offer's own expiry is checked too, so this only has to outlast any offer.
+const RESUME_STATE_TTL: Duration =
+    Duration::from_secs(crate::device::settings::MAX_FILE_OFFER_TTL_HOURS as u64 * 60 * 60);
 const STALE_INCOMING_CLEANUP_INTERVAL: Duration = Duration::from_secs(15 * 60);
+
+/// How long a peer gets to answer a ping on an existing connection before a new
+/// connect request from that same peer is allowed to replace it.
+const STALE_PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// Coordinates peer discovery, pairing, connection state, and file transfer flow.
 ///
@@ -150,6 +164,7 @@ pub struct DeviceManager<E: Engine> {
     next_upload_id: u64,
     resume_candidates: HashMap<String, ResumeState>,
     transport_connections: HashMap<String, String>,
+    stale_probes: HashMap<String, StaleProbe>,
     // Track each peer capabilities and effective versions tied to there device_id
     // We record and clean an entry when peer connect and disconnect to avoid bloats and stale versions
     // Why in Device manager and per connection cycle, typically we do not want to
@@ -157,6 +172,16 @@ pub struct DeviceManager<E: Engine> {
     // device trusted store and identity do not change unless one clear/erase them explicitly and
     // not just by app updates
     effective_versions: HashMap<String, (u32, Vec<i32>)>,
+    settings: SettingsStore,
+    download_queue: std::collections::VecDeque<settings::QueuedDownload>,
+}
+
+/// A connect request that arrived while an older connection to the same device
+/// is still registered; it waits here while the older one is probed.
+struct StaleProbe {
+    stale_connection_id: String,
+    /// (newer connection id, tls, its challenge)
+    waiting: (String, bool, proto::PeerConnectChallenge),
 }
 
 #[derive(Debug, Clone)]
@@ -288,12 +313,27 @@ pub struct PendingPairEntry {
     pub code: Option<String>,
 }
 
+use crate::device::settings::SettingsStore;
 /// Commands accepted by the device manager from the rest of the runtime.
 ///
 /// These inputs are intentionally narrow and message-oriented so the rest of the
 /// system can ask for identity, pairing state, and connection changes without
 /// needing direct access to internals.
+pub use settings::{ActionReply, SettingsReply};
+
 pub enum DeviceCommands {
+    GetSettings {
+        reply_to: tokio::sync::oneshot::Sender<SettingsReply>,
+    },
+    /// `patch_json` is an object of the settings to change.
+    UpdateSettings {
+        patch_json: String,
+        reply_to: tokio::sync::oneshot::Sender<Result<SettingsReply, String>>,
+    },
+    RunAction {
+        action: String,
+        reply_to: tokio::sync::oneshot::Sender<ActionReply>,
+    },
     GetSeen {
         mode: SeenMode,
         reply_to: oneshot::Sender<Vec<SeenDevice>>,
@@ -379,6 +419,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
             connect_sessions: HashMap::new(),
             connected: HashMap::new(),
             transport_connections: HashMap::new(),
+            stale_probes: HashMap::new(),
             incoming_files: HashMap::new(),
             incoming_files_dir,
             transport_tx,
@@ -396,6 +437,8 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
             next_upload_id: 0,
             resume_candidates: HashMap::new(),
             effective_versions: HashMap::new(),
+            settings: SettingsStore::in_memory(),
+            download_queue: Default::default(),
         }
     }
 
@@ -424,11 +467,12 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
     pub async fn run(
         mut self,
         mut shutdown_rx: watch::Receiver<bool>,
-        mut discovered_rx: mpsc::UnboundedReceiver<(proto::Announce, SocketAddr)>,
+        mut discovered_rx: mpsc::UnboundedReceiver<DiscoveredPeer>,
         mut device_rx: mpsc::UnboundedReceiver<DeviceCommands>,
         mut peer_event_rx: mpsc::UnboundedReceiver<TransportEvent>,
         mut clipboard_out_rx: mpsc::UnboundedReceiver<ClipboardOutbound>,
         clipboard_tx: mpsc::UnboundedSender<ClipboardCommand>,
+        mut link_events: broadcast::Receiver<LinkEvent>,
     ) {
         tracing::info!("device manager started");
         let mut prune_interval = tokio::time::interval(Duration::from_secs(10));
@@ -453,7 +497,10 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
                         break;
                     }
                 }
-                Some((announce, addr)) = discovered_rx.recv() => { self.handle_announce(announce, addr.ip()); }
+                Some(peer) = discovered_rx.recv() => { self.handle_discovered(peer); }
+                // A lagged or closed receiver is not an error here: stale paths
+                // are also pruned by age, so missing an event only delays cleanup.
+                Ok(event) = link_events.recv() => { self.handle_link_event(event); }
                _ = prune_interval.tick() => {
                     if self.seen.prune_stale(Duration::from_secs(10)) {
                         self.notify_devices_changed();
@@ -482,6 +529,8 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
                 }
                 _ = incoming_cleanup_interval.tick() => { self.cleanup_stale_incoming_files(); }
             }
+            // Any of the above may have freed a download slot.
+            self.pump_download_queue();
         }
         tracing::info!("device manager stopped");
     }

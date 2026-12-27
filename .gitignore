@@ -27,3 +27,8 @@ issues/config.local.toml
 __pycache__/
 
 *.log
+
+# local environment files (none are used today; keep any future ones out of git)
+.env
+.env.*
+!.env.example

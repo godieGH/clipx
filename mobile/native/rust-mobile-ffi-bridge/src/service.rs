@@ -6,9 +6,12 @@ use clipx_core::message::proto::{ConnectionState, DeviceType};
 use clipx_core::notification::platform::{PlatformNotificationEngine, PromptResult};
 use tokio::task::JoinHandle;
 
+use clipx_core::netio::netlink::mobile::{self as mobile_netlink, MobileLinkProvider};
+
 use crate::platform::{
-    ClipboardPlatform, ClipboardSinkAdapter, ClipxEventListener, NotificationAdapter,
-    NotificationPlatform, NotifierDecision,
+    ClipboardPlatform, ClipboardSinkAdapter, ClipxEventListener, NetworkGuidanceListener,
+    NetworkPlatform, NetworkPlatformAdapter, NotificationAdapter, NotificationPlatform,
+    NotifierDecision,
 };
 
 fn incoming_clipboard_decision_from_ffi(
@@ -65,6 +68,27 @@ pub struct MobilePairedDevice {
     pub send_kinds: u32,
 }
 
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct MobileSettings {
+    pub settings_json: String,
+    pub restart_required: bool,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct MobileActionResult {
+    pub ok: bool,
+    pub message: String,
+    pub restart_required: bool,
+    pub data_json: String,
+}
+
+fn mobile_settings(reply: clipx_core::device::manager::SettingsReply) -> MobileSettings {
+    MobileSettings {
+        settings_json: serde_json::to_string(&reply.settings).unwrap_or_default(),
+        restart_required: reply.restart_required,
+    }
+}
+
 /// Auto-send settings now in effect for a paired device.
 #[derive(uniffi::Record, Clone)]
 pub struct MobileSendPrefs {
@@ -111,6 +135,7 @@ fn device_type_name(value: DeviceType) -> String {
 }
 
 #[derive(uniffi::Error, Debug, thiserror::Error)]
+#[uniffi(flat_error)]
 pub enum BridgeError {
     #[error("{reason}")]
     Message { reason: String },
@@ -157,6 +182,12 @@ struct Inner {
         tokio::sync::mpsc::UnboundedSender<clipx_core::clipboard::manager::ClipboardCommand>,
     >,
     device_tx: Option<tokio::sync::mpsc::UnboundedSender<DeviceCommands>>,
+    /// The network provider registered for this run, so `stop` can detach
+    /// the host and unregister exactly this one.
+    network_provider: Option<Arc<MobileLinkProvider>>,
+    network_link_manager: Option<clipx_core::netio::netlink::NetworkLinkManager>,
+    /// The Controller of the current run, for network guidance.
+    controller: Option<clipx_core::controller::ControllerHandle>,
 }
 
 #[uniffi::export(async_runtime = "tokio")]
@@ -179,6 +210,8 @@ impl BridgeService {
         device_name: String,
         clipboard: Arc<dyn ClipboardPlatform>,
         notifier: Arc<dyn NotificationPlatform>,
+        network: Arc<dyn NetworkPlatform>,
+        guidance: Arc<dyn NetworkGuidanceListener>,
         event: Arc<dyn ClipxEventListener>,
     ) {
         let mut inner = self.inner.lock().await;
@@ -193,20 +226,39 @@ impl BridgeService {
         let notifier_adapter = NotificationAdapter(notifier);
         let notification_engine = PlatformNotificationEngine::new(Arc::new(notifier_adapter));
         let core_event_listener: Arc<dyn clipx_core::platform::CoreEventListener> =
-            Arc::new(crate::platform::ClipxEventAdapter(event));
+            Arc::new(crate::platform::ClipxEventAdapter(event, guidance));
 
-        let (tasks, shutdown_tx, clipboard_cmd_tx, device_tx, _core_events_tx) =
-            clipx_core::service::spawn_core_tasks(
-                clipboard_adapter,
-                notification_engine,
-                Some(core_event_listener),
-            )
-            .expect("failed to start the core");
+        // The host's network provider must be registered before the core
+        // starts: the core asks `default_provider` for it while starting.
+        // Creating the provider attaches the host, which starts its platform
+        // callbacks.
+        let network_provider = Arc::new(MobileLinkProvider::new(Arc::new(NetworkPlatformAdapter(
+            network,
+        ))));
+        mobile_netlink::register_provider(network_provider.clone());
+
+        let (
+            tasks,
+            shutdown_tx,
+            clipboard_cmd_tx,
+            device_tx,
+            _core_events_tx,
+            network_link_manager,
+            controller,
+        ) = clipx_core::service::spawn_core_tasks(
+            clipboard_adapter,
+            notification_engine,
+            Some(core_event_listener),
+        )
+        .expect("failed to start the core");
 
         inner.tasks = tasks;
         inner.shutdown_tx = Some(shutdown_tx);
         inner.clipboard_cmd_tx = Some(clipboard_cmd_tx);
         inner.device_tx = Some(device_tx);
+        inner.network_provider = Some(network_provider);
+        inner.network_link_manager = Some(network_link_manager);
+        inner.controller = Some(controller);
     }
 
     pub fn resolve_prompt(&self, prompt_id: String, result: NotifierDecision) {
@@ -781,6 +833,50 @@ impl BridgeService {
             .map_err(BridgeError::from)
     }
 
+    /// The core settings as JSON.
+    pub async fn get_settings(&self) -> Result<MobileSettings, BridgeError> {
+        let tx = self.device_sender().await?;
+        let (reply_to, reply) = tokio::sync::oneshot::channel();
+        tx.send(DeviceCommands::GetSettings { reply_to })
+            .map_err(|_| "core device manager is stopped".to_string())?;
+        let reply = reply
+            .await
+            .map_err(|_| "core device manager is stopped".to_string())?;
+        Ok(mobile_settings(reply))
+    }
+
+    /// Changes the settings named in the `patch_json` object.
+    pub async fn update_settings(&self, patch_json: String) -> Result<MobileSettings, BridgeError> {
+        let tx = self.device_sender().await?;
+        let (reply_to, reply) = tokio::sync::oneshot::channel();
+        tx.send(DeviceCommands::UpdateSettings {
+            patch_json,
+            reply_to,
+        })
+        .map_err(|_| "core device manager is stopped".to_string())?;
+        let reply = reply
+            .await
+            .map_err(|_| "core device manager is stopped".to_string())??;
+        Ok(mobile_settings(reply))
+    }
+
+    /// Runs a settings action. If `restart_required`, stop and start the service.
+    pub async fn run_action(&self, action: String) -> Result<MobileActionResult, BridgeError> {
+        let tx = self.device_sender().await?;
+        let (reply_to, reply) = tokio::sync::oneshot::channel();
+        tx.send(DeviceCommands::RunAction { action, reply_to })
+            .map_err(|_| "core device manager is stopped".to_string())?;
+        let reply = reply
+            .await
+            .map_err(|_| "core device manager is stopped".to_string())?;
+        Ok(MobileActionResult {
+            ok: reply.ok,
+            message: reply.message,
+            restart_required: reply.restart_required,
+            data_json: reply.data_json,
+        })
+    }
+
     pub async fn get_clipboard_history(
         &self,
         limit: u32,
@@ -877,13 +973,73 @@ impl BridgeService {
             .map_err(BridgeError::from)
     }
 
+    /// The network guidance the core has now, or `None` while it is not
+    /// running. Facts, not layout: see `clipx_core::controller`.
+    pub async fn network_guidance(&self) -> Option<crate::platform::MobileNetworkGuidance> {
+        let controller = self.inner.lock().await.controller.clone()?;
+        Some(crate::platform::guidance_to_ffi(controller.guidance()))
+    }
+
+    /// Asks the core to do something about the network for the user.
+    /// `action` is `enable_wifi`, `start_group`, `start_hotspot`,
+    /// `stop_group`, `join`, `start_p2p`,
+    /// `stop_p2p` or `disconnect_p2p`. Returns once the core accepted or refused it;
+    /// the outcome arrives as guidance.
+    pub async fn network_action(
+        &self,
+        action: String,
+        ssid: Option<String>,
+        passphrase: Option<String>,
+    ) -> Result<(), BridgeError> {
+        use clipx_core::controller::NetworkAction;
+        let controller = self
+            .inner
+            .lock()
+            .await
+            .controller
+            .clone()
+            .ok_or("Clipx core is not ready")?;
+        let action = match action.as_str() {
+            "enable_wifi" => NetworkAction::EnableWifi,
+            "start_group" => NetworkAction::StartGroup,
+            "start_hotspot" => NetworkAction::StartHotspot { prefer_5ghz: false },
+            "stop_group" => NetworkAction::StopGroup,
+            "start_p2p" => NetworkAction::StartP2p,
+            "stop_p2p" => NetworkAction::StopP2p,
+            "disconnect_p2p" => NetworkAction::DisconnectP2p,
+            "join" => NetworkAction::Join {
+                ssid: ssid.unwrap_or_default(),
+                passphrase: passphrase.unwrap_or_default(),
+            },
+            other => return Err(format!("Unknown network action: {other}").into()),
+        };
+        controller
+            .request_action(action)
+            .await
+            .map_err(BridgeError::from)
+    }
+
+    /// Tells the core whether the user can see the app.
+    pub async fn set_ui_visible(&self, visible: bool) {
+        let controller = self.inner.lock().await.controller.clone();
+        if let Some(controller) = controller {
+            controller.set_ui_visible(visible);
+        }
+    }
+
     pub async fn stop(&self) {
-        let (shutdown_tx, tasks) = {
+        let (shutdown_tx, tasks, network_provider) = {
             let mut inner = self.inner.lock().await;
             let shutdown_tx = inner.shutdown_tx.take();
             inner.clipboard_cmd_tx = None;
             inner.device_tx = None;
-            (shutdown_tx, std::mem::take(&mut inner.tasks))
+            inner.network_link_manager = None;
+            inner.controller = None;
+            (
+                shutdown_tx,
+                std::mem::take(&mut inner.tasks),
+                inner.network_provider.take(),
+            )
         };
 
         if let Some(tx) = shutdown_tx {
@@ -891,6 +1047,14 @@ impl BridgeService {
         }
         for task in tasks {
             let _ = task.await;
+        }
+
+        // Only after the tasks have finished: stopping the network manager
+        // undoes its activations through the host, which therefore has to
+        // stay attached until then.
+        if let Some(provider) = network_provider {
+            mobile_netlink::unregister_provider(&provider);
+            provider.detach();
         }
     }
 }

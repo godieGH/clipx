@@ -1,4 +1,6 @@
+mod app_settings;
 mod core_supervisor;
+mod firewall;
 mod nc_store;
 mod notification_center;
 
@@ -22,7 +24,11 @@ use tauri::{
 };
 #[cfg(windows)]
 use webview2_com::{
-    take_pwstr, ContextMenuRequestedEventHandler, Microsoft::Web::WebView2::Win32::ICoreWebView2_11,
+    take_pwstr, ContextMenuRequestedEventHandler,
+    Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2_11, COREWEBVIEW2_PERMISSION_KIND_CAMERA, COREWEBVIEW2_PERMISSION_STATE_ALLOW,
+    },
+    PermissionRequestedEventHandler,
 };
 #[cfg(windows)]
 use windows::core::Interface;
@@ -135,20 +141,52 @@ fn mime_from_name(name: &str) -> String {
     .to_string()
 }
 
+/// Grants the camera to the main window up front, the same way
+/// `enable_clipboard_access` does for the clipboard, so the QR scanner never
+/// shows a permission prompt. Only the camera is answered here: every other
+/// permission (microphone, location, ...) keeps WebView2's normal behaviour.
+#[cfg(windows)]
+fn allow_windows_camera(window: &tauri::WebviewWindow) -> tauri::Result<()> {
+    window.with_webview(|webview| unsafe {
+        let core = match webview.controller().CoreWebView2() {
+            Ok(value) => value,
+            Err(error) => {
+                eprintln!("Clipx: unable to access WebView2: {error}");
+                return;
+            }
+        };
+        let handler = PermissionRequestedEventHandler::create(Box::new(|_, args| {
+            let Some(args) = args else {
+                return Ok(());
+            };
+            let mut kind = Default::default();
+            args.PermissionKind(&mut kind)?;
+            if kind == COREWEBVIEW2_PERMISSION_KIND_CAMERA {
+                args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW)?;
+            }
+            Ok(())
+        }));
+        let mut token = 0i64;
+        if let Err(error) = core.add_PermissionRequested(&handler, &mut token) {
+            eprintln!("Clipx: unable to install WebView2 camera permission: {error}");
+        }
+    })
+}
+
 #[cfg(windows)]
 fn configure_windows_context_menu(window: &tauri::WebviewWindow) -> tauri::Result<()> {
     window.with_webview(|webview| unsafe {
         let core = match webview.controller().CoreWebView2() {
             Ok(value) => value,
             Err(error) => {
-                eprintln!("ClipX: unable to access WebView2: {error}");
+                eprintln!("Clipx: unable to access WebView2: {error}");
                 return;
             }
         };
         let core11: ICoreWebView2_11 = match core.cast() {
             Ok(value) => value,
             Err(error) => {
-                eprintln!("ClipX: WebView2 context-menu API unavailable: {error}");
+                eprintln!("Clipx: WebView2 context-menu API unavailable: {error}");
                 return;
             }
         };
@@ -176,9 +214,29 @@ fn configure_windows_context_menu(window: &tauri::WebviewWindow) -> tauri::Resul
         }));
         let mut token = 0i64;
         if let Err(error) = core11.add_ContextMenuRequested(&handler, &mut token) {
-            eprintln!("ClipX: unable to install WebView2 context-menu filter: {error}");
+            eprintln!("Clipx: unable to install WebView2 context-menu filter: {error}");
         }
     })
+}
+
+/// The tray's "Start with system" item, kept in step with the settings window.
+struct TrayAutostart(CheckMenuItem<tauri::Wry>);
+
+#[tauri::command]
+fn get_autostart(app: tauri::AppHandle) -> Result<bool, String> {
+    app.autolaunch().is_enabled().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_autostart(app: tauri::AppHandle, enabled: bool) -> Result<bool, String> {
+    let al = app.autolaunch();
+    let res = if enabled { al.enable() } else { al.disable() };
+    res.map_err(|e| e.to_string())?;
+    let now = al.is_enabled().map_err(|e| e.to_string())?;
+    if let Some(item) = app.try_state::<TrayAutostart>() {
+        let _ = item.0.set_checked(now);
+    }
+    Ok(now)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -188,11 +246,21 @@ pub fn run() {
     // Show the core's prompts (pairing, code confirmation, incoming files) in the
     // notification center window instead of the OS notification system. The
     // client re-attaches by itself on every reconnect.
-    client.enable_notification_center();
+    if app_settings::load().use_notification_center {
+        client.enable_notification_center();
+    }
     let events_rx = client.take_events();
     let ipc = Mutex::new(client);
 
-    if let Err(e) = tauri::async_runtime::block_on(supervisor.ensure_running(&ipc)) {
+    let started = tauri::async_runtime::block_on(async {
+        if app_settings::load().start_core {
+            supervisor.ensure_running(&ipc).await
+        } else {
+            supervisor.attach(&ipc).await;
+            Ok(())
+        }
+    });
+    if let Err(e) = started {
         #[cfg(windows)]
         error_dialog::show_core_error(&e);
         #[cfg(not(windows))]
@@ -240,6 +308,17 @@ pub fn run() {
     builder
         .manage(state)
         .setup(|app| {
+            let main_config = app
+                .config()
+                .app
+                .windows
+                .iter()
+                .find(|w| w.label == "main")
+                .expect("main window configuration missing");
+
+            tauri::WebviewWindowBuilder::from_config(app.handle(), main_config)?
+                .enable_clipboard_access()
+                .build()?;
             // Forward every push from the core onto the webview as a plain
             // Tauri event. The frontend swaps its setInterval polling for
             // `listen("devices-changed" | "clipboard-changed", ...)` and
@@ -271,6 +350,16 @@ pub fn run() {
                             Some(clipx::ipc_event::Event::FileTransfer(payload)) => {
                                 let _ = app_handle.emit("file-transfer", payload);
                             }
+                            // Payload-free, like devices-changed: the UI fetches the
+                            // guidance itself, so credentials never ride on an event.
+                            Some(clipx::ipc_event::Event::NetworkGuidanceChanged(_)) => {
+                                let _ = app_handle.emit("network-guidance-changed", ());
+                            }
+                            Some(clipx::ipc_event::Event::DiagnosticLog(payload)) => {
+                                if let Some(entry) = payload.entry {
+                                    let _ = app_handle.emit("diagnostic-log", entry);
+                                }
+                            }
                             // Includes event kinds this UI does not handle (yet), such as
                             // the notification-center prompts it has not attached for.
                             _ => continue,
@@ -282,6 +371,7 @@ pub fn run() {
             #[cfg(windows)]
             if let Some(main_window) = app.get_webview_window("main") {
                 configure_windows_context_menu(&main_window)?;
+                allow_windows_camera(&main_window)?;
             }
 
             let show_item = MenuItem::with_id(app, "show", "Open", true, None::<&str>)?;
@@ -326,6 +416,7 @@ pub fn run() {
             sup.attach_label(status_item.clone());
             sup.spawn_watchdog(app.handle().clone());
 
+            app.manage(TrayAutostart(autostart_item.clone()));
             let autostart_item_for_event = autostart_item.clone();
 
             tray::TrayIconBuilder::with_id(notification_center::TRAY_ID)
@@ -342,7 +433,7 @@ pub fn run() {
                     }
                     "notifications" => {
                         if let Err(error) = notification_center::show_center(app) {
-                            eprintln!("ClipX: could not show the notification center: {error}");
+                            eprintln!("Clipx: could not show the notification center: {error}");
                         }
                     }
                     "diagnostics" => {
@@ -354,7 +445,7 @@ pub fn run() {
                     }
                     "logs" => {
                         if let Err(error) = reveal_logs_folder() {
-                            eprintln!("ClipX: {error}");
+                            eprintln!("Clipx: {error}");
                         }
                     }
                     "core_restart" => {
@@ -379,7 +470,7 @@ pub fn run() {
                             al.enable()
                         };
                         if let Err(e) = res {
-                            eprintln!("ClipX: autostart toggle failed: {e}");
+                            eprintln!("Clipx: autostart toggle failed: {e}");
                         }
                         let _ =
                             autostart_item_for_event.set_checked(al.is_enabled().unwrap_or(false));
@@ -416,9 +507,13 @@ pub fn run() {
         })
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
+            firewall::get_firewall_guidance,
             get_this_device_identity,
             get_paired_devices,
             get_available_devices,
+            get_network_guidance,
+            network_action,
+            set_ui_visible,
             connect_device,
             disconnect_device,
             pair_device,
@@ -442,9 +537,22 @@ pub fn run() {
             copy_clipboard_entry,
             save_clipboard_image,
             reveal_file_location,
+            open_downloads_folder,
             get_diagnostic_snapshot,
+            diagnostics_subscribe,
+            diagnostics_unsubscribe,
+            diagnostics_clear,
             open_logs_folder,
             start_hidden,
+            get_autostart,
+            set_autostart,
+            app_settings::get_app_settings,
+            app_settings::set_app_settings,
+            set_use_notification_center,
+            core_settings,
+            core_run_action,
+            restart_core_for_settings,
+            notification_center::nc_set_keep_on_top,
             notification_center::open_notification_center,
             notification_center::nc_list,
             notification_center::nc_resolve,
@@ -462,8 +570,11 @@ pub fn run() {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
 
-                if let Err(error) = window.hide() {
-                    eprintln!("ClipX: failed to hide window on close request: {error}");
+                // Only the main window can quit the app.
+                if window.label() == "main" && !app_settings::load().close_to_tray {
+                    window.app_handle().exit(0);
+                } else if let Err(error) = window.hide() {
+                    eprintln!("Clipx: failed to hide window on close request: {error}");
                 }
             }
         })
@@ -491,6 +602,100 @@ pub fn run() {
                 }
             }
         });
+}
+
+/// Saves the choice and applies it at once. Off, the core uses the system's
+/// own notifications.
+#[tauri::command]
+async fn set_use_notification_center(
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<app_settings::AppSettings, String> {
+    let mut settings = app_settings::load();
+    settings.use_notification_center = enabled;
+    let settings = app_settings::set_app_settings(settings)?;
+    state
+        .ipc
+        .lock()
+        .await
+        .set_notification_center(enabled)
+        .await?;
+    Ok(settings)
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CoreSettings {
+    settings: serde_json::Value,
+    restart_required: bool,
+}
+
+/// Reads the core's settings, or changes the ones named in `patch`.
+#[tauri::command]
+async fn core_settings(
+    state: State<'_, AppState>,
+    patch: Option<serde_json::Value>,
+) -> Result<CoreSettings, String> {
+    let patch = patch.map(|p| p.to_string());
+    let (json, restart_required) = state.ipc.lock().await.settings(patch).await?;
+    Ok(CoreSettings {
+        settings: serde_json::from_str(&json).map_err(|e| e.to_string())?,
+        restart_required,
+    })
+}
+
+/// Runs a settings action. The core is restarted here when it asks for that.
+#[tauri::command]
+async fn core_run_action(
+    state: State<'_, AppState>,
+    action: String,
+) -> Result<serde_json::Value, String> {
+    let reply = state.ipc.lock().await.run_action(action).await?;
+    if !reply.ok {
+        return Err(reply.message);
+    }
+    if reply.restart_required {
+        state.supervisor.restart(&state.ipc).await?;
+    }
+    Ok(serde_json::json!({
+        "message": reply.message,
+        "data": serde_json::from_str::<serde_json::Value>(&reply.data_json).ok(),
+    }))
+}
+
+/// Applies settings that wait for a restart, such as the port.
+#[tauri::command]
+async fn restart_core_for_settings(state: State<'_, AppState>) -> Result<(), String> {
+    state.supervisor.restart(&state.ipc).await.map(|_| ())
+}
+
+/// Opens the folder received files are saved in. Mirrors the core's choice
+/// (platform.rs, `dirs_fallback`).
+#[tauri::command]
+fn open_downloads_folder() -> Result<(), String> {
+    use std::path::PathBuf;
+    let dir = std::env::var_os("XDG_DOWNLOAD_DIR")
+        .map(|v| PathBuf::from(v).join("Clipx"))
+        .or_else(|| {
+            std::env::var_os("USERPROFILE")
+                .or_else(|| std::env::var_os("HOME"))
+                .map(|v| PathBuf::from(v).join("Downloads").join("Clipx"))
+        })
+        .ok_or("Could not find the Downloads folder")?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Could not create the folder: {e}"))?;
+
+    #[cfg(windows)]
+    let opener = "explorer.exe";
+    #[cfg(target_os = "macos")]
+    let opener = "open";
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let opener = "xdg-open";
+
+    std::process::Command::new(opener)
+        .arg(&dir)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("Could not open the folder: {e}"))
 }
 
 #[tauri::command]
@@ -550,6 +755,39 @@ async fn get_available_devices(
     state: State<'_, AppState>,
 ) -> Result<Vec<types::AvailableDevice>, String> {
     state.ipc.lock().await.get_available_devices().await
+}
+
+#[tauri::command]
+async fn get_network_guidance(
+    state: State<'_, AppState>,
+) -> Result<types::NetworkGuidance, String> {
+    state.ipc.lock().await.get_network_guidance().await
+}
+
+/// `action` is `enable_wifi`, `start_group`, `start_hotspot`, `stop_group` or
+/// `join`. Returns once the core accepted or refused it; the outcome arrives
+/// as guidance. `five_ghz` only matters for `start_hotspot`.
+#[tauri::command]
+async fn network_action(
+    state: State<'_, AppState>,
+    action: String,
+    ssid: Option<String>,
+    passphrase: Option<String>,
+    five_ghz: Option<bool>,
+) -> Result<(), String> {
+    state
+        .ipc
+        .lock()
+        .await
+        .network_action(action, ssid, passphrase, five_ghz.unwrap_or(false))
+        .await
+}
+
+/// Tells the core whether the user can see the window, so it stays quiet when
+/// nobody is looking.
+#[tauri::command]
+async fn set_ui_visible(state: State<'_, AppState>, visible: bool) -> Result<(), String> {
+    state.ipc.lock().await.set_ui_visible(visible).await
 }
 
 #[tauri::command]
@@ -845,6 +1083,67 @@ fn get_diagnostic_snapshot(state: State<'_, AppState>) -> DiagnosticSnapshot {
     }
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LogFeed {
+    session_id: u64,
+    entries: Vec<clipx::LogEntry>,
+}
+
+/// Sends a diagnostics request. Never starts the core: the screen falls back to
+/// the log file when it is down.
+async fn diagnostics_request(
+    state: &State<'_, AppState>,
+    request: clipx::ipc_request::Request,
+) -> Result<Option<clipx::ipc_response::Response>, String> {
+    let request = clipx::IpcRequest {
+        request: Some(request),
+    };
+    let response = state.ipc.lock().await.send(request).await;
+    response.map(|r| r.response).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn diagnostics_subscribe(
+    state: State<'_, AppState>,
+    session_id: u64,
+    after_seq: u64,
+) -> Result<LogFeed, String> {
+    let request =
+        clipx::ipc_request::Request::DiagnosticsSubscribe(clipx::DiagnosticsSubscribeRequest {
+            session_id,
+            after_seq,
+            stop: false,
+        });
+    match diagnostics_request(&state, request).await? {
+        Some(clipx::ipc_response::Response::DiagnosticsSubscribe(r)) => Ok(LogFeed {
+            session_id: r.session_id,
+            entries: r.entries,
+        }),
+        _ => Err("Unexpected diagnostics response".into()),
+    }
+}
+
+#[tauri::command]
+async fn diagnostics_unsubscribe(state: State<'_, AppState>) -> Result<(), String> {
+    let request =
+        clipx::ipc_request::Request::DiagnosticsSubscribe(clipx::DiagnosticsSubscribeRequest {
+            session_id: 0,
+            after_seq: 0,
+            stop: true,
+        });
+    diagnostics_request(&state, request).await.map(|_| ())
+}
+
+#[tauri::command]
+async fn diagnostics_clear(state: State<'_, AppState>) -> Result<u64, String> {
+    let request = clipx::ipc_request::Request::DiagnosticsClear(clipx::DiagnosticsClearRequest {});
+    match diagnostics_request(&state, request).await? {
+        Some(clipx::ipc_response::Response::DiagnosticsClear(r)) => Ok(r.last_seq),
+        _ => Err("Unexpected diagnostics response".into()),
+    }
+}
+
 #[tauri::command]
 fn open_logs_folder() -> Result<String, String> {
     reveal_logs_folder()
@@ -897,5 +1196,6 @@ fn dbus_name_has_owner(name: &str) -> bool {
 /// A manual launch, or a login launch without a tray, shows the window.
 #[tauri::command]
 fn start_hidden() -> bool {
-    std::env::args().any(|a| a == "--autostart") && tray_available()
+    let login_launch = std::env::args().any(|a| a == "--autostart");
+    (login_launch || app_settings::load().start_minimized) && tray_available()
 }

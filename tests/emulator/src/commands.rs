@@ -41,7 +41,15 @@ fn describe(m: &proto::PeerMessage) -> String {
             r.name,
             hex::encode(&r.public_key)
         ),
-        Some(Body::PairChallenge(c)) => format!("PairChallenge{{nonce={}}}", hex::encode(&c.nonce)),
+        Some(Body::PairChallenge(c)) => {
+            format!("PairChallenge{{commit={}}}", hex::encode(&c.commit))
+        }
+        Some(Body::PairChallengeAck(a)) => {
+            format!("PairChallengeAck{{nonce_r={}}}", hex::encode(&a.nonce_r))
+        }
+        Some(Body::PairReveal(r)) => {
+            format!("PairReveal{{nonce_i={}}}", hex::encode(&r.nonce_i))
+        }
         Some(Body::PairChallengeResponse(r)) => {
             format!("PairChallengeResponse{{sig={}}}", hex::encode(&r.signature))
         }
@@ -195,13 +203,22 @@ async fn dispatch(state: &Arc<AppState>, line: &str) {
             for (label, handle) in conns.iter() {
                 let sess = handle.session.lock().await;
                 println!(
-                    "{label} -> {} | peer_name={:?} peer_key={} nonce={}",
+                    "{label} -> {} | peer_name={:?} peer_key={} connect_nonce={} pair_commit={} pair_nonce_i={} pair_nonce_r={}",
                     handle.addr,
                     sess.peer_name,
                     sess.peer_public_key
                         .map(hex::encode)
                         .unwrap_or_else(|| "-".into()),
                     sess.nonce.map(hex::encode).unwrap_or_else(|| "-".into()),
+                    sess.pair_commit
+                        .map(hex::encode)
+                        .unwrap_or_else(|| "-".into()),
+                    sess.pair_nonce_i
+                        .map(hex::encode)
+                        .unwrap_or_else(|| "-".into()),
+                    sess.pair_nonce_r
+                        .map(hex::encode)
+                        .unwrap_or_else(|| "-".into()),
                 );
             }
         }
@@ -258,31 +275,91 @@ async fn dispatch(state: &Arc<AppState>, line: &str) {
             report(netio::send_body(state, label, body).await);
         }
 
+        // Commit-then-reveal, step 1 (play the initiator): pick nonce_i,
+        // keep it, send only its commit. "pair-reveal" sends the actual
+        // nonce_i later, off this same stored value.
         ["send", label, "pair-challenge"] => {
-            let nonce = state.identity.random_nonce();
-            if let Ok(arr) = <[u8; 32]>::try_from(nonce.as_slice())
-                && let Some(h) = state.conns.lock().await.get(*label)
-            {
-                h.session.lock().await.nonce = Some(arr);
+            let nonce_vec = state.identity.random_nonce();
+            let Ok(nonce_i) = <[u8; 32]>::try_from(nonce_vec.as_slice()) else {
+                println!("identity.random_nonce() returned the wrong length — bug");
+                return;
+            };
+            let commit = PairSession::commit_to(&nonce_i);
+            if let Some(h) = state.conns.lock().await.get(*label) {
+                h.session.lock().await.pair_nonce_i = Some(nonce_i);
             }
             report(
                 netio::send_body(
                     state,
                     label,
-                    Body::PairChallenge(proto::PeerPairChallenge { nonce }),
+                    Body::PairChallenge(proto::PeerPairChallenge {
+                        commit: commit.to_vec(),
+                    }),
                 )
                 .await,
             );
         }
 
-        ["send", label, "pair-challenge-response"] => {
-            let Some(nonce) = session_nonce(state, label).await else {
+        // Commit-then-reveal, step 2 (play the responder): answer a
+        // received commit with our own fresh nonce_r, plaintext.
+        ["send", label, "pair-challenge-ack"] => {
+            let nonce_r_vec = state.identity.random_nonce();
+            let Ok(nonce_r) = <[u8; 32]>::try_from(nonce_r_vec.as_slice()) else {
+                println!("identity.random_nonce() returned the wrong length — bug");
+                return;
+            };
+            if let Some(h) = state.conns.lock().await.get(*label) {
+                h.session.lock().await.pair_nonce_r = Some(nonce_r);
+            }
+            report(
+                netio::send_body(
+                    state,
+                    label,
+                    Body::PairChallengeAck(proto::PeerPairChallengeAck {
+                        nonce_r: nonce_r_vec,
+                    }),
+                )
+                .await,
+            );
+        }
+
+        // Commit-then-reveal, step 3 (play the initiator): reveal the
+        // nonce_i this tool itself committed to with an earlier
+        // "pair-challenge" on this connection.
+        ["send", label, "pair-reveal"] => {
+            let Some(nonce_i) = session_pair_nonce_i(state, label).await else {
                 println!(
-                    "no nonce captured on {label} yet — receive a PairChallenge first, or send one manually"
+                    "no nonce_i captured on {label} yet — send 'pair-challenge' on this connection first (reveal only makes sense for a commit you made yourself)"
                 );
                 return;
             };
-            let sig = state.identity.sign(&nonce);
+            report(
+                netio::send_body(
+                    state,
+                    label,
+                    Body::PairReveal(proto::PeerPairReveal {
+                        nonce_i: nonce_i.to_vec(),
+                    }),
+                )
+                .await,
+            );
+        }
+
+        // Commit-then-reveal, step 4 (play the responder): sign over both
+        // nonces once a reveal has arrived. Needs pair_nonce_r (ours, from
+        // an earlier "pair-challenge-ack") and pair_nonce_i (the peer's,
+        // auto-captured from their PairReveal) both present.
+        ["send", label, "pair-challenge-response"] => {
+            let Some((nonce_i, nonce_r)) = session_pair_nonces(state, label).await else {
+                println!(
+                    "need both pair_nonce_i and pair_nonce_r captured on {label} — check 'conns' to see what's missing (reveal from the peer fills nonce_i, your own 'pair-challenge-ack' fills nonce_r)"
+                );
+                return;
+            };
+            let mut signed = Vec::with_capacity(64);
+            signed.extend_from_slice(&nonce_i);
+            signed.extend_from_slice(&nonce_r);
+            let sig = state.identity.sign(&signed);
             report(
                 netio::send_body(
                     state,
@@ -457,6 +534,19 @@ async fn session_nonce(state: &Arc<AppState>, label: &str) -> Option<[u8; 32]> {
     handle.session.lock().await.nonce
 }
 
+async fn session_pair_nonce_i(state: &Arc<AppState>, label: &str) -> Option<[u8; 32]> {
+    let conns = state.conns.lock().await;
+    let handle = conns.get(label)?;
+    handle.session.lock().await.pair_nonce_i
+}
+
+async fn session_pair_nonces(state: &Arc<AppState>, label: &str) -> Option<([u8; 32], [u8; 32])> {
+    let conns = state.conns.lock().await;
+    let handle = conns.get(label)?;
+    let sess = handle.session.lock().await;
+    Some((sess.pair_nonce_i?, sess.pair_nonce_r?))
+}
+
 async fn send_pair_request(state: &Arc<AppState>, label: &str, name: Option<String>) {
     let own_pub = state.identity.public_key_bytes();
     let own_fp = state.identity.get_this_device_fingerprint();
@@ -615,13 +705,50 @@ async fn pair_auto(state: &Arc<AppState>, bus: &broadcast::Sender<Event>, label:
         hex::encode(peer_pub)
     );
 
-    println!("[pair-auto:{label}] stage 2: sending PairChallenge");
-    let nonce = state.identity.random_nonce();
-    let nonce_arr: [u8; 32] = nonce.as_slice().try_into().unwrap();
+    println!("[pair-auto:{label}] stage 2: committing to nonce_i, sending PairChallenge");
+    let nonce_i_vec = state.identity.random_nonce();
+    let nonce_i: [u8; 32] = nonce_i_vec.as_slice().try_into().unwrap();
+    let commit = PairSession::commit_to(&nonce_i);
     if netio::send_body(
         state,
         &label,
-        Body::PairChallenge(proto::PeerPairChallenge { nonce }),
+        Body::PairChallenge(proto::PeerPairChallenge {
+            commit: commit.to_vec(),
+        }),
+    )
+    .await
+    .is_err()
+    {
+        println!("[pair-auto:{label}] send failed, aborting");
+        return;
+    }
+
+    let Some(ack) = wait_for(bus, &label, Duration::from_secs(30), |m| {
+        matches!(m.body, Some(Body::PairChallengeAck(_)))
+    })
+    .await
+    else {
+        println!("[pair-auto:{label}] timed out waiting for PairChallengeAck");
+        return;
+    };
+    let Some(Body::PairChallengeAck(ack)) = ack.body else {
+        unreachable!()
+    };
+    let Ok(nonce_r): Result<[u8; 32], _> = ack.nonce_r.as_slice().try_into() else {
+        println!("[pair-auto:{label}] peer sent a malformed nonce_r, aborting");
+        return;
+    };
+
+    let code = PairSession::compute_code(&nonce_i, &nonce_r, &own_pub, &peer_pub);
+    println!(
+        "[pair-auto:{label}] stage 3: both nonces fixed, revealing nonce_i. (the code a real UI would show here: {code:06})"
+    );
+    if netio::send_body(
+        state,
+        &label,
+        Body::PairReveal(proto::PeerPairReveal {
+            nonce_i: nonce_i_vec,
+        }),
     )
     .await
     .is_err()
@@ -644,14 +771,14 @@ async fn pair_auto(state: &Arc<AppState>, bus: &broadcast::Sender<Event>, label:
         unreachable!()
     };
 
-    if !identity::verify(&peer_pub, &nonce_arr, &cr.signature) {
+    let mut signed = Vec::with_capacity(64);
+    signed.extend_from_slice(&nonce_i);
+    signed.extend_from_slice(&nonce_r);
+    if !identity::verify(&peer_pub, &signed, &cr.signature) {
         println!("[pair-auto:{label}] signature INVALID — NOT sending Ack, aborting");
         return;
     }
-    let code = PairSession::compute_code(&nonce_arr, &own_pub, &peer_pub);
-    println!(
-        "[pair-auto:{label}] signature verified. (the code a real UI would show here: {code:06})"
-    );
+    println!("[pair-auto:{label}] signature verified.");
     let _ = netio::send_body(state, &label, Body::PairAck(proto::PairAck {})).await;
     println!("[pair-auto:{label}] sent PairAck — pairing flow complete from this side");
 }
@@ -736,13 +863,58 @@ async fn respond_to_pair(
     let Some(Body::PairChallenge(c)) = ch.body else {
         unreachable!()
     };
-    let Ok(nonce_arr): Result<[u8; 32], _> = c.nonce.as_slice().try_into() else {
+    let Ok(commit): Result<[u8; 32], _> = c.commit.as_slice().try_into() else {
+        println!("[auto-respond:{label}] malformed commit, ignoring");
         return;
     };
-    let sig = state.identity.sign(&nonce_arr);
-    let code = PairSession::compute_code(&nonce_arr, &own_pub, &peer_pub);
+
+    let nonce_r_vec = state.identity.random_nonce();
+    let nonce_r: [u8; 32] = nonce_r_vec.as_slice().try_into().unwrap();
+    println!("[auto-respond:{label}] sending PairChallengeAck, waiting for reveal");
+    if netio::send_body(
+        &state,
+        &label,
+        Body::PairChallengeAck(proto::PeerPairChallengeAck {
+            nonce_r: nonce_r_vec,
+        }),
+    )
+    .await
+    .is_err()
+    {
+        return;
+    }
+
+    let Some(rv) = wait_for(&bus, &label, Duration::from_secs(60), |m| {
+        matches!(m.body, Some(Body::PairReveal(_)))
+    })
+    .await
+    else {
+        println!(
+            "[auto-respond:{label}] timed out waiting for PairReveal (peer may be waiting on its own local user's approval popup)"
+        );
+        return;
+    };
+    let Some(Body::PairReveal(rv)) = rv.body else {
+        unreachable!()
+    };
+    let Ok(nonce_i): Result<[u8; 32], _> = rv.nonce_i.as_slice().try_into() else {
+        println!("[auto-respond:{label}] malformed nonce_i, ignoring");
+        return;
+    };
+    if PairSession::commit_to(&nonce_i) != commit {
+        println!(
+            "[auto-respond:{label}] revealed nonce_i does NOT match the earlier commit — NOT signing, aborting"
+        );
+        return;
+    }
+
+    let code = PairSession::compute_code(&nonce_i, &nonce_r, &own_pub, &peer_pub);
+    let mut signed = Vec::with_capacity(64);
+    signed.extend_from_slice(&nonce_i);
+    signed.extend_from_slice(&nonce_r);
+    let sig = state.identity.sign(&signed);
     println!(
-        "[auto-respond:{label}] signing challenge (the code a real UI would show here: {code:06})"
+        "[auto-respond:{label}] commit checks out, signing. (the code a real UI would show here: {code:06})"
     );
     if netio::send_body(
         &state,
@@ -790,8 +962,10 @@ transport (TCP+WS)
 raw staged sends — test any single stage in isolation, in any order
   send <label> pair-request [name]
   send <label> pair-response
-  send <label> pair-challenge                    (stage 2 / "challenge stage")
-  send <label> pair-challenge-response
+  send <label> pair-challenge                    (stage 2: commit to a fresh nonce_i)
+  send <label> pair-challenge-ack                (stage 3: answer a commit with our nonce_r)
+  send <label> pair-reveal                       (stage 4: reveal the nonce_i we committed to)
+  send <label> pair-challenge-response           (stage 5: sign nonce_i||nonce_r, once both captured)
   send <label> pair-ack
   send <label> connect-challenge
   send <label> connect-challenge-response

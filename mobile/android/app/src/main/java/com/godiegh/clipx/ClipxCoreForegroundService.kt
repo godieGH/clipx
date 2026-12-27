@@ -7,10 +7,13 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.os.Build
-import android.os.Process
 import android.os.IBinder
+import android.os.Process
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import androidx.core.content.edit
+import androidx.core.net.toUri
 import com.godiegh.clipx.ffi.BridgeService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -18,8 +21,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import androidx.core.content.ContextCompat
-import androidx.core.content.edit
 
 class ClipxCoreForegroundService : Service() {
     companion object {
@@ -57,9 +58,9 @@ class ClipxCoreForegroundService : Service() {
         ): Intent =
             Intent(context, ClipxCoreForegroundService::class.java).apply {
                 this.action = action
-                data = android.net.Uri.parse(
-                    "clipx-transfer://${android.net.Uri.encode(deviceId)}/${android.net.Uri.encode(fileId)}/$action"
-                )
+                data = "clipx-transfer://${android.net.Uri.encode(deviceId)}/${
+                    android.net.Uri.encode(fileId)
+                }/$action".toUri()
                 putExtra(EXTRA_FILE_ID, fileId)
                 putExtra(EXTRA_DEVICE_ID, deviceId)
                 putExtra(EXTRA_DIRECTION, direction)
@@ -80,7 +81,7 @@ class ClipxCoreForegroundService : Service() {
         ): Boolean =
             context.getSharedPreferences(
                 CORE_PREFS,
-                android.content.Context.MODE_PRIVATE,
+                MODE_PRIVATE,
             ).getBoolean(
                 KEY_BACKGROUND_SYNC_ENABLED,
                 true,
@@ -92,7 +93,7 @@ class ClipxCoreForegroundService : Service() {
         ) {
             context.getSharedPreferences(
                 CORE_PREFS,
-                android.content.Context.MODE_PRIVATE,
+                MODE_PRIVATE,
             )
                 .edit {
                     putBoolean(
@@ -218,7 +219,8 @@ class ClipxCoreForegroundService : Service() {
             if (
                 !isBackgroundSyncEnabled(context) &&
                 !FloatingButtonPrefs.isActive(context) &&
-                !app.isActivityVisible
+                !app.isActivityVisible &&
+                !app.isCoreHeld
             ) {
                 app.setBridgeService(null)
 
@@ -231,15 +233,16 @@ class ClipxCoreForegroundService : Service() {
             }
         }
     }
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private lateinit var bridgeService: BridgeService
     private lateinit var clipboardPlatform: AndroidClipboardPlatform
     private lateinit var notificationPlatform: AndroidNotificationPlatform
+    private lateinit var networkPlatform: AndroidNetworkPlatform
     private lateinit var eventListener: AndroidCoreEventListener
     private var listening = false
     private var coreStarted = false
     private var cleanedUp = false
-    private var wifiDirect: WifiDirectLink? = null
 
     private var floatingButton: FloatingClipButtonController? = null
 
@@ -250,7 +253,11 @@ class ClipxCoreForegroundService : Service() {
         }
         if (FloatingButtonPrefs.isActive(this)) {
             val controller = floatingButton
-                ?: FloatingClipButtonController(this, clipboardPlatform, scope).also { floatingButton = it }
+                ?: FloatingClipButtonController(
+                    this,
+                    clipboardPlatform,
+                    scope
+                ).also { floatingButton = it }
             controller.show()
         } else {
             floatingButton?.hide()
@@ -271,8 +278,10 @@ class ClipxCoreForegroundService : Service() {
         bridgeService = BridgeService()
         clipboardPlatform = AndroidClipboardPlatform(this, bridgeService)
         notificationPlatform = AndroidNotificationPlatform(this, bridgeService)
+        networkPlatform = AndroidNetworkPlatform(this)
         eventListener = AndroidCoreEventListener(application as ClipxApplication)
-        (application as ClipxApplication).onActiveClipboardCheck = { clipboardPlatform.checkClipboardNow() }
+        (application as ClipxApplication).onActiveClipboardCheck =
+            { clipboardPlatform.checkClipboardNow() }
         (application as ClipxApplication).floatingButtonSync = {
             android.os.Handler(android.os.Looper.getMainLooper()).post { syncFloatingButton() }
         }
@@ -292,18 +301,29 @@ class ClipxCoreForegroundService : Service() {
             // transfer to act on, so that case just falls through to startup.
             // Act on this one transfer (device + file); an offer may be going to
             // several devices at once.
-            val transferDeviceId = intent?.getStringExtra(EXTRA_DEVICE_ID)?.takeIf { it.isNotBlank() }
-            val sending = intent?.getStringExtra(EXTRA_DIRECTION) == "send"
+            val transferDeviceId =
+                intent.getStringExtra(EXTRA_DEVICE_ID)?.takeIf { it.isNotBlank() }
+            val sending = intent.getStringExtra(EXTRA_DIRECTION) == "send"
             scope.launch {
                 runCatching {
-                    when (intent?.action) {
-                        ACTION_TRANSFER_PAUSE -> bridgeService.pauseTransfer(transferFileId, transferDeviceId)
-                        ACTION_TRANSFER_CANCEL -> bridgeService.cancelTransfer(transferFileId, transferDeviceId)
+                    when (intent.action) {
+                        ACTION_TRANSFER_PAUSE -> bridgeService.pauseTransfer(
+                            transferFileId,
+                            transferDeviceId
+                        )
+
+                        ACTION_TRANSFER_CANCEL -> bridgeService.cancelTransfer(
+                            transferFileId,
+                            transferDeviceId
+                        )
                         // A paused upload asks the receiver to continue. A
                         // paused or interrupted download is a normal download
                         // request: the core continues from the kept partial data.
                         else ->
-                            if (sending) bridgeService.resumeTransfer(transferFileId, transferDeviceId)
+                            if (sending) bridgeService.resumeTransfer(
+                                transferFileId,
+                                transferDeviceId
+                            )
                             else bridgeService.downloadClipboardFile(transferFileId)
                     }
                 }
@@ -318,8 +338,6 @@ class ClipxCoreForegroundService : Service() {
         syncFloatingButton()
 
         if (coreStarted) {
-            // Re-entry (e.g. after Wi-Fi Direct permission was just granted).
-            wifiDirect?.start()
             return START_STICKY
         }
         coreStarted = true
@@ -330,6 +348,8 @@ class ClipxCoreForegroundService : Service() {
                 deviceName = resolveDeviceName(),
                 clipboard = clipboardPlatform,
                 notifier = notificationPlatform,
+                network = networkPlatform,
+                guidance = AndroidNetworkGuidanceListener(),
                 event = eventListener,
             )
             // Only now are the Rust command channels actually wired. If the
@@ -338,17 +358,8 @@ class ClipxCoreForegroundService : Service() {
             // ready so that clipboard changes made in another app are not lost.
             val app = application as ClipxApplication
             app.setBridgeService(bridgeService)
-            runCatching { bridgeService.getIdentity() }.onSuccess { id ->
-                wifiDirect = WifiDirectLink(
-                    applicationContext, id.fingerprint, id.name, id.wsPort.toInt(),
-                    hasPeers = {
-                        runCatching {
-                            bridgeService.getAvailableDevices().isNotEmpty() ||
-                                bridgeService.getPairedDevices().any { it.connection != "unavailable" }
-                        }.getOrDefault(true)
-                    },
-                ).also { it.start() }
-            }
+            runCatching { bridgeService.getIdentity() }
+                .onSuccess { networkPlatform.p2pFingerprint = it.fingerprint }
             if (app.isActivityVisible && AndroidClipboardPlatform.isAutoSyncOnResumeEnabled(this@ClipxCoreForegroundService)) {
                 clipboardPlatform.checkClipboardNow()
             }
@@ -358,10 +369,18 @@ class ClipxCoreForegroundService : Service() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        // intentionally not stopping — core keeps running after the task
-        // is swiped; user stops it
+        // Keep the core running when the app is removed from Recents.
+        // The core is stopped explicitly by the user, unless overridden by user settings.
         // stopCoreAndSelf()
         super.onTaskRemoved(rootIntent)
+
+        // Clear any active holds when the user leaves the held screen and returns
+        // to the Android Home screen without resuming the app.
+        // This indicates that the user has left the session, so there is no need
+        // to wait for the hold timeout.
+        (application as ClipxApplication).clearHolds()
+        // does nothing while background sync is on
+        stopIfNotNeeded(this)
     }
 
     override fun onDestroy() {
@@ -382,8 +401,6 @@ class ClipxCoreForegroundService : Service() {
     private fun stopCoreAndSelf(wait: Boolean = false) {
         if (cleanedUp) return
         cleanedUp = true
-        wifiDirect?.stop()
-        wifiDirect = null
         if (listening) {
             clipboardPlatform.stopListening()
             listening = false
@@ -413,7 +430,9 @@ class ClipxCoreForegroundService : Service() {
             Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val killIntent = Intent(this, ClipxCoreForegroundService::class.java).apply { action = ACTION_KILL_CLIPX }
+        val killIntent = Intent(this, ClipxCoreForegroundService::class.java).apply {
+            action = ACTION_KILL_CLIPX
+        }
         val killPendingIntent = PendingIntent.getService(
             this,
             1002,

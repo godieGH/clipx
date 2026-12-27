@@ -1,3 +1,7 @@
+:root {
+  --accent: #396cd8;
+}
+
 *,
 *::before,
 *::after {
@@ -69,10 +73,10 @@ button {
 }
 
 button:hover {
-  border-color: #396cd8;
+  border-color: var(--accent);
 }
 button:active {
-  border-color: #396cd8;
+  border-color: var(--accent);
   background-color: #e8e8e8;
 }
 

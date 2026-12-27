@@ -344,6 +344,16 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
         {
             return;
         }
+        if self.queue_if_busy(
+            &device_id,
+            &file_id,
+            &entry_id,
+            &file_name,
+            total_size,
+            offer_expires_at_ms,
+        ) {
+            return;
+        }
         let _ = fs::remove_file(self.incoming_paused_path(&file_id));
         let offset = self
             .load_valid_resume_state(

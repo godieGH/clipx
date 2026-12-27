@@ -8,6 +8,7 @@ import android.net.Uri
 import android.webkit.MimeTypeMap
 import androidx.core.app.NotificationCompat
 import androidx.core.content.FileProvider
+import androidx.core.net.toUri
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -25,6 +26,7 @@ class AndroidTransferNotificationController(private val context: Context) {
         val fileId: String, val fileName: String, val direction: String,
         val done: Long, val total: Long, val state: String, val message: String,
     )
+
     private val latest = ConcurrentHashMap<String, Snapshot>()
 
     /**
@@ -54,7 +56,7 @@ class AndroidTransferNotificationController(private val context: Context) {
      * branch has to go through our FileProvider instead.
      */
     private fun openableUriFor(message: String): Uri? {
-        if (message.startsWith("content://")) return Uri.parse(message)
+        if (message.startsWith("content://")) return message.toUri()
         val file = java.io.File(message)
         if (!file.isFile) return null
         return runCatching {
@@ -75,21 +77,45 @@ class AndroidTransferNotificationController(private val context: Context) {
     ) {
         val key = transferKey(deviceId, fileId)
         val live = state in setOf("requesting", "receiving", "sending", "saving", "paused")
-        if (live) latest[key] = Snapshot(deviceId, deviceName, canPause, fileId, fileName, direction, done, total, state, message)
+        if (live) latest[key] = Snapshot(
+            deviceId,
+            deviceName,
+            canPause,
+            fileId,
+            fileName,
+            direction,
+            done,
+            total,
+            state,
+            message
+        )
         else latest.remove(key)
 
         val app = context.applicationContext as ClipxApplication
-        if (app.isActivityVisible) {
+        if (app.isActivityVisible && NotificationPrefs.onlyInBackground(context)) {
             notificationManager.cancel(notificationId(deviceId, fileId))
             if (!live) titles.remove(key)
             return
         }
-        post(deviceId, deviceName, canPause, fileId, fileName, direction, done, total, state, message)
+        post(
+            deviceId,
+            deviceName,
+            canPause,
+            fileId,
+            fileName,
+            direction,
+            done,
+            total,
+            state,
+            message
+        )
     }
 
     fun showLiveTransfers() = latest.values.forEach {
-        post(it.deviceId, it.deviceName, it.canPause, it.fileId, it.fileName,
-            it.direction, it.done, it.total, it.state, it.message)
+        post(
+            it.deviceId, it.deviceName, it.canPause, it.fileId, it.fileName,
+            it.direction, it.done, it.total, it.state, it.message
+        )
     }
 
     fun hideLiveTransfers() = latest.values.forEach {
@@ -110,8 +136,16 @@ class AndroidTransferNotificationController(private val context: Context) {
     ) {
         val key = transferKey(deviceId, fileId)
         val notificationId = notificationId(deviceId, fileId)
-        val percent = if (total > 0L) ((done.toDouble() / total.toDouble()) * 100.0).toInt().coerceIn(0, 100) else 0
-        val active = state == "requesting" || state == "receiving" || state == "sending" || state == "saving"
+        val inProgress =
+            state in setOf("requesting", "receiving", "sending", "saving", "paused")
+        if (inProgress && !NotificationPrefs.showTransferProgress(context)) {
+            notificationManager.cancel(notificationId)
+            return
+        }
+        val percent = if (total > 0L) ((done.toDouble() / total.toDouble()) * 100.0).toInt()
+            .coerceIn(0, 100) else 0
+        val active =
+            state == "requesting" || state == "receiving" || state == "sending" || state == "saving"
         val paused = state == "paused"
         // A paused transfer keeps its notification (and title) so the user can
         // still Resume or Cancel it from the tray.
@@ -135,13 +169,21 @@ class AndroidTransferNotificationController(private val context: Context) {
             else -> message
         }
 
-        val builder = NotificationCompat.Builder(context, ClipxCoreForegroundService.TRANSFER_CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_notification_clipx)
-            .setContentTitle(title)
-            .setContentText(content)
-            .setOnlyAlertOnce(true)
-            .setOngoing(active)
-            .setAutoCancel(!active && !paused)
+        val metrics =
+            if (NotificationPrefs.showTransferMetrics(context)) listOf(
+                TransferMetrics.speed(deviceId, fileId, state),
+                TransferMetrics.eta(deviceId, fileId, done, total, state),
+            ) else emptyList()
+
+        val builder =
+            NotificationCompat.Builder(context, ClipxCoreForegroundService.TRANSFER_CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_notification_clipx)
+                .setContentTitle(title)
+                .setContentText((listOf(content) + metrics).filter { it.isNotEmpty() }
+                    .joinToString(" · "))
+                .setOnlyAlertOnce(true)
+                .setOngoing(active)
+                .setAutoCancel(!active && !paused)
         if (deviceName.isNotBlank()) {
             builder.setSubText(if (direction == "send") "To $deviceName" else "From $deviceName")
         }
@@ -157,7 +199,8 @@ class AndroidTransferNotificationController(private val context: Context) {
         // whatever viewer the OS resolves for it — an image opens in a
         // gallery/viewer, a PDF in a reader, and so on — instead of just
         // bouncing back into Clipx.
-        val downloadedFileUri = if (state == "complete" && direction == "download") openableUriFor(message) else null
+        val downloadedFileUri =
+            if (state == "complete" && direction == "download") openableUriFor(message) else null
 
         if (downloadedFileUri != null) {
             val mimeType = mimeTypeFor(fileName.ifBlank { title })
@@ -194,9 +237,9 @@ class AndroidTransferNotificationController(private val context: Context) {
     /**
      * Pause / Resume / Cancel buttons on the transfer notification, for this one
      * transfer (device + file):
-     *  - a running transfer can be cancelled, and paused when the peer is a
+     *  - a running transfer can be canceled, and paused when the peer is a
      *    build that supports it (older peers can still transfer and cancel),
-     *  - a paused transfer can be resumed or cancelled,
+     *  - a paused transfer can be resumed or canceled,
      *  - an interrupted download can be resumed (asked for again from where it
      *    stopped).
      * "saving" has none: the bytes have all arrived and only the copy into the
@@ -214,17 +257,23 @@ class AndroidTransferNotificationController(private val context: Context) {
     ) {
         val running = state == "requesting" || state == "receiving" || state == "sending"
         fun action(label: String, action: String, slot: Int) {
-            builder.addAction(0, label, transferActionIntent(notificationId, deviceId, fileId, direction, action, slot))
+            builder.addAction(
+                0,
+                label,
+                transferActionIntent(notificationId, deviceId, fileId, direction, action, slot)
+            )
         }
         when {
             running -> {
                 if (canPause) action("Pause", ClipxCoreForegroundService.ACTION_TRANSFER_PAUSE, 0)
                 action("Cancel", ClipxCoreForegroundService.ACTION_TRANSFER_CANCEL, 1)
             }
+
             state == "paused" -> {
                 action("Resume", ClipxCoreForegroundService.ACTION_TRANSFER_RESUME, 2)
                 action("Cancel", ClipxCoreForegroundService.ACTION_TRANSFER_CANCEL, 1)
             }
+
             state == "interrupted" && direction != "send" -> {
                 action("Resume", ClipxCoreForegroundService.ACTION_TRANSFER_RESUME, 2)
             }
@@ -239,7 +288,13 @@ class AndroidTransferNotificationController(private val context: Context) {
         action: String,
         slot: Int,
     ): PendingIntent {
-        val intent = ClipxCoreForegroundService.transferActionIntent(context, action, deviceId, fileId, direction)
+        val intent = ClipxCoreForegroundService.transferActionIntent(
+            context,
+            action,
+            deviceId,
+            fileId,
+            direction
+        )
         return PendingIntent.getService(
             context,
             notificationId * 4 + slot,

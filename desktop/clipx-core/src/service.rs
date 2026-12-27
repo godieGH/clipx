@@ -1,6 +1,8 @@
 use crate::{
     clipboard::manager::{ClipboardManager, ClipboardOutbound},
-    device, netio,
+    controller::{ControllerHandle, ControllerSettings, CoreController},
+    device,
+    netio::{self, discovery::DiscoveryObservation, netlink::NetworkLinkManager},
     platform::{ClipboardSink, CoreEvent, CoreEventListener},
 };
 
@@ -91,8 +93,15 @@ impl CoreService {
             crate::notification::NotificationEngine::new(),
         );
         let prompt_hub = notification_engine.hub();
-        let (tasks, shutdown_tx, clipboard_cmd_tx, device_tx, core_events_tx) =
-            spawn_core_tasks(clipboard_sink, notification_engine.clone(), None)?;
+        let (
+            tasks,
+            shutdown_tx,
+            clipboard_cmd_tx,
+            device_tx,
+            core_events_tx,
+            _network_link_manager,
+            controller,
+        ) = spawn_core_tasks(clipboard_sink, notification_engine.clone(), None)?;
         self.tasks = tasks;
         tracing::debug!(tasks = self.tasks.len(), "core task graph spawned");
         self.shutdown_tx = Some(shutdown_tx.clone());
@@ -107,6 +116,7 @@ impl CoreService {
             core_events_tx,
             stop_tx,
             prompt_hub,
+            controller,
         );
         self.tasks
             .push(tokio::spawn(async move { ipc_service.start().await }));
@@ -164,6 +174,8 @@ pub fn spawn_core_tasks<S, N>(
         mpsc::UnboundedSender<crate::clipboard::manager::ClipboardCommand>,
         mpsc::UnboundedSender<crate::device::manager::DeviceCommands>,
         broadcast::Sender<CoreEvent>,
+        NetworkLinkManager,
+        ControllerHandle,
     ),
     Box<dyn std::error::Error + Send + Sync>,
 >
@@ -173,6 +185,9 @@ where
 {
     let mut tasks = Vec::<JoinHandle<()>>::new();
     tracing::debug!("constructing core task graph");
+    device::config::apply_pending_identity_reset()?;
+    let settings = device::settings::SettingsStore::load(device::config::settings_path());
+    device::config::set_preferred_ws_port(settings.get().port);
     let identity = Arc::new(DeviceIdentity::load_or_create(
         device::config::identity_key_path(),
     )?);
@@ -185,6 +200,28 @@ where
     let (transport_tx, transport_rx) = mpsc::unbounded_channel();
     let (peer_event_tx, peer_event_rx) = mpsc::unbounded_channel();
     let (core_events_tx, _) = broadcast::channel::<CoreEvent>(32);
+    let (observations_tx, observations_rx) = mpsc::unbounded_channel::<DiscoveryObservation>();
+
+    // Local network links. `default_provider` is the only place an OS-specific
+    // provider replaces the generic one. Subscribe before the monitor starts so
+    // no event is missed.
+    let network_link_manager =
+        netio::netlink::NetworkLinkManager::new(netio::netlink::default_provider());
+    let link_events_for_device_manager = network_link_manager.subscribe();
+    tasks.push(network_link_manager.spawn(shutdown_rx.clone()));
+
+    // The Controller observes the links and discovery and decides what the
+    // user should be told. It acts only when the user asks it to.
+    let (controller_task, controller) = CoreController::spawn(
+        network_link_manager.clone(),
+        observations_rx,
+        core_events_tx.clone(),
+        shutdown_rx.clone(),
+        ControllerSettings::default(),
+        // No automatic behaviour is shipped yet; policies plug in here.
+        Vec::new(),
+    );
+    tasks.push(controller_task);
 
     // Bind synchronously, before discovery or the device manager exist, so
     // the effective WS port is recorded before anything can read it.
@@ -193,6 +230,7 @@ where
         transport_rx,
         peer_event_tx,
         &identity,
+        Some(network_link_manager.clone()),
     )
     .expect("websocket listener failed bind");
     tracing::trace!("spawning transport task");
@@ -208,7 +246,8 @@ where
         clipboard_sink,
         clipboard_out_tx,
         core_events_tx.clone(),
-    );
+    )
+    .with_settings(settings.clone());
     tracing::trace!("spawning clipboard manager task");
     let shutdown_for_clipboard = shutdown_rx.clone();
     tasks.push(tokio::spawn(async move {
@@ -217,19 +256,97 @@ where
             .await;
     }));
 
-    let shutdown_for_discovery = shutdown_rx.clone();
     // Discovery is best-effort: a busy UDP port (for example another core on
     // a shared network namespace) must not take the whole core down. Without
     // discovery the core still starts; IPC and the transport stay up.
-    match netio::discovery::spawn(shutdown_for_discovery, identity.clone(), discovered_tx) {
-        Ok(discovery_tasks) => {
-            tracing::debug!(tasks = discovery_tasks.len(), "UDP discovery tasks started");
-            tasks.extend(discovery_tasks)
+    let mut status_rx = network_link_manager.watch_status();
+    let mut shutdown_for_discovery = shutdown_rx.clone();
+    let discovery_network_link_manager = network_link_manager.clone();
+    let identity_for_discovery = identity.clone();
+    tasks.push(tokio::spawn(async move {
+        // Wait until at least one usable network link exists.
+        tracing::debug!("Discovery waiting for a ready network link");
+        let ready = tokio::select! {
+            result = status_rx.wait_for(|status| {
+                *status == netio::netlink::NetworkStatus::HasReadyLink
+            }) => result.is_ok(),
+            _ = shutdown_for_discovery.wait_for(|shutdown| *shutdown) => false,
+        };
+
+        if !ready || *shutdown_for_discovery.borrow() {
+            return;
         }
-        Err(error) => tracing::warn!(
-            %error,
-            "UDP discovery unavailable (port 9999 in use?); running without auto-discovery"
-        ),
+
+        tracing::info!("Network link ready; starting UDP discovery");
+        match netio::discovery::spawn(
+            shutdown_for_discovery.clone(),
+            identity_for_discovery,
+            discovery_network_link_manager,
+            discovered_tx,
+            observations_tx.clone(),
+        ) {
+            Ok(discovery_tasks) => {
+                tracing::debug!(tasks = discovery_tasks.len(), "UDP discovery tasks started");
+                let _ = observations_tx.send(DiscoveryObservation::Started);
+
+                for task in discovery_tasks {
+                    if let Err(error) = task.await {
+                        tracing::warn!(%error, "UDP discovery task failed");
+                    }
+                }
+            }
+            Err(error) => {
+                tracing::warn!(
+                    %error,
+                    "UDP discovery unavailable (port 9999 in use?); running without auto-discovery"
+                );
+                // Tell the Controller, so it does not take silence for a quiet network.
+                let _ = observations_tx.send(DiscoveryObservation::Unavailable);
+            }
+        }
+    }));
+
+    // Wi-Fi Direct between Windows PCs. The provider only reports Clipx
+    // devices, and only while the user's search is running.
+    #[cfg(windows)]
+    {
+        use netio::netlink::platform::ActivationRequest;
+        let manager = network_link_manager.clone();
+        let mut shutdown = shutdown_rx.clone();
+        tasks.push(tokio::spawn(async move {
+            let mut attempts = std::collections::HashMap::<String, u8>::new();
+            loop {
+                tokio::select! {
+                    () = tokio::time::sleep(std::time::Duration::from_secs(2)) => {}
+                    _ = shutdown.wait_for(|stop| *stop) => break,
+                }
+                let Ok(snapshot) = manager.p2p_snapshot().await else {
+                    continue;
+                };
+                if snapshot.peers.is_empty() && snapshot.incoming_requests.is_empty() {
+                    attempts.clear();
+                    continue;
+                }
+                let request = if let Some(incoming) = snapshot.incoming_requests.into_iter().next()
+                {
+                    ActivationRequest::AcceptWifiDirectRequest(incoming.id)
+                } else {
+                    let Some(peer) = snapshot
+                        .peers
+                        .into_iter()
+                        .find(|peer| attempts.get(&peer.id.0).copied().unwrap_or(0) < 3)
+                    else {
+                        continue;
+                    };
+                    *attempts.entry(peer.id.0.clone()).or_default() += 1;
+                    ActivationRequest::ConnectWifiDirectPeer(peer.id)
+                };
+                match manager.activate(request).await {
+                    Ok(_) => tracing::info!("Wi-Fi Direct connected"),
+                    Err(error) => tracing::warn!(%error, "Wi-Fi Direct could not connect"),
+                }
+            }
+        }));
     }
 
     #[cfg(windows)]
@@ -246,7 +363,8 @@ where
         notification_engine,
         clipboard_cmd_tx.clone(),
         core_events_tx.clone(),
-    );
+    )
+    .with_settings(settings);
     tracing::trace!("spawning device manager task");
     let shutdown_for_device_manager = shutdown_rx.clone();
     let clipboard_cmd_tx_for_device_manager = clipboard_cmd_tx.clone();
@@ -259,6 +377,7 @@ where
                 peer_event_rx,
                 clipboard_out_rx,
                 clipboard_cmd_tx_for_device_manager.clone(),
+                link_events_for_device_manager,
             )
             .await;
     }));
@@ -277,6 +396,9 @@ where
                             Ok(event) => match event {
                                 crate::platform::CoreEvent::DevicesChanged => events.on_device_change(),
                                 crate::platform::CoreEvent::ClipboardChanged => events.on_clipboard_change(),
+                                crate::platform::CoreEvent::NetworkGuidanceChanged => {
+                                    events.on_network_guidance_change()
+                                }
                                 crate::platform::CoreEvent::PairingChanged { device_id, state, message } => {
                                     let state = match state {
                                         crate::platform::PairingEventState::Started => 0,
@@ -307,6 +429,8 @@ where
         clipboard_cmd_tx,
         device_tx,
         core_events_tx,
+        network_link_manager,
+        controller,
     ))
 }
 

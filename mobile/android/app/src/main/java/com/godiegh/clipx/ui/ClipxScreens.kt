@@ -1,55 +1,112 @@
 package com.godiegh.clipx.ui
 
+import kotlin.math.abs
+import java.time.format.DateTimeFormatter
+import java.time.ZoneId
+import java.time.Instant
+import kotlinx.coroutines.launch
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.Animatable
 import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.TouchApp
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
+import androidx.compose.material.icons.automirrored.outlined.Send
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DeleteForever
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.Sync
-import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material.icons.filled.TextFields
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.unit.sp
+import androidx.compose.material.icons.filled.TouchApp
+import androidx.compose.material.icons.filled.WifiOff
+import androidx.compose.material.icons.outlined.PhoneAndroid
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.SwapVert
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DividerDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Button
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -57,65 +114,73 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.delay
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.lerp
+import com.godiegh.clipx.CardPhase
 import com.godiegh.clipx.ClipType
+import com.godiegh.clipx.ClipxApplication
+import com.godiegh.clipx.ClipxPermissions
 import com.godiegh.clipx.ConnectionStatus
 import com.godiegh.clipx.DeviceType
-import com.godiegh.clipx.PairedDevice
-import com.godiegh.clipx.SystemClipboardItem
-import com.godiegh.clipx.OutgoingFile
-import com.godiegh.clipx.ui.theme.LocalClipxPalette
-import kotlin.time.Duration.Companion.milliseconds
-import androidx.compose.animation.animateContentSize
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.material.icons.filled.ContentPaste
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.Crossfade
-import androidx.compose.animation.expandHorizontally
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkHorizontally
-import androidx.compose.material.icons.automirrored.outlined.HelpOutline
-import androidx.compose.material.icons.automirrored.outlined.Send
-import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.ErrorOutline
-import androidx.compose.material.icons.filled.MoreHoriz
-import androidx.compose.material.icons.outlined.PhoneAndroid
-import androidx.compose.material.icons.outlined.SwapVert
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.ui.draw.rotate
 import com.godiegh.clipx.FloatingButtonPrefs
+import com.godiegh.clipx.JoinMode
+import com.godiegh.clipx.NetworkGuidanceModel
+import com.godiegh.clipx.OutgoingFile
+import com.godiegh.clipx.P2pPhase
+import com.godiegh.clipx.P2pPrefs
+import com.godiegh.clipx.P2pStatus
+import com.godiegh.clipx.PairedDevice
+import com.godiegh.clipx.R
 import com.godiegh.clipx.SendPhase
+import com.godiegh.clipx.SystemClipboardItem
+import com.godiegh.clipx.ffi.MobileNetworkGuidance
+import com.godiegh.clipx.ffi.MobileWifiRadio
+import com.godiegh.clipx.joinNotice
+import com.godiegh.clipx.joiningNotice
+import com.godiegh.clipx.qrBitmap
+import com.godiegh.clipx.shareHint
+import com.godiegh.clipx.ui.theme.LocalClipxPalette
+import com.godiegh.clipx.wifiQrPayload
+import kotlinx.coroutines.delay
+import kotlin.time.Duration.Companion.milliseconds
 
 @Composable
 fun DevicesScreen(
@@ -131,6 +196,9 @@ fun DevicesScreen(
     activeTransfers: Int = 0,
     onOpenTransfers: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
+    networkGuidance: NetworkGuidanceModel,
+    onOpenVpnSettings: () -> Unit,
+    onScanQrCode: () -> Unit,
 ) {
     val listState = rememberLazyListState()
     val elevated by remember { derivedStateOf { listState.canScrollBackward } }
@@ -208,7 +276,9 @@ fun DevicesScreen(
                                     Icons.AutoMirrored.Outlined.Send,
                                     contentDescription = "Send",
                                     tint = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(22.dp).rotate(-45f),
+                                    modifier = Modifier
+                                        .size(22.dp)
+                                        .rotate(-45f),
                                 )
                             }
                             IconButton(onClick = onOpenTransfers, modifier = Modifier.size(44.dp)) {
@@ -227,7 +297,10 @@ fun DevicesScreen(
                                     .height(18.dp)
                                     .background(borderColor)
                             )
-                            IconButton(onClick = onOpenDiagnostics, modifier = Modifier.size(44.dp)) {
+                            IconButton(
+                                onClick = onOpenDiagnostics,
+                                modifier = Modifier.size(44.dp)
+                            ) {
                                 Icon(
                                     Icons.AutoMirrored.Outlined.HelpOutline,
                                     contentDescription = "Help and diagnostics",
@@ -235,7 +308,10 @@ fun DevicesScreen(
                                     modifier = Modifier.size(22.dp),
                                 )
                             }
-                            IconButton(onClick = onOpenThisDevice, modifier = Modifier.size(44.dp)) {
+                            IconButton(
+                                onClick = onOpenThisDevice,
+                                modifier = Modifier.size(44.dp)
+                            ) {
                                 Icon(
                                     Icons.Outlined.PhoneAndroid,
                                     contentDescription = "Device identity",
@@ -320,12 +396,393 @@ fun DevicesScreen(
                     onPair = { onPair(device.model.id) },
                 )
             }
+
+            item {
+                /*
+                * TODO: This feature needs review of the API used, or approach used.
+                * Someone can suggest otherwise, and provide the better approach that
+                * might achieve the intended behavior
+                */
+                GuidancePanel(
+                    model = networkGuidance,
+                    onOpenVpnSettings = onOpenVpnSettings,
+                    onScanQrCode = onScanQrCode,
+                    scrollToBottom = suspend {
+                        // scroll to the end of the lazy-list, which scroll height might not be known
+                        // I tried to guard this so it happens when there is scrollableForward but
+                        // the value `listState.canScrollForeward` is false until delayed(100.milliseconds)
+                        // maybe because the UI has to adjust to that moment for it tp read.
+                        listState.animateScrollBy(Int.MAX_VALUE.toFloat())
+                    })
+            }
+        }
+    }
+}
+
+@Composable
+private fun GuidanceSpinner() {
+    androidx.compose.material3.CircularProgressIndicator(
+        modifier = Modifier.size(20.dp),
+        strokeWidth = 2.dp,
+    )
+}
+
+/** Something that was asked for happened. */
+@Composable
+private fun CheckedDot() {
+    Icon(
+        Icons.Filled.CheckCircle,
+        contentDescription = "Done",
+        tint = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.size(22.dp),
+    )
+}
+
+/**
+ * The network guidance cards. What each one shows comes from the facts the
+ * core reports and from what the user already did here, both held by
+ * [NetworkGuidanceModel], so nothing is lost when the screen changes.
+ *
+ *  - Turn Wi-Fi On: only if Wi-Fi was found off. A button, a spinner while it
+ *    happens, then a checked dot saying how it went.
+ *  - Turn Vpn Off (Android only): a chevron that opens the VPN settings. It
+ *    becomes a checked dot only after the user used it and the VPN is off.
+ *  - Share a network: always there. Create one, or show the one that exists,
+ *    or join another device's by scanning its code.
+ */
+@Composable
+private fun GuidancePanel(
+    model: NetworkGuidanceModel,
+    onOpenVpnSettings: () -> Unit,
+    onScanQrCode: () -> Unit,
+    scrollToBottom: suspend () -> Float = { 0f },
+) {
+    val palette = LocalClipxPalette.current
+    val g = model.guidance
+    val wifi = model.wifiCard
+    val vpn = model.vpnCard
+    val creating = model.busy == "start_group" || model.busy == "start_hotspot"
+    val stopping = model.busy == "stop_group"
+    val joining = model.busy == "join"
+    val sharing = g?.groupExists == true
+
+    LaunchedEffect(model.shareOpen) {
+        if (model.shareOpen) scrollToBottom()
+    }
+
+    Column {
+        if (wifi.phase != CardPhase.HIDDEN) {
+            GuidanceCard("Turn Wi-Fi On", wifi.hint, {
+                when (wifi.phase) {
+                    CardPhase.WORKING -> GuidanceSpinner()
+                    CardPhase.DONE -> CheckedDot()
+                    else -> ActionButton("Turn On", onClick = model::enableWifi)
+                }
+            })
+        }
+
+        if (vpn.phase != CardPhase.HIDDEN) {
+            GuidanceCard(title = "Turn Vpn Off", hint = vpn.hint, {
+                if (vpn.phase == CardPhase.DONE) {
+                    CheckedDot()
+                } else {
+                    Icon(
+                        Icons.Filled.ChevronRight,
+                        "open the VPN settings",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.clickable(onClick = onOpenVpnSettings),
+                    )
+                }
+            })
+        }
+
+        if (g != null && (model.canShare || sharing)) {
+            val expand = model.shareOpen
+            val hint = shareHint(sharing, expand, g.hostedSsid)
+            GuidanceCard(
+                title = "Share a network",
+                hint = hint,
+                action = {
+                    when {
+                        creating -> GuidanceSpinner()
+                        sharing -> if (!expand) {
+                            ActionButton("Show Credentials", onClick = { model.shareOpen = true })
+                        }
+
+                        else -> ActionButton(
+                            "Create",
+                            onClick = {
+                                // Opening it makes room, and shows the code once it exists.
+                                model.shareOpen = true
+                                model.startSharing()
+                            },
+                        )
+                    }
+                },
+                // Joining by scanning is always on offer while nothing is shared.
+                expand = expand || (!sharing && model.canJoin),
+            ) {
+                if (!sharing) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Scan QR Code", color = MaterialTheme.colorScheme.onSurface)
+                            Text(
+                                "Join another device's network",
+                                color = palette.mutedText,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                            // Android's own confirmation cannot be skipped, so say
+                            // beforehand what it will ask and what to tap.
+                            Text(
+                                if (joining) joiningNotice() else joinNotice(),
+                                color = palette.mutedText,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(top = 4.dp),
+                            )
+                        }
+                        if (joining) {
+                            GuidanceSpinner()
+                        } else {
+                            IconButton(onClick = onScanQrCode) {
+                                Icon(
+                                    imageVector = Icons.Filled.QrCodeScanner,
+                                    contentDescription = "Scan Qr Code",
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
+                        }
+                    }
+                    if (g.lastError.isNotEmpty()) {
+                        Text(
+                            g.lastError,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                } else {
+                    val payload = remember(g.hostedSsid, g.hostedPassphrase) {
+                        wifiQrPayload(g.hostedSsid, g.hostedPassphrase)
+                    }
+                    WifiQrCode(
+                        payload = payload,
+                        contentDescription = "QR code to join ${g.hostedSsid}",
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    SelectionContainer {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            CredentialLine("Network", g.hostedSsid)
+                            CredentialLine("Password", g.hostedPassphrase)
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "For the fastest connection, scan this code with your phone's " +
+                                "camera or Wi-Fi settings.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.mutedText,
+                    )
+                    if (g.lastError.isNotEmpty()) {
+                        Text(
+                            g.lastError,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    HorizontalDivider(
+                        modifier = Modifier.padding(vertical = 10.dp),
+                        thickness = DividerDefaults.Thickness,
+                        color = palette.divider,
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        if (stopping) {
+                            GuidanceSpinner()
+                        } else {
+                            ActionButton("Stop Sharing", onClick = model::stopSharing)
+                        }
+                        Spacer(Modifier.weight(1f))
+                        ActionButton("Skip", onClick = { model.shareOpen = false })
+                    }
+                }
+            }
+        }
+
+        // Phones that can host a 5 GHz network offer it as its own choice. The
+        // new network gets its own QR code in the card above.
+        if (model.canShareFast && !sharing) {
+            GuidanceCard(
+                title = "Fast 5 GHz network",
+                hint = "Your phone can share a super-fast 5 GHz network. Turn it on and scan " +
+                        "the new QR code from the other device. That device needs 5 GHz Wi-Fi too.",
+                action = {
+                    if (creating) {
+                        GuidanceSpinner()
+                    } else {
+                        ActionButton(
+                            "Turn On",
+                            onClick = {
+                                model.shareOpen = true
+                                model.startFastSharing()
+                            },
+                        )
+                    }
+                },
+                expand = false,
+            )
+        }
+    }
+}
+
+/**
+ * The code other devices scan to join the shared network. Drawn like the
+ * desktop one: rounded, framed on light themes, with the Clipx mark over the
+ * middle (the code's error correction covers it).
+ */
+@Composable
+private fun WifiQrCode(payload: String, contentDescription: String) {
+    val qr = remember(payload) { qrBitmap(payload, 600).asImageBitmap() }
+    val light = MaterialTheme.colorScheme.surface.luminance() > 0.5f
+    val shape = RoundedCornerShape(10.dp)
+    Row(horizontalArrangement = Arrangement.Center, modifier = Modifier.fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .size(200.dp)
+                .clip(shape)
+                .background(Color.White)
+                .then(
+                    if (light) Modifier.border(1.dp, Color(0xFFBEBEBE), shape) else Modifier,
+                )
+                .padding(12.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Image(
+                bitmap = qr,
+                contentDescription = contentDescription,
+                filterQuality = FilterQuality.None,
+                modifier = Modifier.fillMaxSize(),
+            )
+            // A cleared square under the mark keeps the modules from showing through.
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color.White),
+                contentAlignment = Alignment.Center,
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.clipx_brand_mark),
+                    contentDescription = null,
+                    modifier = Modifier.size(30.dp),
+                )
+            }
+        }
+    }
+}
+
+/** One labelled value, laid out like the desktop credentials. */
+@Composable
+private fun CredentialLine(label: String, value: String) {
+    val palette = LocalClipxPalette.current
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.padding(vertical = 1.dp),
+    ) {
+        Text(label, color = palette.mutedText, fontSize = 12.sp)
+        Text(
+            value,
+            color = MaterialTheme.colorScheme.onSurface,
+            fontSize = 13.sp,
+            fontFamily = FontFamily.Monospace,
+        )
+    }
+}
+
+@Composable
+fun GuidanceCard(
+    title: String,
+    hint: String = "",
+    action: @Composable (() -> Unit),
+    expand: Boolean = true,
+    expanded: @Composable (() -> Unit)? = null,
+) {
+    val palette = LocalClipxPalette.current
+
+    Card(
+        modifier = Modifier
+            .padding(horizontal = 18.dp, vertical = 4.dp)
+            .fillMaxWidth()
+            .animateContentSize(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant
+                .copy(alpha = 0.45f),
+        ),
+        border = BorderStroke(
+            1.dp,
+            MaterialTheme.colorScheme.outlineVariant.copy(
+                alpha = 0.45f,
+            ),
+        ),
+        elevation = CardDefaults.cardElevation(
+            defaultElevation = 0.dp,
+        ),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+
+
+                    if (hint.isNotEmpty()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = hint,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.mutedText,
+                        )
+                    }
+
+                }
+
+                Spacer(Modifier.width(8.dp))
+
+                action.invoke()
+            }
+            if (expanded != null) {
+                if (expand) {
+                    HorizontalDivider(
+                        modifier = Modifier.padding(vertical = 10.dp),
+                        thickness = DividerDefaults.Thickness,
+                        color = palette.divider
+                    )
+                    expanded.invoke()
+                }
+            }
         }
     }
 }
 
 /** Picks which connected devices the next send goes to; none picked = all of them. */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SendRecipientsCard(
     devices: List<PairedDevice>,
@@ -420,7 +877,6 @@ private fun CompactChip(
 }
 
 /** Which content types auto-send may send to a device (bits match clipx-core SEND_*). */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SendKindChips(mask: Int, enabled: Boolean, onMaskChange: (Int) -> Unit) {
     val palette = LocalClipxPalette.current
@@ -492,7 +948,7 @@ fun DeviceDetailsScreen(
                         .padding(horizontal = 18.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    DeviceAvatar(device.type, size = 64.dp)
+                    DeviceAvatar(device.type, size = 50.dp)
                     Spacer(Modifier.width(13.dp))
                     Column(Modifier.weight(1f)) {
                         Text(
@@ -574,6 +1030,62 @@ fun DeviceDetailsScreen(
     }
 }
 
+/** Keep in step with HINTS in the desktop app (P2pCard.tsx). */
+private val P2P_HINTS = listOf(
+    "Searching for nearby Clipx devices…",
+    "Open Clipx on your other device too.",
+    "Keep the Nearby Devices screen open on both devices.",
+    "Keep the devices close together.",
+)
+
+/** The status under the radar. Each new line rises in as the last one leaves. */
+@Composable
+private fun P2pStatusLine(status: String) {
+    val palette = LocalClipxPalette.current
+    val step = P2P_HINTS.indexOf(status)
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        AnimatedContent(
+            targetState = status,
+            transitionSpec = {
+                (slideInVertically(tween(450)) { it / 2 } + fadeIn(tween(450))) togetherWith
+                        (slideOutVertically(tween(350)) { -it / 2 } + fadeOut(tween(250)))
+            },
+            label = "p2pStatus",
+        ) { text ->
+            Text(
+                text,
+                color = palette.mutedText,
+                style = MaterialTheme.typography.bodySmall,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 32.dp, vertical = 4.dp),
+            )
+        }
+        // Dots only while the search hints are rotating.
+        if (step >= 0) {
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                P2P_HINTS.indices.forEach { index ->
+                    val width by animateDpAsState(
+                        targetValue = if (index == step) 16.dp else 5.dp,
+                        animationSpec = tween(350),
+                        label = "p2pDot",
+                    )
+                    Box(
+                        Modifier
+                            .size(width = width, height = 5.dp)
+                            .background(
+                                if (index == step) MaterialTheme.colorScheme.primary
+                                else palette.mutedText.copy(alpha = .3f),
+                                RoundedCornerShape(3.dp),
+                            )
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun PairNewDeviceScreen(
     availableDevices: List<AvailableDeviceUi>,
@@ -581,13 +1093,63 @@ fun PairNewDeviceScreen(
     requestId: String?,
     onPair: (String) -> Unit,
     onCantSeeDevice: () -> Unit,
+    onScanQrCode: () -> Unit,
+    guidance: MobileNetworkGuidance?,
+    onRetryNearby: () -> Unit,
+    onOpenP2pSettings: () -> Unit,
 ) {
     val palette = LocalClipxPalette.current
     val listState = rememberLazyListState()
     val elevated by remember { derivedStateOf { listState.canScrollBackward } }
+    val context = LocalContext.current
+    val p2pPhase by P2pStatus.phase.collectAsState()
+    val p2pError by P2pStatus.error.collectAsState()
+    val needsPermission = ClipxPermissions.missingNearby(context).isNotEmpty() &&
+            ClipxPermissions.nearbyDeclined(context)
+    var p2pHint by remember { mutableStateOf(0) }
+    LaunchedEffect(guidance?.p2pActive) {
+        p2pHint = 0
+        while (guidance?.p2pActive == true) {
+            delay(4_000.milliseconds)
+            p2pHint = (p2pHint + 1) % P2P_HINTS.size
+        }
+    }
+    val p2pStatus = when {
+        guidance == null -> null
+        !guidance.canWifiDirectP2p -> "Wi-Fi Direct P2P is not supported on this phone."
+        !P2pPrefs.isEnabled(context) -> "Wi-Fi Direct P2P is turned off."
+        p2pPhase == P2pPhase.CONNECTED -> "Connected through Wi-Fi Direct P2P."
+        p2pPhase == P2pPhase.CONNECTING -> "Connecting over Wi-Fi Direct P2P…"
+        p2pPhase == P2pPhase.SETTING_UP -> "Almost there, setting up the connection…"
+        p2pPhase == P2pPhase.DISCONNECTING -> "Disconnecting Wi-Fi Direct P2P…"
+        needsPermission -> "Wi-Fi Direct needs your permission to find nearby devices."
+        p2pError != null -> p2pError
+        guidance.wifiRadio == MobileWifiRadio.OFF -> "Turn on Wi-Fi to use Wi-Fi Direct P2P."
+        guidance.p2pActive -> P2P_HINTS[p2pHint]
+        guidance.busy == "start_p2p" -> "Starting Wi-Fi Direct P2P…"
+        else -> guidance.lastError.ifEmpty { "Wi-Fi Direct P2P is not searching." }
+    }
+    val canRetry = guidance != null && guidance.canWifiDirectP2p && !guidance.p2pActive &&
+            guidance.busy.isEmpty() && p2pPhase == P2pPhase.IDLE &&
+            guidance.wifiRadio != MobileWifiRadio.OFF && P2pPrefs.isEnabled(context)
+
+    // The radar means Wi-Fi Direct P2P is on and at work.
+    val p2pOff = guidance?.canWifiDirectP2p == true && !P2pPrefs.isEnabled(context)
+    val showRadar = guidance?.canWifiDirectP2p == true && !p2pOff &&
+            (guidance.p2pActive || p2pPhase == P2pPhase.CONNECTING ||
+                    p2pPhase == P2pPhase.SETTING_UP)
 
     Column(modifier = Modifier.fillMaxSize()) {
-        ScreenHeader("Pair New Device", onBack, elevated = elevated)
+        ScreenHeader("Nearby Devices", onBack, elevated = elevated) {
+            IconButton(onClick = onScanQrCode) {
+                Icon(
+                    imageVector = Icons.Filled.QrCodeScanner,
+                    contentDescription = "Scan Qr Code",
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+        }
         LazyColumn(
             state = listState,
             modifier = Modifier.weight(1f),
@@ -600,7 +1162,19 @@ fun PairNewDeviceScreen(
                         .fillMaxWidth()
                         .padding(top = 2.dp),
                 ) {
-                    ScanRadar()
+                    // Grows into place, so the text below slides instead of jumping.
+                    AnimatedVisibility(
+                        visible = showRadar,
+                        enter = expandVertically(tween(450)) + fadeIn(tween(450)) +
+                                scaleIn(tween(450), initialScale = .8f),
+                        exit = shrinkVertically(tween(300)) + fadeOut(tween(200)) +
+                                scaleOut(tween(300), targetScale = .8f),
+                    ) {
+                        ScanRadar()
+                    }
+                    AnimatedVisibility(visible = !showRadar) {
+                        Spacer(Modifier.height(18.dp))
+                    }
                     Text(
                         "Discovered Nearby Devices",
                         style = MaterialTheme.typography.titleMedium,
@@ -611,8 +1185,19 @@ fun PairNewDeviceScreen(
                         "Make sure the other device has Clipx app open and is reachable.",
                         color = palette.mutedText,
                         style = MaterialTheme.typography.bodyMedium,
+                        textAlign = TextAlign.Center,
                         modifier = Modifier.padding(horizontal = 48.dp, vertical = 5.dp),
                     )
+                    p2pStatus?.let { P2pStatusLine(it) }
+                    if (p2pOff) {
+                        TextButton(onClick = onOpenP2pSettings) { Text("Open Settings") }
+                    }
+                    if (canRetry) {
+                        TextButton(onClick = {
+                            ClipxPermissions.clearNearbyDeclined(context)
+                            onRetryNearby()
+                        }) { Text(if (needsPermission) "Allow" else "Try again") }
+                    }
                 }
             }
             item { Spacer(Modifier.height(14.dp)) }
@@ -716,393 +1301,6 @@ fun ThisDeviceScreen(identity: com.godiegh.clipx.ThisDeviceInfo?, onBack: () -> 
     }
 }
 
-private data class DiscoveryGuideStep(
-    val number: Int,
-    val title: String,
-    val summary: String,
-    val details: String,
-)
-
-private val discoveryGuideSteps = listOf(
-    DiscoveryGuideStep(
-        number = 1,
-        title = "Connect both devices",
-        summary = "Use the same Wi-Fi network for normal discovery.",
-        details = "Connect this phone and the other device to the same Wi-Fi network. Both devices need to be able to communicate over that network."
-    ),
-    DiscoveryGuideStep(
-        number = 2,
-        title = "Keep ClipX running",
-        summary = "Discovery happens automatically. There is no Scan button.",
-        details = "ClipX automatically announces its presence and listens for other ClipX devices. Keep ClipX running on both devices while you wait for them to discover each other."
-    ),
-    DiscoveryGuideStep(
-        number = 3,
-        title = "Devices discover each other",
-        summary = "Reachable devices are detected automatically.",
-        details = "When this phone receives an announcement from another ClipX device, the core identifies it and records it as an available device."
-    ),
-    DiscoveryGuideStep(
-        number = 4,
-        title = "The list updates automatically",
-        summary = "The discovered device appears under Available Devices.",
-        details = "When the available-device list changes, ClipX notifies the app. The app fetches the latest list and displays the device. You don't need to scan or manually refresh."
-    ),
-    DiscoveryGuideStep(
-        number = 5,
-        title = "Pair your device",
-        summary = "Tap Pair beside the device you want to connect.",
-        details = "Follow the pairing prompts to establish trust between the two devices. Once pairing succeeds, the device moves into your Paired Devices list."
-    ),
-    DiscoveryGuideStep(
-        number = 6,
-        title = "Availability stays up to date",
-        summary = "Devices can disappear and return automatically.",
-        details = "If a device stops announcing its presence for long enough, ClipX treats it as unavailable and removes it from the nearby list. When it becomes reachable and announces itself again, it will appear in the list."
-    ),
-)
-
-@Composable
-fun CantSeeDeviceScreen(onBack: () -> Unit) {
-    val palette = LocalClipxPalette.current
-    val listState = rememberLazyListState()
-    val elevated by remember {
-        derivedStateOf { listState.canScrollBackward }
-    }
-
-    Column(modifier = Modifier.fillMaxSize()) {
-        ScreenHeader(
-            "Can’t see your device?",
-            onBack,
-            elevated = elevated,
-        )
-
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(
-                horizontal = 18.dp,
-                vertical = 16.dp,
-            ),
-        ) {
-            // Introduction
-            item {
-                GlassCard {
-                    Column {
-                        Text(
-                            text = "Devices appear automatically",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-
-                        Spacer(Modifier.height(8.dp))
-
-                        Text(
-                            text = "ClipX continuously discovers other running ClipX devices on your local network. You don't need to start a scan.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = palette.mutedText,
-                        )
-
-                        Spacer(Modifier.height(12.dp))
-
-                        Text(
-                            text = "Make sure both devices are connected to the same Wi-Fi network and keep ClipX running. Follow the steps below to understand what happens next.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = palette.mutedText,
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(24.dp))
-            }
-
-            // Automatic discovery lifecycle
-            item {
-                Text(
-                    text = "How automatic discovery works",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-
-                Spacer(Modifier.height(6.dp))
-
-                Text(
-                    text = "Expand any step to see what happens.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = palette.mutedText,
-                )
-
-                Spacer(Modifier.height(16.dp))
-            }
-
-            itemsIndexed(
-                items = discoveryGuideSteps,
-                key = { _, step -> step.number },
-            ) { index, step ->
-                DiscoveryTimelineStep(
-                    step = step,
-                    isLast = index == discoveryGuideSteps.lastIndex,
-                    initiallyExpanded = index == 0,
-                    mutedText = palette.mutedText,
-                )
-            }
-
-            // Experimental Wi-Fi Direct information
-            item {
-                Spacer(Modifier.height(12.dp))
-
-                ExperimentalWifiDirectCard(
-                    mutedText = palette.mutedText,
-                )
-
-                Spacer(Modifier.height(16.dp))
-            }
-        }
-    }
-}
-
-@Composable
-private fun DiscoveryTimelineStep(
-    step: DiscoveryGuideStep,
-    isLast: Boolean,
-    initiallyExpanded: Boolean,
-    mutedText: Color,
-) {
-    var expanded by rememberSaveable(step.number) {
-        mutableStateOf(initiallyExpanded)
-    }
-
-    val lineColor = MaterialTheme.colorScheme.outlineVariant
-    val numberColor = MaterialTheme.colorScheme.primary
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(IntrinsicSize.Min),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.Top,
-    ) {
-
-        // Number and connecting line
-        Column(
-            modifier = Modifier
-                .width(32.dp)
-                .fillMaxHeight(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(30.dp)
-                    .border(1.5.dp, numberColor, CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = step.number.toString(),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = numberColor,
-                )
-            }
-
-            if (!isLast) {
-                Spacer(Modifier.height(4.dp))
-                Spacer(
-                    modifier = Modifier
-                        .width(1.5.dp)
-                        .weight(1f)
-                        .background(lineColor),
-                )
-                Spacer(Modifier.height(4.dp))
-            }
-        }
-
-        // Expandable content
-        Column(
-            modifier = Modifier.weight(1f),
-        ) {
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .animateContentSize()
-                    .clickable(
-                        role = Role.Button,
-                        onClickLabel = if (expanded) {
-                            "Collapse ${step.title}"
-                        } else {
-                            "Expand ${step.title}"
-                        },
-                    ) {
-                        expanded = !expanded
-                    },
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant
-                        .copy(alpha = 0.45f),
-                ),
-                border = BorderStroke(
-                    1.dp,
-                    MaterialTheme.colorScheme.outlineVariant.copy(
-                        alpha = 0.45f,
-                    ),
-                ),
-                elevation = CardDefaults.cardElevation(
-                    defaultElevation = 0.dp,
-                ),
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Text(
-                                text = step.title,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-
-                            Spacer(Modifier.height(4.dp))
-
-                            Text(
-                                text = step.summary,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = mutedText,
-                            )
-                        }
-
-                        Spacer(Modifier.width(8.dp))
-
-                        ExpandChevron(expanded = expanded)
-                    }
-
-                    if (expanded) {
-                        Spacer(Modifier.height(14.dp))
-
-                        HorizontalDivider(
-                            color = MaterialTheme.colorScheme.outlineVariant
-                                .copy(alpha = 0.5f),
-                        )
-
-                        Spacer(Modifier.height(12.dp))
-
-                        Text(
-                            text = step.details,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = mutedText,
-                        )
-                    }
-                }
-            }
-
-            // This space is also occupied by the connecting line.
-            if (!isLast) {
-                Spacer(Modifier.height(12.dp))
-            }
-        }
-    }
-}
-
-@Composable
-private fun ExpandChevron(expanded: Boolean) {
-    val color = MaterialTheme.colorScheme.onSurfaceVariant
-
-    Canvas(
-        modifier = Modifier.size(22.dp),
-    ) {
-        val path = Path().apply {
-            if (expanded) {
-                moveTo(size.width * 0.25f, size.height * 0.60f)
-                lineTo(size.width * 0.50f, size.height * 0.40f)
-                lineTo(size.width * 0.75f, size.height * 0.60f)
-            } else {
-                moveTo(size.width * 0.25f, size.height * 0.40f)
-                lineTo(size.width * 0.50f, size.height * 0.60f)
-                lineTo(size.width * 0.75f, size.height * 0.40f)
-            }
-        }
-
-        drawPath(
-            path = path,
-            color = color,
-            style = Stroke(
-                width = 2.dp.toPx(),
-                cap = StrokeCap.Round,
-                join = StrokeJoin.Round,
-            ),
-        )
-    }
-}
-
-@Composable
-private fun ExperimentalWifiDirectCard(
-    mutedText: Color,
-) {
-    var expanded by rememberSaveable {
-        mutableStateOf(false)
-    }
-
-    GlassCard {
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(
-                        role = Role.Button,
-                        onClickLabel = if (expanded) {
-                            "Collapse Wi-Fi Direct information"
-                        } else {
-                            "Expand Wi-Fi Direct information"
-                        },
-                    ) {
-                        expanded = !expanded
-                    },
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text(
-                        text = "Wi-Fi Direct",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-
-                    Spacer(Modifier.height(4.dp))
-
-                    Text(
-                        text = "An experimental connection option",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = mutedText,
-                    )
-                }
-
-                ExpandChevron(expanded = expanded)
-            }
-
-            if (expanded) {
-                Spacer(Modifier.height(12.dp))
-
-                Text(
-                    text = "Some ClipX builds also support an experimental Wi-Fi Direct link. You can try it as an alternative when normal local-network connectivity is unavailable. However, support and reliability can vary between devices.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = mutedText,
-                )
-            }
-        }
-    }
-}
-
 @Composable
 fun SendScreen(
     item: SystemClipboardItem?,
@@ -1151,7 +1349,7 @@ fun SendScreen(
 
     val sendableFiles = pendingFiles.count { it.phase == null || it.phase == SendPhase.FAILED }
     val readyCount = (if (contentReady) 1 else 0) + sendableFiles
-    // Devices were picked, but none of them is connected any more.
+    // Devices were picked, but none of them is connected anymore.
     val targetsUnavailable =
         selectedTargets.isNotEmpty() && connectedDevices.none { it.id in selectedTargets }
     val canSend =
@@ -1198,7 +1396,7 @@ fun SendScreen(
                             )
                             Spacer(Modifier.width(12.dp))
                             Text(
-                                "Auto send when ClipX opens",
+                                "Auto send when Clipx opens",
                                 modifier = Modifier.weight(1f),
                                 style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.onSurface
@@ -1207,11 +1405,15 @@ fun SendScreen(
                             Switch(
                                 checked = autoSyncOnResume,
                                 onCheckedChange = onAutoSyncChange,
-                                colors = SwitchDefaults.colors(uncheckedThumbColor = Color(0xFF5F6875)),
+                                colors = SwitchDefaults.colors(
+                                    uncheckedThumbColor = Color(
+                                        0xFF5F6875
+                                    )
+                                ),
                             )
                         }
                         Text(
-                            "Sends your copied text when you open ClipX.",
+                            "Sends your copied text when you open Clipx.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(top = 6.dp),
@@ -1222,7 +1424,10 @@ fun SendScreen(
                 val uiContext = androidx.compose.ui.platform.LocalContext.current
                 GlassCard(modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp)) {
                     Column(modifier = Modifier.fillMaxWidth()) {
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
                             Icon(
                                 Icons.Filled.TouchApp,
                                 contentDescription = null,
@@ -1241,14 +1446,20 @@ fun SendScreen(
                                 checked = floatingButtonEnabled,
                                 onCheckedChange = { wanted ->
                                     if (!wanted) onFloatingButtonChange(false)
-                                    else if (FloatingButtonPrefs.canDrawOverlays(uiContext)) onFloatingButtonChange(true)
+                                    else if (FloatingButtonPrefs.canDrawOverlays(uiContext)) onFloatingButtonChange(
+                                        true
+                                    )
                                     else showOverlayExplainer = true
                                 },
-                                colors = SwitchDefaults.colors(uncheckedThumbColor = Color(0xFF5F6875)),
+                                colors = SwitchDefaults.colors(
+                                    uncheckedThumbColor = Color(
+                                        0xFF5F6875
+                                    )
+                                ),
                             )
                         }
                         Text(
-                            "Copy something in any app, then tap the ClipX button to send it. " +
+                            "Copy something in any app, then tap the Clipx button to send it. " +
                                     "Clipx only reads the clipboard when you tap.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1257,28 +1468,7 @@ fun SendScreen(
                     }
                 }
                 if (showOverlayExplainer) {
-                    androidx.compose.material3.AlertDialog(
-                        onDismissRequest = { showOverlayExplainer = false },
-                        title = { Text("Allow display over other apps") },
-                        text = {
-                            Text(
-                                "The floating button needs Android's \"Display over other apps\" " +
-                                        "permission so it can stay on screen while you use other apps. " +
-                                        "Clipx will not read your clipboard in the background; it only " +
-                                        "reads it when you tap the button."
-                            )
-                        },
-                        confirmButton = {
-                            androidx.compose.material3.TextButton(onClick = {
-                                showOverlayExplainer = false
-                                FloatingButtonPrefs.markPendingEnable(uiContext, true)
-                                uiContext.startActivity(FloatingButtonPrefs.overlayPermissionIntent(uiContext))
-                            }) { Text("Open settings") }
-                        },
-                        dismissButton = {
-                            TextButton(onClick = { showOverlayExplainer = false }) { Text("Cancel") }
-                        },
-                    )
+                    OverlayPermissionDialog(onDismiss = { showOverlayExplainer = false })
                 }
             }
 
@@ -1399,7 +1589,7 @@ fun SendScreen(
                             writtenTextReady -> {
                                 SendContentPreview(
                                     icon = Icons.Filled.Edit,
-                                    preview = writtenText.orEmpty(),
+                                    preview = writtenText,
                                     metadata = "Written text",
                                     onClear = onClearWrittenText,
                                 )
@@ -1407,19 +1597,18 @@ fun SendScreen(
 
                             // Actual system clipboard content
                             clipboardReady -> {
-                                val clipboardItem = item!!
 
                                 SendContentPreview(
                                     icon = when {
-                                        clipboardItem.isImage -> Icons.Filled.Image
-                                        clipboardItem.isFile ->
+                                        item.isImage -> Icons.Filled.Image
+                                        item.isFile ->
                                             Icons.AutoMirrored.Filled.InsertDriveFile
 
                                         else -> Icons.Filled.ContentCopy
                                     },
-                                    preview = clipboardItem.fileName
-                                        ?: clipboardItem.text
-                                        ?: if (clipboardItem.isImage) {
+                                    preview = item.fileName
+                                        ?: item.text
+                                        ?: if (item.isImage) {
                                             "Image clipboard content"
                                         } else {
                                             "Unsupported clipboard content"
@@ -1508,7 +1697,11 @@ fun SendScreen(
                                     checked = sendAsLink,
                                     onCheckedChange = { sendAsLink = it },
                                     enabled = linkable,
-                                    colors = SwitchDefaults.colors(uncheckedThumbColor = Color(0xFF5F6875)),
+                                    colors = SwitchDefaults.colors(
+                                        uncheckedThumbColor = Color(
+                                            0xFF5F6875
+                                        )
+                                    ),
                                 )
                             }
                         }
@@ -1552,7 +1745,9 @@ fun SendScreen(
                     }
                 }
             } else {
-                items(pendingFiles, key = { it.uri.toString() }) { file ->   // stable keys: rows leave out of order
+                items(
+                    pendingFiles,
+                    key = { it.uri.toString() }) { file ->   // stable keys: rows leave out of order
                     PendingFileRow(
                         file = file,
                         onRemove = { onRemovePendingFile(file.uri) },
@@ -1581,7 +1776,7 @@ fun SendScreen(
             modifier = Modifier.fillMaxWidth(),
             color = palette.navigationSurface,
             tonalElevation = 2.dp,
-            border = androidx.compose.foundation.BorderStroke(1.dp, palette.cardBorder),
+            border = BorderStroke(1.dp, palette.cardBorder),
         ) {
             Row(
                 modifier = Modifier
@@ -1628,7 +1823,7 @@ fun SendScreen(
                     onClick = {
                         when {
                             sendAsLink && linkText != null -> onSendLink(linkText)
-                            writtenTextReady -> onSendText(writtenText.orEmpty())
+                            writtenTextReady -> onSendText(writtenText)
                             clipboardReady -> onSend(item)
                         }
 
@@ -1664,13 +1859,17 @@ fun SendScreen(
 private fun PendingFileRow(file: OutgoingFile, onRemove: () -> Unit, onRetry: () -> Unit) {
     val palette = LocalClipxPalette.current
     val failed = file.phase == SendPhase.FAILED
-    val big = file.size > 20L * 1024 * 1024          // small files finish too fast to be worth a bar
+    val big =
+        file.size > 20L * 1024 * 1024          // small files finish too fast to be worth a bar
     val accent = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
     val busy = file.phase != null && !failed
 
     GlassCard(modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp)) {
         Column(Modifier.fillMaxWidth()) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
                 Icon(
                     if (failed) Icons.Filled.ErrorOutline else Icons.AutoMirrored.Filled.InsertDriveFile,
                     contentDescription = null, tint = accent, modifier = Modifier.size(21.dp),
@@ -1689,6 +1888,7 @@ private fun PendingFileRow(file: OutgoingFile, onRemove: () -> Unit, onRetry: ()
                             SendPhase.PREPARING ->
                                 if (big) "Getting ready… ${((file.progress ?: 0f) * 100).toInt()}%  ·  large files take a moment"
                                 else "Getting ready…"
+
                             SendPhase.OFFERING -> "Sending offer…"
                             SendPhase.FAILED -> file.error ?: "Couldn't prepare this file"
                         },
@@ -1708,16 +1908,74 @@ private fun PendingFileRow(file: OutgoingFile, onRemove: () -> Unit, onRetry: ()
             if (file.phase == SendPhase.PREPARING && big) {
                 Spacer(Modifier.height(8.dp))
                 val p = file.progress
-                if (p != null) LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
+                if (p != null) LinearProgressIndicator(
+                    progress = { p },
+                    modifier = Modifier.fillMaxWidth()
+                )
                 else LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
         }
     }
 }
 
+private val LogClock = DateTimeFormatter.ofPattern("HH:mm:ss")
+
+private val LogDay = DateTimeFormatter.ofPattern("EEE d MMM yyyy")
+private val LogStamp = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ssxxx")
+
+/** The bridge's leading UTC timestamp in the device's zone, if the line has one. */
+private fun logTime(line: String) = runCatching {
+    Instant.parse(line.substringBefore(' ')).atZone(ZoneId.systemDefault())
+}.getOrNull()
+
+/** For copied reports: keeps the date and the offset. */
+private fun copyLogLine(line: String): String {
+    val time = logTime(line) ?: return line
+    return LogStamp.format(time) + " " + line.substringAfter(' ')
+}
+
+@Composable
+private fun LogRow(line: String) {
+    val muted = LocalClipxPalette.current.mutedText
+    val accent = MaterialTheme.colorScheme.primary
+    val time = logTime(line)
+    val rest = if (time != null) line.substringAfter(' ') else line
+    val level = rest.substringBefore(' ')
+    val body = rest.substringAfter(' ').trimStart()
+    val levelColor = when (level) {
+        "ERROR" -> com.godiegh.clipx.ui.theme.ClipxError
+        "WARN" -> com.godiegh.clipx.ui.theme.ClipxWarning
+        "INFO" -> accent
+        else -> muted
+    }
+    val text = buildAnnotatedString {
+        if (time != null) withStyle(SpanStyle(color = muted)) { append(LogClock.format(time) + " ") }
+        withStyle(SpanStyle(color = levelColor, fontWeight = FontWeight.Bold)) {
+            append(level.padEnd(5) + " ")
+        }
+        withStyle(SpanStyle(color = muted)) { append(body.substringBefore(' ')) }
+        if (' ' in body) append(" " + body.substringAfter(' '))
+    }
+    SelectionContainer {
+        Text(
+            text,
+            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(6.dp))
+                .background(if (level == "ERROR") levelColor.copy(alpha = 0.08f) else Color.Transparent)
+                .padding(horizontal = 6.dp, vertical = 3.dp),
+        )
+    }
+}
+
 @Composable
 fun DiagnosticsScreen(
     logs: List<String>,
+    guidance: MobileNetworkGuidance?,
+    vpnActive: Boolean,
+    onOpenHelp: (String) -> Unit,
     onBack: () -> Unit,
     onRefresh: () -> Unit,
     onClear: () -> Unit,
@@ -1726,87 +1984,242 @@ fun DiagnosticsScreen(
     val clipboardManager = LocalClipboardManager.current
     val listState = rememberLazyListState()
     val elevated by remember { derivedStateOf { listState.canScrollBackward } }
+    val context = LocalContext.current
+    val version = remember {
+        runCatching {
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName
+        }.getOrNull() ?: "unknown"
+    }
+    val coreStatus = if (guidance != null) "running" else "not reachable"
+    val levels = listOf("Errors", "Warnings", "Info", "Debug")
+    val connectionError by P2pStatus.error.collectAsState()
+    var level by rememberSaveable { mutableStateOf("Debug") }
+    val shown = logs.filter { line ->
+        // Lines read "<time> <LEVEL> <target> <fields>".
+        val rank = when (line.split(' ').getOrNull(1)) {
+            "ERROR" -> 0
+            "WARN" -> 1
+            "INFO" -> 2
+            else -> 3
+        }
+        rank <= levels.indexOf(level)
+    }
+    // -1 or 1 right after a level switch (the side the list comes in from), easing to 0.
+    val listShift = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    // What is wrong, in the user's terms, and the Help topic that says what to do.
+    val problems = buildList {
+        if (guidance != null) {
+            if (guidance.wifiRadio == MobileWifiRadio.OFF) add("Wi-Fi is off." to "no-network")
+            else if (guidance.noNetwork) add("Not connected to a local network." to "no-network")
+            if (guidance.quietNetwork) add("No other Clipx device has been heard." to "discovery")
+            if (guidance.canWifiDirectP2p && ClipxPermissions.nearbyDeclined(context) &&
+                ClipxPermissions.missingNearby(context).isNotEmpty()
+            ) add("Wi-Fi Direct is missing a permission." to "permissions")
+            if (guidance.lastError.isNotEmpty()) add(guidance.lastError to "discovery")
+        }
+        if (vpnActive) add("A VPN is on and may hide nearby devices." to "vpn")
+        connectionError?.let { add(it to "p2p") }
+    }
     LaunchedEffect(Unit) {
         while (true) {
             onRefresh(); delay(1_000.milliseconds)
         }
     }
-    LaunchedEffect(logs.lastOrNull()) { if (logs.isNotEmpty()) listState.animateScrollToItem(logs.lastIndex) }
+    LaunchedEffect(shown.lastOrNull()) {
+        if (shown.isNotEmpty()) listState.animateScrollToItem(shown.lastIndex)
+    }
     Column(modifier = Modifier.fillMaxSize()) {
         ScreenHeader(
-            "Help & diagnostics",
+            "Diagnostics",
             onBack,
             elevated = elevated,
             rightContent = {
-                IconButton(onClick = onRefresh) {
-                    Icon(
-                        Icons.Filled.Refresh,
-                        contentDescription = "Refresh diagnostics",
-                        tint = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-                IconButton(
-                    onClick = { clipboardManager.setText(AnnotatedString(logs.joinToString("\n"))) },
-                    enabled = logs.isNotEmpty()
-                ) {
-                    Icon(
-                        Icons.Filled.ContentCopy,
-                        contentDescription = "Copy diagnostic logs",
-                        tint = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-                IconButton(onClick = onClear, enabled = logs.isNotEmpty()) {
-                    Icon(
-                        Icons.Filled.DeleteForever,
-                        contentDescription = "Clear diagnostic logs",
-                        tint = MaterialTheme.colorScheme.onSurface
-                    )
-                }
+                TextButton(onClick = { onOpenHelp("discovery") }) { Text("Help") }
             },
         )
         GlassCard(modifier = Modifier.padding(horizontal = 18.dp, vertical = 5.dp)) {
             Text(
-                "Live diagnostic logs",
+                "Application version $version · Core status: $coreStatus",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            problems.forEach { (text, topic) ->
+                Text(
+                    "$text  Learn more ›",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpenHelp(topic) }
+                        .padding(vertical = 6.dp),
+                )
+            }
+        }
+        GlassCard(modifier = Modifier.padding(horizontal = 18.dp, vertical = 5.dp)) {
+            Text(
+                "Live logs",
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface
             )
             Spacer(Modifier.height(5.dp))
             Text(
-                "This in-memory feed keeps up to 250 recent ClipX core/bridge events while the app process is running. It is not the full Android system log. Review entries before sharing them.",
+                "This in-memory feed keeps up to 250 recent Clipx core/bridge events while the app process is running. It is not the full Android system log. Review entries before sharing them.",
                 style = MaterialTheme.typography.bodySmall,
                 color = palette.mutedText
             )
         }
-        LazyColumn(
-            state = listState,
+        val logShape = RoundedCornerShape(24.dp) // follows the tab pill's curve
+        Column(
             modifier = Modifier
                 .weight(1f)
-                .fillMaxWidth(),
-            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 16.dp)
+                .fillMaxWidth()
+                .padding(start = 18.dp, end = 18.dp, top = 5.dp, bottom = 12.dp)
+                .clip(logShape)
+                .background(palette.card)
+                .border(1.dp, palette.cardBorder, logShape),
         ) {
-            if (logs.isEmpty()) item {
-                Text(
-                    "Waiting for ClipX events…",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = palette.mutedText,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 16.dp)
-                )
-            } else items(logs) { line ->
-                SelectionContainer {
-                    Text(
-                        line,
-                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 6.dp, vertical = 3.dp)
-                    )
+            GlideTabs(
+                options = levels,
+                selected = levels.indexOf(level),
+                onSelect = { index ->
+                    val from = levels.indexOf(level)
+                    if (index != from) {
+                        level = levels[index]
+                        scope.launch {
+                            listShift.snapTo(if (index > from) 1f else -1f)
+                            listShift.animateTo(
+                                0f,
+                                spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow),
+                            )
+                        }
+                    }
+                },
+                track = false,
+            )
+            HorizontalDivider(color = palette.divider)
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            translationX = listShift.value * 48.dp.toPx()
+                            alpha = 1f - abs(listShift.value).coerceAtMost(1f)
+                        },
+                    // Top room so the floating actions never hide the oldest line.
+                    contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 54.dp, bottom = 14.dp),
+                ) {
+                    if (shown.isEmpty()) item {
+                        Text(
+                            "Waiting for Clipx events…",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = palette.mutedText,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 16.dp),
+                        )
+                    } else itemsIndexed(shown) { index, line ->
+                        val day = logTime(line)?.toLocalDate()
+                        val previous = shown.getOrNull(index - 1)?.let { logTime(it)?.toLocalDate() }
+                        Column {
+                            if (day != null && day != previous) {
+                                Text(
+                                    LogDay.format(day),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = palette.mutedText,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                                )
+                            }
+                            LogRow(line)
+                        }
+                    }
                 }
+                LogActions(
+                    listState = listState,
+                    clearEnabled = logs.isNotEmpty(),
+                    onCopy = {
+                        val header = "Clipx diagnostic report\nApplication version: $version\n" +
+                                "Platform: Android ${android.os.Build.VERSION.RELEASE}\n" +
+                                "Core status: $coreStatus\n\n"
+                        clipboardManager.setText(
+                            AnnotatedString(header + shown.joinToString("\n", transform = ::copyLogLine)),
+                        )
+                    },
+                    onClear = onClear,
+                    modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+                )
             }
         }
     }
 }
 
+
+/** The "…" pill over the logs. Folds away after 5s or when the list is dragged. */
+@Composable
+private fun LogActions(
+    listState: androidx.compose.foundation.lazy.LazyListState,
+    clearEnabled: Boolean,
+    onCopy: () -> Unit,
+    onClear: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalClipxPalette.current
+    var open by rememberSaveable { mutableStateOf(false) }
+    // Drags only: new lines auto-scroll the list and must not close the menu.
+    val dragged by listState.interactionSource.collectIsDraggedAsState()
+    LaunchedEffect(dragged) { if (dragged) open = false }
+    LaunchedEffect(open) {
+        if (open) {
+            delay(5_000.milliseconds)
+            open = false
+        }
+    }
+    Row(
+        modifier = modifier
+            .clip(CircleShape)
+            .background(palette.surface)
+            .border(1.dp, palette.cardBorder, CircleShape)
+            .padding(2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        AnimatedVisibility(
+            visible = open,
+            enter = expandHorizontally(expandFrom = Alignment.End) + fadeIn(),
+            exit = shrinkHorizontally(shrinkTowards = Alignment.End) + fadeOut(),
+        ) {
+            Row {
+                IconButton(onClick = onCopy, modifier = Modifier.size(40.dp)) {
+                    Icon(
+                        Icons.Filled.ContentCopy,
+                        contentDescription = "Copy diagnostic logs",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                IconButton(onClick = onClear, enabled = clearEnabled, modifier = Modifier.size(40.dp)) {
+                    Icon(
+                        Icons.Filled.DeleteForever,
+                        contentDescription = "Clear diagnostic logs",
+                        tint = MaterialTheme.colorScheme.onSurface.copy(
+                            alpha = if (clearEnabled) 1f else 0.4f,
+                        ),
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+        }
+        IconButton(onClick = { open = !open }, modifier = Modifier.size(40.dp)) {
+            Crossfade(targetState = open, label = "logActions") { expanded ->
+                Icon(
+                    if (expanded) Icons.Filled.ChevronRight else Icons.Filled.MoreHoriz,
+                    contentDescription = if (expanded) "Hide log actions" else "Show log actions",
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+    }
+}
 
 @Composable
 private fun CurrentClipboardItem(
@@ -1893,6 +2306,7 @@ private fun formatFileSize(size: Long): String = when {
     else -> "$size B"
 }
 
+@Suppress("UNUSED")
 @Composable
 fun HistoryScreen(
     items: List<ClipxHistoryItem>,
@@ -1919,72 +2333,15 @@ fun HistoryScreen(
     val elevated by remember { derivedStateOf { listState.canScrollBackward } }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        if (search) {
-            TopBarSurface(elevated = elevated) {
-                IconButton(onClick = { query = ""; onSearchChange(false) }) {
-                    Icon(
-                        Icons.Filled.Clear,
-                        contentDescription = "Close search",
-                        tint = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    modifier = Modifier.weight(1f),
-                    singleLine = true,
-                    shape = RoundedCornerShape(50),
-                    placeholder = {
-                        Text(
-                            "Search history",
-                            color = palette.mutedText,
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                    },
-                    trailingIcon = if (query.isNotEmpty()) {
-                        {
-                            IconButton(onClick = { query = "" }) {
-                                Icon(
-                                    Icons.Filled.Clear,
-                                    contentDescription = "Clear search",
-                                    tint = palette.mutedText
-                                )
-                            }
-                        }
-                    } else null,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = MaterialTheme.colorScheme.onBackground,
-                        unfocusedTextColor = MaterialTheme.colorScheme.onBackground,
-                        cursorColor = MaterialTheme.colorScheme.primary,
-                        focusedBorderColor = MaterialTheme.colorScheme.primary,
-                        unfocusedBorderColor = palette.cardBorder,
-                        focusedContainerColor = palette.surface,
-                        unfocusedContainerColor = palette.surface,
-                    ),
-                    textStyle = MaterialTheme.typography.bodyMedium,
-                )
-            }
-        } else {
-            AppTopBar(
-                title = "Clipboard History",
-                onBack = null,
-                elevated = elevated,
-                rightContent = {
-                    IconButton(onClick = { onSearchChange(true) }) {
-                        Icon(
-                            Icons.Filled.Search,
-                            contentDescription = "Search history",
-                            tint = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                    TextButton(onClick = onClearAll, enabled = items.isNotEmpty()) {
-                        Text(
-                            "Clear all",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                },
+        TopBarSurface(elevated = elevated) {
+            HistoryTopBar(
+                search = search,
+                query = query,
+                onQueryChange = { query = it },
+                onSearchChange = onSearchChange,
+                clearEnabled = items.isNotEmpty(),
+                onClearAll = onClearAll,
+                modifier = Modifier.weight(1f),
             )
         }
         LazyColumn(
@@ -2015,6 +2372,132 @@ fun HistoryScreen(
     }
 }
 
+/** History title bar. The search pill grows leftwards out of the search icon. */
+@Composable
+private fun HistoryTopBar(
+    search: Boolean,
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onSearchChange: (Boolean) -> Unit,
+    clearEnabled: Boolean,
+    onClearAll: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalClipxPalette.current
+    val accent = MaterialTheme.colorScheme.primary
+    val focus = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    val density = LocalDensity.current
+    var clearWidth by remember { mutableIntStateOf(0) }
+    val progress by animateFloatAsState(
+        if (search) 1f else 0f,
+        spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+        label = "historySearch",
+    )
+    val p = progress.coerceIn(0f, 1f)
+    val close = {
+        focusManager.clearFocus()
+        onQueryChange("")
+        onSearchChange(false)
+    }
+    BackHandler(enabled = search, onBack = close)
+
+    BoxWithConstraints(modifier.height(48.dp), contentAlignment = Alignment.CenterEnd) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth().alpha(1f - p),
+        ) {
+            Text(
+                "Clipboard History",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(onClick = { onSearchChange(true) }, enabled = !search) {
+                Icon(
+                    Icons.Filled.Search,
+                    contentDescription = "Search history",
+                    tint = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            TextButton(
+                onClick = onClearAll,
+                enabled = clearEnabled && !search,
+                modifier = Modifier.onSizeChanged { clearWidth = it.width },
+            ) {
+                Text(
+                    "Clear all",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+        }
+
+        if (search || p > 0.01f) {
+            val clearDp = with(density) { clearWidth.toDp() }
+            LaunchedEffect(search) { if (search) focus.requestFocus() }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .padding(end = lerp(clearDp, 0.dp, p))
+                    .width(lerp(40.dp, maxWidth, p))
+                    .height(38.dp)
+                    .graphicsLayer { alpha = (p * 3f).coerceAtMost(1f) }
+                    .clip(CircleShape)
+                    .background(palette.surface)
+                    .border(1.dp, accent.copy(alpha = 0.55f), CircleShape),
+            ) {
+                IconButton(onClick = close, modifier = Modifier.size(38.dp)) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Close search",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+                BasicTextField(
+                    value = query,
+                    onValueChange = onQueryChange,
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                        color = MaterialTheme.colorScheme.onSurface,
+                    ),
+                    cursorBrush = SolidColor(accent),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
+                    modifier = Modifier.weight(1f).focusRequester(focus),
+                    decorationBox = { field ->
+                        Box(contentAlignment = Alignment.CenterStart) {
+                            if (query.isEmpty()) {
+                                Text(
+                                    "Search history",
+                                    color = palette.mutedText,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 1,
+                                )
+                            }
+                            field()
+                        }
+                    },
+                )
+                if (query.isNotEmpty()) {
+                    IconButton(onClick = { onQueryChange("") }, modifier = Modifier.size(38.dp)) {
+                        Icon(
+                            Icons.Filled.Clear,
+                            contentDescription = "Clear search",
+                            tint = palette.mutedText,
+                            modifier = Modifier.size(17.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun HistoryListItem(
     item: ClipxHistoryItem,
@@ -2026,8 +2509,8 @@ private fun HistoryListItem(
     onCancel: () -> Unit = {},
 ) {
     val palette = LocalClipxPalette.current
-    // A running download can be paused or cancelled; a paused or interrupted one
-    // can be resumed or cancelled. "saving" has no controls: all bytes arrived.
+    // A running download can be paused or canceled; a paused or interrupted one
+    // can be resumed or canceled. "saving" has no controls: all bytes arrived.
     val transferRunning =
         transfer?.state == "requesting" || transfer?.state == "receiving" || transfer?.state == "sending"
     val transferPaused = transfer?.state == "paused" || transfer?.state == "interrupted"
@@ -2123,7 +2606,7 @@ private fun HistoryListItem(
         if (item.type == ClipType.FILE) {
             when {
                 transfer?.state == "requesting" || transfer?.state == "saving" -> {
-                    androidx.compose.material3.LinearProgressIndicator(
+                    LinearProgressIndicator(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 4.dp, vertical = 5.dp),
@@ -2131,7 +2614,7 @@ private fun HistoryListItem(
                 }
 
                 else -> {
-                    androidx.compose.material3.LinearProgressIndicator(
+                    LinearProgressIndicator(
                         progress = { if (item.fileDownloaded || transfer?.state == "complete") 1f else transferPercent },
                         modifier = Modifier
                             .fillMaxWidth()
@@ -2145,7 +2628,12 @@ private fun HistoryListItem(
                     transfer?.state == "receiving" -> "Downloading · ${"%.0f".format(transferPercent * 100)}%"
                     transfer?.state == "saving" -> "Saving file…"
                     transfer?.state == "paused" -> "Paused · ${"%.0f".format(transferPercent * 100)}% · tap to resume"
-                    transfer?.state == "interrupted" -> "Interrupted · ${"%.0f".format(transferPercent * 100)}% · tap to resume"
+                    transfer?.state == "interrupted" -> "Interrupted · ${
+                        "%.0f".format(
+                            transferPercent * 100
+                        )
+                    }% · tap to resume"
+
                     transfer?.state == "cancelled" -> "Download cancelled · tap to download again"
                     transfer?.state == "expired" -> "Offer expired"
                     item.fileDownloaded -> "Download finished"
@@ -2179,4 +2667,110 @@ private fun connectionLabel(status: ConnectionStatus): String = when (status) {
     ConnectionStatus.CONNECTING -> "Connecting…"
     ConnectionStatus.DISCONNECTED -> "Disconnected"
     ConnectionStatus.UNAVAILABLE -> "Unavailable"
+}
+
+/**
+ * The questions a scanned network can raise. They live above every screen,
+ * because a code can be scanned from more than one of them.
+ */
+@Composable
+fun JoinDialogs(model: NetworkGuidanceModel, onOpenVpnSettings: () -> Unit) {
+    // A VPN is on: it can block the connection, and only the user can turn it off.
+    model.vpnWarning?.let {
+        AlertDialog(
+            onDismissRequest = model::cancelVpnWarning,
+            title = { Text("A VPN is on") },
+            text = {
+                Text(
+                    "A VPN can stop Clipx from reaching the other device. " +
+                            "Turn it off first, then scan the code again."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    model.cancelVpnWarning()
+                    onOpenVpnSettings()
+                }) { Text("Open VPN settings") }
+            },
+            dismissButton = { TextButton(onClick = model::confirmVpnWarning) { Text("Join anyway") } },
+        )
+    }
+
+    // A join that would replace the Wi-Fi connection the phone has now.
+    model.pendingJoin?.let { (ssid, _) ->
+        AlertDialog(
+            onDismissRequest = model::cancelJoin,
+            title = { Text("Leave your current network?") },
+            text = {
+                Text("Joining \"$ssid\" can disconnect this phone from the Wi-Fi network it is on now.")
+            },
+            confirmButton = { TextButton(onClick = model::confirmJoin) { Text("Join anyway") } },
+            dismissButton = { TextButton(onClick = model::cancelJoin) { Text("Cancel") } },
+        )
+    }
+
+    // How to join the scanned network.
+    model.joinChoice?.let { (ssid, _) ->
+        var rememberChoice by remember { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = model::cancelJoinChoice,
+            title = { Text("Join this network") },
+            text = {
+                Column {
+                    Text(
+                        "How should this phone join \"$ssid\"?\n\nJoin with Android saves it like a " +
+                                "normal Wi-Fi network, which can be faster on some phones."
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .padding(top = 8.dp)
+                            .clickable { rememberChoice = !rememberChoice },
+                    ) {
+                        Checkbox(
+                            checked = rememberChoice,
+                            onCheckedChange = { rememberChoice = it })
+                        Text("Remember my choice")
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { model.chooseJoin(JoinMode.ANDROID, rememberChoice) }) {
+                    Text("Join with Android")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { model.chooseJoin(JoinMode.CLIPX, rememberChoice) }) {
+                    Text("Join with Clipx")
+                }
+            },
+        )
+    }
+}
+
+/** Explains "Display over other apps" before sending the user to Android's screen for it. */
+@Composable
+internal fun OverlayPermissionDialog(onDismiss: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Allow display over other apps") },
+        text = {
+            Text(
+                "The floating button needs Android's \"Display over other apps\" " +
+                        "permission so it can stay on screen while you use other apps. " +
+                        "Clipx will not read your clipboard in the background; it only " +
+                        "reads it when you tap the button."
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                onDismiss()
+                FloatingButtonPrefs.markPendingEnable(context, true)
+                (context.applicationContext as ClipxApplication).holdCore("overlay-settings")
+                context.startActivity(FloatingButtonPrefs.overlayPermissionIntent(context))
+            }) { Text("Open settings") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }

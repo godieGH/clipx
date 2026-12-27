@@ -16,6 +16,7 @@ use tokio_tungstenite::{
 };
 use uuid::Uuid;
 
+use super::netlink::NetworkLinkManager;
 use super::tls::{PeerIo, TLS_HANDSHAKE_BYTE, TlsContext};
 use super::transport_profile::{InboundMessageProfile, MessageTrace};
 use crate::device::identity::{DeviceIdentity, fingerprint_hex};
@@ -23,6 +24,10 @@ use crate::message::proto::{self, peer_message::Body};
 
 const MAX_INBOUND_CONNECTIONS: usize = 32;
 const TLS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a dial may take in total.
+const TCP_CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
+/// How long the first, link-bound attempt gets before the plain one is tried.
+const BOUND_CONNECT_TIMEOUT: Duration = Duration::from_secs(4);
 #[derive(Debug, Clone)]
 pub struct ConnectedDevice {
     pub id: String,
@@ -38,6 +43,12 @@ pub enum TransportEvent {
         connection_id: String,
     },
     ConnectFailed(String),
+    /// Result of `TransportCommand::ProbeConnection`.
+    ProbeFinished {
+        device_id: String,
+        connection_id: String,
+        alive: bool,
+    },
     /// A decoded PeerMessage from an identified device. Pre-transport
     /// variants are consumed by DeviceManager; Body::Clipboard is defined
     /// but not routed anywhere yet.
@@ -92,6 +103,13 @@ pub enum TransportCommand {
     ListConnections {
         reply_to: oneshot::Sender<Vec<ConnectedDevice>>,
     },
+    /// Pings one connection and reports whether anything arrived from the
+    /// peer within `timeout`. Answered with `TransportEvent::ProbeFinished`.
+    ProbeConnection {
+        device_id: String,
+        connection_id: String,
+        timeout: Duration,
+    },
 }
 
 enum Registration {
@@ -102,6 +120,7 @@ enum Registration {
         outbound_tx: mpsc::Sender<OutboundFrame>,
         reply_to: Option<oneshot::Sender<bool>>,
         allow_duplicate: bool,
+        last_rx: watch::Receiver<Instant>,
     },
     Failed {
         device_id: String,
@@ -125,6 +144,7 @@ struct Conn {
     connection_id: String,
     addr: SocketAddr,
     outbound_tx: mpsc::Sender<OutboundFrame>,
+    last_rx: watch::Receiver<Instant>,
 }
 
 pub struct Transport {
@@ -143,6 +163,9 @@ pub struct Transport {
     // how many concurrent connections
     inbound_slots: Arc<Semaphore>,
     tls: Arc<TlsContext>,
+    /// Used to bind outgoing connections to the link that reaches the peer,
+    /// on platforms where that is needed (Android).
+    links: Option<NetworkLinkManager>,
 }
 
 impl Transport {
@@ -182,6 +205,7 @@ impl Transport {
         command_rx: mpsc::UnboundedReceiver<TransportCommand>,
         event_tx: mpsc::UnboundedSender<TransportEvent>,
         identity: &DeviceIdentity,
+        links: Option<NetworkLinkManager>,
     ) -> std::io::Result<Self> {
         let tls = TlsContext::new(identity)
             .map(Arc::new)
@@ -199,6 +223,7 @@ impl Transport {
             register_rx,
             inbound_slots: Arc::new(Semaphore::new(MAX_INBOUND_CONNECTIONS)),
             tls,
+            links,
         })
     }
 
@@ -473,6 +498,50 @@ impl Transport {
                     .collect();
                 let _ = reply_to.send(devices);
             }
+            TransportCommand::ProbeConnection {
+                device_id,
+                connection_id,
+                timeout,
+            } => {
+                let Some(conn) = self
+                    .connections
+                    .get(&device_id)
+                    .filter(|c| c.connection_id == connection_id)
+                else {
+                    let _ = self.event_tx.send(TransportEvent::ProbeFinished {
+                        device_id,
+                        connection_id,
+                        alive: false,
+                    });
+                    return;
+                };
+                let outbound_tx = conn.outbound_tx.clone();
+                let mut last_rx = conn.last_rx.clone();
+                let event_tx = self.event_tx.clone();
+                tokio::spawn(async move {
+                    let sent = Instant::now();
+                    let ping = OutboundFrame {
+                        message: WsMessage::Ping(Vec::new().into()),
+                        enqueued_at: sent,
+                        trace: None,
+                    };
+                    // A full queue means the socket is busy; still wait for inbound.
+                    let closed = matches!(
+                        outbound_tx.try_send(ping),
+                        Err(mpsc::error::TrySendError::Closed(_))
+                    );
+                    let alive = !closed
+                        && matches!(
+                            tokio::time::timeout(timeout, last_rx.wait_for(|t| *t > sent)).await,
+                            Ok(Ok(_))
+                        );
+                    let _ = event_tx.send(TransportEvent::ProbeFinished {
+                        device_id,
+                        connection_id,
+                        alive,
+                    });
+                });
+            }
         }
     }
 
@@ -485,6 +554,7 @@ impl Transport {
                 outbound_tx,
                 reply_to,
                 allow_duplicate,
+                last_rx,
             } => {
                 if self.connections.contains_key(&device_id) {
                     if allow_duplicate {
@@ -496,6 +566,7 @@ impl Transport {
                                     connection_id: connection_id.clone(),
                                     addr,
                                     outbound_tx,
+                                    last_rx,
                                 },
                             ),
                         );
@@ -518,6 +589,7 @@ impl Transport {
                         connection_id: connection_id.clone(),
                         addr,
                         outbound_tx,
+                        last_rx,
                     },
                 );
                 if let Some(r) = reply_to {
@@ -573,33 +645,32 @@ impl Transport {
         let register_tx = self.register_tx.clone();
         let event_tx = self.event_tx.clone();
         let tls = self.tls.clone();
+        let links = self.links.clone();
 
         tokio::spawn(async move {
             let tcp_started = Instant::now();
-            let stream = match tokio::time::timeout(
-                Duration::from_secs(8),
-                TcpStream::connect(addr),
-            )
-            .await
-            {
-                Ok(Ok(s)) => s,
-                Ok(Err(e)) => {
-                    tracing::warn!("connect to {device_id} at {addr} failed: {e}");
-                    let _ = register_tx.send(Registration::Failed {
-                        device_id,
-                        reply_to: Some(reply_to),
-                    });
-                    return;
-                }
-                Err(_) => {
-                    tracing::warn!("connect to {device_id} at {addr} timed out");
-                    let _ = register_tx.send(Registration::Failed {
-                        device_id,
-                        reply_to: Some(reply_to),
-                    });
-                    return;
-                }
-            };
+            let stream =
+                match tokio::time::timeout(TCP_CONNECT_TIMEOUT, connect_tcp(addr, links.as_ref()))
+                    .await
+                {
+                    Ok(Ok(s)) => s,
+                    Ok(Err(e)) => {
+                        tracing::warn!("connect to {device_id} at {addr} failed: {e}");
+                        let _ = register_tx.send(Registration::Failed {
+                            device_id,
+                            reply_to: Some(reply_to),
+                        });
+                        return;
+                    }
+                    Err(_) => {
+                        tracing::warn!("connect to {device_id} at {addr} timed out");
+                        let _ = register_tx.send(Registration::Failed {
+                            device_id,
+                            reply_to: Some(reply_to),
+                        });
+                        return;
+                    }
+                };
             let _ = stream.set_nodelay(true);
             tracing::debug!(%device_id, %addr, tcp_connect_us = tcp_started.elapsed().as_micros() as u64, "outbound TCP connection established");
 
@@ -657,6 +728,7 @@ impl Transport {
             tracing::debug!(%device_id, %addr, websocket_handshake_us = ws_started.elapsed().as_micros() as u64, "outbound WebSocket handshake completed");
             let connection_id = Uuid::new_v4().to_string();
             let (outbound_tx, outbound_rx) = mpsc::channel(8);
+            let (last_rx_tx, last_rx) = watch::channel(Instant::now());
             let _ = register_tx.send(Registration::Ok {
                 device_id: device_id.clone(),
                 connection_id: connection_id.clone(),
@@ -664,6 +736,7 @@ impl Transport {
                 outbound_tx,
                 reply_to: Some(reply_to),
                 allow_duplicate: false,
+                last_rx,
             });
             run_connection(
                 ws,
@@ -673,6 +746,7 @@ impl Transport {
                 event_tx,
                 register_tx.clone(),
                 use_tls,
+                last_rx_tx,
             )
             .await;
         });
@@ -716,8 +790,12 @@ impl Transport {
                         return;
                     }
                 }
-            } else {
+            } else if cfg!(debug_assertions) {
+                // Debug only: tests/emulator has no TLS.
                 (Box::new(stream), None)
+            } else {
+                tracing::warn!("plaintext connection from {addr} refused; TLS is required");
+                return;
             };
 
             let mut ws = match tokio::time::timeout(Duration::from_secs(10), accept_async(io)).await
@@ -786,6 +864,7 @@ impl Transport {
 
             let connection_id = Uuid::new_v4().to_string();
             let (outbound_tx, outbound_rx) = mpsc::channel(8);
+            let (last_rx_tx, last_rx) = watch::channel(Instant::now());
             let (accepted_tx, accepted_rx) = oneshot::channel();
             if register_tx
                 .send(Registration::Ok {
@@ -795,6 +874,7 @@ impl Transport {
                     outbound_tx,
                     reply_to: Some(accepted_tx),
                     allow_duplicate,
+                    last_rx,
                 })
                 .is_err()
             {
@@ -824,10 +904,70 @@ impl Transport {
                 event_tx,
                 register_tx.clone(),
                 tls_peer_key.is_some(),
+                last_rx_tx,
             )
             .await;
         });
     }
+}
+
+/// Opens the TCP connection to a peer.
+///
+/// On platforms that need it (Android), the socket is first bound to the link
+/// that reaches the peer. Without that, the system sends it over the default
+/// network (the router's Wi-Fi, a VPN or mobile data), which cannot reach a
+/// peer on a network this device joined for itself: the peer could connect to
+/// us, but we could never connect to the peer.
+///
+/// Binding is best effort. If the bound attempt fails, one plain attempt is
+/// made, so a link that cannot be bound never makes things worse than before.
+async fn connect_tcp(
+    addr: SocketAddr,
+    links: Option<&NetworkLinkManager>,
+) -> std::io::Result<TcpStream> {
+    if let Some(links) = links
+        && links.requires_socket_binding()
+        && addr.is_ipv4()
+    {
+        match connect_bound(addr, links).await {
+            Ok(Some(stream)) => return Ok(stream),
+            Ok(None) => {}
+            Err(error) => {
+                tracing::debug!(%addr, %error, "link-bound connect failed; trying the default route");
+            }
+        }
+    }
+    TcpStream::connect(addr).await
+}
+
+/// One attempt through the link that reaches `addr`. `Ok(None)` means no link
+/// needed binding, so the caller should connect normally.
+async fn connect_bound(
+    addr: SocketAddr,
+    links: &NetworkLinkManager,
+) -> std::io::Result<Option<TcpStream>> {
+    use socket2::{Domain, Protocol, SockAddr, Socket, Type};
+
+    let socket = Socket::new(Domain::IPV4, Type::STREAM, Some(Protocol::TCP))?;
+    match links.bind_socket_to_peer(&socket, addr.ip()).await {
+        Ok(true) => tracing::debug!(%addr, "outgoing connection bound to the peer's link"),
+        Ok(false) => return Ok(None),
+        Err(error) => {
+            return Err(std::io::Error::other(format!(
+                "could not bind to the peer's link: {error}"
+            )));
+        }
+    }
+    // A blocking connect with a deadline keeps this independent of how the
+    // platform reports an in-progress connect on a non-blocking socket.
+    let std_stream = tokio::task::spawn_blocking(move || {
+        socket.connect_timeout(&SockAddr::from(addr), BOUND_CONNECT_TIMEOUT)?;
+        socket.set_nonblocking(true)?;
+        Ok::<_, std::io::Error>(std::net::TcpStream::from(socket))
+    })
+    .await
+    .map_err(std::io::Error::other)??;
+    Ok(Some(TcpStream::from_std(std_stream)?))
 }
 
 const PING_INTERVAL: Duration = Duration::from_secs(15);
@@ -845,10 +985,12 @@ async fn run_connection(
     event_tx: mpsc::UnboundedSender<TransportEvent>,
     register_tx: mpsc::UnboundedSender<Registration>,
     tls: bool,
+    last_rx_tx: watch::Sender<Instant>,
 ) {
     tracing::debug!(%device_id, %connection_id, "transport connection task started");
     let mut ping_interval = tokio::time::interval(PING_INTERVAL);
     let mut last_rx = Instant::now();
+    last_rx_tx.send_replace(last_rx);
     // ACK-path profiling: when the last FileChunk finished `ws.send`, and when
     // the last FileChunk frame arrived from the peer.
     let mut last_big_send_done: Option<Instant> = None;
@@ -934,6 +1076,11 @@ async fn run_connection(
             }
             incoming = ws.next() => {
                 last_rx = Instant::now();
+                if let Some(Ok(m)) = &incoming
+                    && !m.is_close()
+                {
+                    last_rx_tx.send_replace(last_rx);
+                }
                 match incoming {
                     Some(Ok(WsMessage::Binary(bytes))) => {
                         // Frame fully read from the socket: this is its arrival time.

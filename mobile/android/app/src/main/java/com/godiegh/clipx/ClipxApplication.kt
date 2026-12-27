@@ -9,7 +9,9 @@ import com.godiegh.clipx.ui.ClipxSheetController
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 
@@ -39,11 +41,14 @@ class ClipxApplication : Application() {
         unreadClipboardPromptIds.remove(promptId)
         return unreadClipboardPromptIds.size
     }
+
     @Volatile
     var bridgeService: BridgeService? = null
         private set
 
     private val _bridge = MutableStateFlow<BridgeService?>(null)
+
+    val bridgeFlow: StateFlow<BridgeService?> = _bridge.asStateFlow()
 
     @Volatile
     var isActivityVisible: Boolean = false
@@ -74,9 +79,33 @@ class ClipxApplication : Application() {
 
     suspend fun awaitBridgeService(): BridgeService = _bridge.filterNotNull().first()
 
+    private val holds = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
+    val isCoreHeld: Boolean
+        get() {
+            val now = android.os.SystemClock.elapsedRealtime()
+            holds.entries.removeIf { it.value <= now }
+            return holds.isNotEmpty()
+        }
+
+    /** Call right before opening a screen the app expects to come back from. */
+    fun holdCore(reason: String, maxMs: Long = 5 * 60_000L) {
+        holds[reason] = android.os.SystemClock.elapsedRealtime() + maxMs
+        // Safety net only: if the user never returns, the core can stop.
+        mainHandler.postDelayed(
+            { ClipxCoreForegroundService.stopIfNotNeeded(this) }, maxMs + 1_000
+        )
+    }
+
+    fun clearHolds() {
+        holds.clear()
+    }
+
     override fun onCreate() {
         super.onCreate()
         initLogging()
+        AppPrefs.load(this)
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
 
             override fun onActivityCreated(
@@ -87,7 +116,9 @@ class ClipxApplication : Application() {
             override fun onActivityStarted(activity: Activity) {
                 startedActivityCount++
                 isActivityVisible = startedActivityCount > 0
-                transferNotifications.hideLiveTransfers()
+                if (NotificationPrefs.onlyInBackground(this@ClipxApplication)) {
+                    transferNotifications.hideLiveTransfers()
+                }
             }
 
             override fun onActivityResumed(activity: Activity) {
@@ -98,6 +129,7 @@ class ClipxApplication : Application() {
                  * another window. Keep the existing one-shot clipboard check.
                  */
                 onActiveClipboardCheck?.invoke()
+                if (activity is MainActivity) holds.clear()
             }
 
             override fun onActivityPaused(activity: Activity) = Unit
@@ -141,6 +173,20 @@ class ClipxApplication : Application() {
 sealed interface CoreUiEvent {
     data object DevicesChanged : CoreUiEvent
     data object ClipboardChanged : CoreUiEvent
-    data class PairingChanged(val deviceId: String, val state: Int, val message: String) : CoreUiEvent
-    data class FileTransferChanged(val entryId: String, val fileId: String, val fileName: String, val direction: String, val done: Long, val total: Long, val state: String, val message: String, val deviceId: String = "", val deviceName: String = "", val canPause: Boolean = false) : CoreUiEvent
+    data class PairingChanged(val deviceId: String, val state: Int, val message: String) :
+        CoreUiEvent
+
+    data class FileTransferChanged(
+        val entryId: String,
+        val fileId: String,
+        val fileName: String,
+        val direction: String,
+        val done: Long,
+        val total: Long,
+        val state: String,
+        val message: String,
+        val deviceId: String = "",
+        val deviceName: String = "",
+        val canPause: Boolean = false
+    ) : CoreUiEvent
 }

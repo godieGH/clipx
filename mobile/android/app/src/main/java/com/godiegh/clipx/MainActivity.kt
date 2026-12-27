@@ -1,10 +1,11 @@
 package com.godiegh.clipx
 
-import android.os.Bundle
 import android.Manifest
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -36,15 +37,9 @@ class MainActivity : ComponentActivity() {
      */
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val wanted = buildList {
-            if (Build.VERSION.SDK_INT >= 33) {
-                add(Manifest.permission.POST_NOTIFICATIONS)
-                add(Manifest.permission.NEARBY_WIFI_DEVICES)
-            } else {
-                add(Manifest.permission.ACCESS_FINE_LOCATION)
-            }
-        }.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
-        if (wanted.isNotEmpty()) requestPermissions(wanted.toTypedArray(), 100)
+        // Only notifications matter from the start. Nearby-device permissions
+        // are asked for by the feature that needs them.
+        if (savedInstanceState == null) explainNotifications()
         enableEdgeToEdge()
         handleShareIntent(intent)
         setContent {
@@ -52,6 +47,40 @@ class MainActivity : ComponentActivity() {
                 ClipxApp(coreViewModel)
             }
         }
+    }
+
+    private fun explainNotifications() {
+        if (Build.VERSION.SDK_INT < 33 ||
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED ||
+            ClipxPermissions.notificationsAsked(this)
+        ) return
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Stay informed")
+            .setMessage(
+                "Allow notifications so Clipx can show transfer progress and tell you when " +
+                        "devices send you something. Clipx still works if you say no, but " +
+                        "you may miss requests while it is in the background."
+            )
+            .setPositiveButton("Continue") { _, _ ->
+                ClipxPermissions.markNotificationsAsked(this)
+                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 100)
+            }
+            .setNegativeButton("Not now") { _, _ ->
+                ClipxPermissions.markNotificationsAsked(this)
+            }
+            .show()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        // The core only says things about the network while someone can see them.
+        coreViewModel.setUiVisible(true)
+    }
+
+    override fun onStop() {
+        coreViewModel.setUiVisible(false)
+        super.onStop()
     }
 
     override fun onPostResume() {
@@ -68,22 +97,24 @@ class MainActivity : ComponentActivity() {
         coreViewModel.refreshFloatingButtonState(this)
     }
 
-    @Deprecated("This method has been deprecated in favor of using the Activity Result API\n" +
-            "      which brings increased type safety via an {@link ActivityResultContract} and the prebuilt\n" +
-            "      contracts for common intents available in\n" +
-            "      {@link androidx.activity.result.contract.ActivityResultContracts}, provides hooks for\n" +
-            "      testing, and allow receiving results in separate, testable classes independent from your\n" +
-            "      activity. Use\n" +
-            "      {@link #registerForActivityResult(ActivityResultContract, ActivityResultCallback)} passing\n" +
-            "      in a {@link RequestMultiplePermissions} object for the {@link ActivityResultContract} and\n" +
-            "      handling the result in the {@link ActivityResultCallback#onActivityResult(Object) callback}.")
+    @Deprecated(
+        "This method has been deprecated in favor of using the Activity Result API\n" +
+                "      which brings increased type safety via an {@link ActivityResultContract} and the prebuilt\n" +
+                "      contracts for common intents available in\n" +
+                "      {@link androidx.activity.result.contract.ActivityResultContracts}, provides hooks for\n" +
+                "      testing, and allow receiving results in separate, testable classes independent from your\n" +
+                "      activity. Use\n" +
+                "      {@link #registerForActivityResult(ActivityResultContract, ActivityResultCallback)} passing\n" +
+                "      in a {@link RequestMultiplePermissions} object for the {@link ActivityResultContract} and\n" +
+                "      handling the result in the {@link ActivityResultCallback#onActivityResult(Object) callback}."
+    )
     override fun onRequestPermissionsResult(
         requestCode: Int,
         permissions: Array<String>,
         grantResults: IntArray,
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        // Lets the service start Wi-Fi Direct now that the permission may exist.
+        // Lets the service post its notification now that it may.
         ClipxCoreForegroundService.start(this)
     }
 
@@ -109,7 +140,11 @@ class MainActivity : ComponentActivity() {
             intent.getParcelableExtra<android.net.Uri>(Intent.EXTRA_STREAM)?.let(::add)
             intent.getParcelableArrayListExtra<android.net.Uri>(Intent.EXTRA_STREAM)
                 ?.let { addAll(it) }
-            intent.clipData?.let { clip -> for (i in 0 until clip.itemCount) clip.getItemAt(i).uri?.let(::add) }
+            intent.clipData?.let { clip ->
+                for (i in 0 until clip.itemCount) clip.getItemAt(i).uri?.let(
+                    ::add
+                )
+            }
         }.distinct()
         if (uris.isNotEmpty()) coreViewModel.enqueueFiles(this, uris)
         else intent.getStringExtra(Intent.EXTRA_TEXT)?.let(coreViewModel::enqueueSharedText)

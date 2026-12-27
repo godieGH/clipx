@@ -2,7 +2,7 @@ package com.godiegh.clipx.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Brand tokens. Keep the exact documented ClipX blue from the desktop app.
+// Brand tokens. Keep the exact documented Clipx blue from the desktop app.
 val ClipxBlue = Color(0xFF396CD8)
 val ClipxBlueHover = Color(0xFF2F5BC0)
 val ClipxBluePressed = Color(0xFF264B9E)

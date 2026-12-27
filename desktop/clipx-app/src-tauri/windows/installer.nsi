@@ -384,7 +384,7 @@ Function PageLeaveReinstall
   reinst_done:
 FunctionEnd
 
-; CLIPX: components page (Send with ClipX / clipx CLI), before the directory page.
+; CLIPX: components page (Send with Clipx / clipx CLI), before the directory page.
 ; The sections themselves come from NSIS_HOOK_COMPONENTS in hooks.nsh.
 !define MUI_COMPONENTSPAGE_SMALLDESC
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
@@ -649,7 +649,7 @@ Section "-WebView2"
 SectionEnd
 
 ; CLIPX: visible as the required, read-only row of the components page
-Section "!ClipX app and core (required)" SecClipxMain
+Section "!Clipx app and core (required)" SecClipxMain
   SetOutPath $INSTDIR
 
   !ifmacrodef NSIS_HOOK_PREINSTALL

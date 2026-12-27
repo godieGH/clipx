@@ -12,6 +12,11 @@ fn main() {
     config.type_attribute("clipx.PairingEvent.State", "#[derive(serde::Serialize)]");
     config.type_attribute("clipx.FileTransferEvent", "#[derive(serde::Serialize)]");
 
+    config.type_attribute(
+        "clipx.LogEntry",
+        "#[derive(serde::Serialize)] #[serde(rename_all = \"camelCase\")]",
+    );
+
     config
         .compile_protos(&["../../protos/clipx.proto"], &["../../protos/"])
         .unwrap();

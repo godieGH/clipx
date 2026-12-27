@@ -18,6 +18,7 @@ const TRUSTED_DEVICES_FILE: &str = "trusted_devices.json";
 const IDENTITY_KEY_FILE: &str = "identity_key";
 const WEBSOCKET_SERVER_PORT: u32 = 8080;
 const CLIPBOARD_HISTORY_FILE: &str = "clipboard_history.json";
+static PREFERRED_WS_PORT: AtomicU32 = AtomicU32::new(WEBSOCKET_SERVER_PORT);
 static CONFIG_ROOT: OnceLock<PathBuf> = OnceLock::new();
 static DEVICE_NAME_OVERRIDE: OnceLock<String> = OnceLock::new();
 const MIGRATED_MARKER: &str = ".migrated";
@@ -54,11 +55,17 @@ pub type ThisDeviceCapabilities = Vec<PeerCapabilities>;
 // capability and leaves both versions alone, so old builds keep pairing and transferring and only
 // lose that feature. Bump versions only for changes an old peer would mishandle, and raise
 // MINI_PROTO_VERSION only when old builds should stop being supported at all.
-pub const PROTO_VERSION: u32 = 1;
+// v2: pairing handshake reworked to commit-then-reveal (PeerPairChallenge now
+// carries a commit, not a plaintext nonce; two new messages, PeerPairChallengeAck
+// and PeerPairReveal). Closes a forgery where an on-path party picked its own
+// nonce after seeing both public keys and could grind a matching confirmation
+// code. v1 and v2 builds cannot pair or connect with each other at all — see
+// README "Breaking protocol change" note and device/pairing.rs.
+pub const PROTO_VERSION: u32 = 2;
 // Bump when proto message field is removed, retyped, renumbered, reused a field number
 // semantic change would make peer misbehave not just ignoring. The old protocol is unsafe
 // just to limit which min old builds this current build can support
-pub const MINI_PROTO_VERSION: u32 = 1;
+pub const MINI_PROTO_VERSION: u32 = 2;
 
 /// For mobile Oses — Android/Ios have a real human-readable device name
 /// that only the platform layer can resolve, so it's supplied here the
@@ -190,7 +197,38 @@ pub fn clipboard_history_path() -> PathBuf {
 /// something else, so anything peers can observe must use
 /// `get_effective_ws_port()` instead.
 pub fn get_ws_port() -> u32 {
-    WEBSOCKET_SERVER_PORT
+    PREFERRED_WS_PORT.load(Ordering::Acquire)
+}
+
+/// The user's chosen port, set before the listener binds.
+pub fn set_preferred_ws_port(port: u16) {
+    PREFERRED_WS_PORT.store(u32::from(port), Ordering::Release);
+}
+
+pub fn settings_path() -> PathBuf {
+    state_dir().join("settings.json")
+}
+
+/// Its presence asks the next start to make a new identity.
+pub fn identity_reset_marker_path() -> PathBuf {
+    state_dir().join("reset-identity")
+}
+
+/// Removes the identity and the trust tied to it, if a reset was asked for.
+/// Must run before the identity is loaded. The marker goes last, so an
+/// interrupted reset is finished on the following start.
+pub fn apply_pending_identity_reset() -> std::io::Result<()> {
+    let marker = identity_reset_marker_path();
+    if !marker.exists() {
+        return Ok(());
+    }
+    for path in [identity_key_path(), trusted_devices_path()] {
+        match fs::remove_file(path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+    }
+    fs::remove_file(marker)
 }
 
 /// The port the WS listener actually bound; 0 = not bound yet. Overwritten on

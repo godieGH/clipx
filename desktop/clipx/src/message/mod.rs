@@ -162,6 +162,113 @@ pub mod types {
             }
         }
     }
+
+    /// One usable local network link.
+    #[derive(Debug, Serialize, Deserialize, Clone)]
+    #[serde(rename_all = "camelCase")]
+    pub struct GuidanceLink {
+        pub name: String,
+        /// `ethernet`, `wifi`, `wifi_direct` or `other`. `other` means the
+        /// platform could not classify it, so no medium should be named.
+        pub kind: String,
+    }
+
+    /// What the Core Controller observed about the network: independent facts
+    /// the UI turns into whatever it shows. It says nothing about layout.
+    #[derive(Serialize, Deserialize, Clone)]
+    #[serde(rename_all = "camelCase")]
+    pub struct NetworkGuidance {
+        /// `unknown`, `on`, `off` or `unavailable`.
+        pub wifi_radio: String,
+        /// `idle`, `enabling`, `waiting`, `connected` or `notConnected`.
+        pub wifi_flow: String,
+        pub no_network: bool,
+        pub quiet_network: bool,
+        /// Joining a Wi-Fi network would replace the current connection.
+        pub join_may_disconnect: bool,
+        pub links: Vec<GuidanceLink>,
+        pub can_enable_wifi: bool,
+        pub can_start_group: bool,
+        pub can_start_hotspot: bool,
+        /// The hotspot can be asked for the 5 GHz band right now.
+        pub can_choose_hotspot_band: bool,
+        pub can_join_network: bool,
+        /// The action in progress, or empty.
+        pub busy: String,
+        pub last_error: String,
+        /// Clipx shares a network of its own.
+        pub group_exists: bool,
+        /// Its join details, for as long as `group_exists`.
+        pub hosted_ssid: String,
+        pub hosted_passphrase: String,
+        /// This device can discover and connect Wi-Fi Direct peers.
+        pub can_wifi_direct_p2p: bool,
+        /// A Wi-Fi Direct search is running.
+        pub p2p_active: bool,
+    }
+
+    // A derived Debug would put the shared network's password in the logs.
+    impl std::fmt::Debug for NetworkGuidance {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.debug_struct("NetworkGuidance")
+                .field("wifi_radio", &self.wifi_radio)
+                .field("wifi_flow", &self.wifi_flow)
+                .field("no_network", &self.no_network)
+                .field("quiet_network", &self.quiet_network)
+                .field("busy", &self.busy)
+                .field("group_exists", &self.group_exists)
+                .field("hosted_ssid", &self.hosted_ssid)
+                .field("hosted_passphrase", &"<hidden>")
+                .finish_non_exhaustive()
+        }
+    }
+
+    impl From<crate::clipx::NetworkGuidanceResponse> for NetworkGuidance {
+        fn from(r: crate::clipx::NetworkGuidanceResponse) -> Self {
+            use crate::clipx::{WifiFlow, WifiRadio};
+            let wifi_radio = match WifiRadio::try_from(r.wifi_radio) {
+                Ok(WifiRadio::RadioOn) => "on",
+                Ok(WifiRadio::RadioOff) => "off",
+                Ok(WifiRadio::RadioUnavailable) => "unavailable",
+                // Unknown, and any value a newer core adds.
+                _ => "unknown",
+            };
+            let wifi_flow = match WifiFlow::try_from(r.wifi_flow) {
+                Ok(WifiFlow::FlowEnabling) => "enabling",
+                Ok(WifiFlow::FlowWaiting) => "waiting",
+                Ok(WifiFlow::FlowConnected) => "connected",
+                Ok(WifiFlow::FlowNotConnected) => "notConnected",
+                _ => "idle",
+            };
+            Self {
+                wifi_radio: wifi_radio.to_string(),
+                wifi_flow: wifi_flow.to_string(),
+                no_network: r.no_network,
+                quiet_network: r.quiet_network,
+                join_may_disconnect: r.join_may_disconnect,
+                links: r
+                    .links
+                    .into_iter()
+                    .map(|l| GuidanceLink {
+                        name: l.name,
+                        kind: l.kind,
+                    })
+                    .collect(),
+                can_enable_wifi: r.can_enable_wifi,
+                can_start_group: r.can_start_group,
+                can_start_hotspot: r.can_start_hotspot,
+                can_choose_hotspot_band: r.can_choose_hotspot_band,
+                can_join_network: r.can_join_network,
+                busy: r.busy,
+                last_error: r.last_error,
+                group_exists: r.group_exists,
+                hosted_ssid: r.hosted_ssid,
+                hosted_passphrase: r.hosted_passphrase,
+                can_wifi_direct_p2p: r.can_wifi_direct_p2p,
+                p2p_active: r.p2p_active,
+            }
+        }
+    }
 }
 
 pub trait IpcCmdBridge {
@@ -294,6 +401,28 @@ pub trait IpcCmdBridge {
     fn list_transfers(
         &mut self,
     ) -> impl std::future::Future<Output = Result<Vec<clipx::TransferInfo>, String>> + Send;
+    /// The network guidance the core currently has for the user.
+    fn get_network_guidance(
+        &mut self,
+    ) -> impl std::future::Future<Output = Result<types::NetworkGuidance, String>> + Send;
+    /// Asks the core to do something about the network on the user's behalf.
+    /// `action` is `enable_wifi`, `start_group`, `start_hotspot`, `stop_group`
+    /// or `join`. Returns
+    /// once the core accepted or refused it; the outcome arrives as guidance.
+    /// `five_ghz` only matters for `start_hotspot`: it asks for the 5 GHz band
+    /// and is ignored unless the guidance says the band can be chosen.
+    fn network_action(
+        &mut self,
+        action: String,
+        ssid: Option<String>,
+        passphrase: Option<String>,
+        five_ghz: bool,
+    ) -> impl std::future::Future<Output = Result<(), String>> + Send;
+    /// Tells the core whether the user can currently see the UI.
+    fn set_ui_visible(
+        &mut self,
+        visible: bool,
+    ) -> impl std::future::Future<Output = Result<(), String>> + Send;
 }
 
 impl IpcCmdBridge for crate::ipc::non_blocking::Client {
@@ -874,6 +1003,78 @@ impl IpcCmdBridge for crate::ipc::non_blocking::Client {
             _ => Err("Unexpected transfers response".into()),
         }
     }
+
+    async fn get_network_guidance(&mut self) -> Result<types::NetworkGuidance, String> {
+        if !self.is_running() {
+            self.start().await?;
+        }
+        let req = clipx::IpcRequest {
+            request: Some(clipx::ipc_request::Request::NetworkGuidance(
+                clipx::NetworkGuidanceRequest {},
+            )),
+        };
+        let res = self.send(req).await.map_err(|e| e.to_string())?;
+        match res.response {
+            Some(clipx::ipc_response::Response::NetworkGuidance(r)) => Ok(r.into()),
+            _ => Err("Unexpected network guidance response".into()),
+        }
+    }
+
+    async fn network_action(
+        &mut self,
+        action: String,
+        ssid: Option<String>,
+        passphrase: Option<String>,
+        five_ghz: bool,
+    ) -> Result<(), String> {
+        use clipx::network_action_request::Action;
+        let action = match action.as_str() {
+            "enable_wifi" => Action::EnableWifi,
+            "start_group" => Action::StartGroup,
+            "stop_group" => Action::StopGroup,
+            "join" => Action::Join,
+            "start_hotspot" => Action::StartHotspot,
+            "start_p2p" => Action::StartP2p,
+            "stop_p2p" => Action::StopP2p,
+            "disconnect_p2p" => Action::DisconnectP2p,
+            other => return Err(format!("Unknown network action: {other}")),
+        };
+        if !self.is_running() {
+            self.start().await?;
+        }
+        let req = clipx::IpcRequest {
+            request: Some(clipx::ipc_request::Request::NetworkAction(
+                clipx::NetworkActionRequest {
+                    action: action as i32,
+                    ssid: ssid.unwrap_or_default(),
+                    passphrase: passphrase.unwrap_or_default(),
+                    prefer_5ghz: five_ghz,
+                },
+            )),
+        };
+        let res = self.send(req).await.map_err(|e| e.to_string())?;
+        match res.response {
+            Some(clipx::ipc_response::Response::NetworkAction(r)) if r.accepted => Ok(()),
+            Some(clipx::ipc_response::Response::NetworkAction(r)) => Err(r.message),
+            _ => Err("Unexpected network action response".into()),
+        }
+    }
+
+    async fn set_ui_visible(&mut self, visible: bool) -> Result<(), String> {
+        if !self.is_running() {
+            self.start().await?;
+        }
+        let req = clipx::IpcRequest {
+            request: Some(clipx::ipc_request::Request::UiVisibility(
+                clipx::UiVisibilityRequest { visible },
+            )),
+        };
+        let res = self.send(req).await.map_err(|e| e.to_string())?;
+        match res.response {
+            Some(clipx::ipc_response::Response::UiVisibility(_)) => Ok(()),
+            _ => Err("Unexpected visibility response".into()),
+        }
+    }
 }
 
 /// Turns what a person typed for "send to this device" into device ids.
@@ -965,7 +1166,7 @@ pub const BUILD_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Shown when a send names target devices but the running core cannot honor
 /// them (it would send to every device instead).
-pub const TARGETING_UNSUPPORTED: &str = "The running ClipX core is out of date and would send to every connected device instead of the ones you picked. Quit ClipX completely (tray icon included) and start it again.";
+pub const TARGETING_UNSUPPORTED: &str = "The running Clipx core is out of date and would send to every connected device instead of the ones you picked. Quit Clipx completely (tray icon included) and start it again.";
 
 /// A message for the user when the running core is not this build's version,
 /// or `None` when they match. A core that predates the version field reports
@@ -980,8 +1181,8 @@ pub fn core_version_mismatch(core_version: &str) -> Option<String> {
         format!("version {core_version}")
     };
     Some(format!(
-        "The ClipX core that is running is {core}, but this is ClipX {BUILD_VERSION}. \
-         Some features may not work until they match. Quit ClipX completely \
+        "The Clipx core that is running is {core}, but this is Clipx {BUILD_VERSION}. \
+         Some features may not work until they match. Quit Clipx completely \
          (tray icon included) and start it again."
     ))
 }

@@ -48,7 +48,8 @@ class ClipxFloatingButtonTile : TileService() {
         val tile = qsTile ?: return
         tile.icon = Icon.createWithResource(this, R.drawable.ic_notification_clipx)
         tile.label = "Clipx Floating Button"
-        tile.state = if (FloatingButtonPrefs.isActive(this)) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
+        tile.state =
+            if (FloatingButtonPrefs.isActive(this)) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
         tile.updateTile()
     }
 }

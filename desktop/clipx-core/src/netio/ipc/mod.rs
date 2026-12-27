@@ -1,7 +1,10 @@
 use crate::{
     clipboard::manager::ClipboardCommand,
+    controller::{ControllerHandle, NetworkAction, NetworkGuidance},
     device::manager::{DeviceCommands, SeenMode},
+    logging::{self, LogRecord},
     message::proto::clipx,
+    netio::netlink::LinkKind,
     platform::{CoreEvent, PairingEventState},
 };
 use futures_util::{SinkExt, StreamExt};
@@ -37,6 +40,17 @@ pub struct IpcService {
     tracker: TaskTracker,
     stop_tx: UnboundedSender<()>,
     prompt_hub: PromptHub,
+    controller: ControllerHandle,
+}
+
+fn log_entry(record: LogRecord) -> clipx::LogEntry {
+    clipx::LogEntry {
+        seq: record.seq,
+        time_ms: record.time_ms,
+        level: record.level.to_string(),
+        target: record.target,
+        message: record.message,
+    }
 }
 
 /// A connection that asked to show prompts itself (see `AttachNotificationCenter`).
@@ -54,6 +68,7 @@ impl IpcService {
         events_tx: broadcast::Sender<CoreEvent>,
         stop_tx: UnboundedSender<()>,
         prompt_hub: PromptHub,
+        controller: ControllerHandle,
     ) -> Self {
         Self {
             name: name.into(),
@@ -65,6 +80,7 @@ impl IpcService {
             tracker: TaskTracker::new(),
             stop_tx,
             prompt_hub,
+            controller,
         }
     }
 
@@ -101,10 +117,11 @@ impl IpcService {
                         let client_shutdown_rx = self.core_service_shutdown_rx.clone();
                         let stop_tx = self.stop_tx.clone();
                         let prompt_hub = self.prompt_hub.clone();
+                        let controller = self.controller.clone();
                         let token = token.clone();
                         self.tracker.spawn(async move {
                             if let Err(err) =
-                                IpcService::handle_client(stream, device_tx, clipboard_tx, events_tx, stop_tx, prompt_hub, token, client_shutdown_rx).await
+                                IpcService::handle_client(stream, device_tx, clipboard_tx, events_tx, stop_tx, prompt_hub, controller, token, client_shutdown_rx).await
                             {
                                 tracing::warn!(error = %err, "IPC client handler ended with an error");
                             }
@@ -158,6 +175,7 @@ impl IpcService {
         events_tx: broadcast::Sender<CoreEvent>,
         stop_tx: UnboundedSender<()>,
         prompt_hub: PromptHub,
+        controller: ControllerHandle,
         token: Arc<str>,
         mut shutdown_rx: watch::Receiver<bool>,
     ) -> anyhow::Result<()> {
@@ -175,6 +193,8 @@ impl IpcService {
         // arrives through the live feed is not sent twice.
         let mut attached: Option<Attached> = None;
         let mut announced: std::collections::HashSet<String> = std::collections::HashSet::new();
+        // Set while this connection watches the live log feed.
+        let mut logs: Option<broadcast::Receiver<LogRecord>> = None;
         tracing::debug!("IPC client session started");
 
         loop {
@@ -199,6 +219,7 @@ impl IpcService {
                                 CoreEvent::ClipboardChanged => "clipboard_changed",
                                 CoreEvent::PairingChanged { .. } => "pairing_changed",
                                 CoreEvent::FileTransferChanged { .. } => "file_transfer_changed",
+                                CoreEvent::NetworkGuidanceChanged => "network_guidance_changed",
                             };
                             let event = match event {
                                 CoreEvent::DevicesChanged => clipx::IpcEvent {
@@ -223,6 +244,9 @@ impl IpcService {
                                 }
                                 CoreEvent::FileTransferChanged { entry_id, file_id, file_name, direction, done, total, state, message, device_id, device_name, can_pause } => clipx::IpcEvent {
                                     event: Some(clipx::ipc_event::Event::FileTransfer(clipx::FileTransferEvent { entry_id, done, total, state, message, file_id, file_name, direction, device_id, device_name, can_pause })),
+                                },
+                                CoreEvent::NetworkGuidanceChanged => clipx::IpcEvent {
+                                    event: Some(clipx::ipc_event::Event::NetworkGuidanceChanged(clipx::NetworkGuidanceChangedEvent {})),
                                 },
                             };
                             let envelope = clipx::IpcServerMessage {
@@ -267,6 +291,27 @@ impl IpcService {
                         Err(broadcast::error::RecvError::Closed) => attached = None,
                     }
                 }
+                record = async {
+                    match logs.as_mut() {
+                        Some(rx) => rx.recv().await,
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    match record {
+                        Ok(record) => {
+                            let entry = Some(log_entry(record));
+                            IpcService::send_event(&mut ws, clipx::IpcEvent {
+                                event: Some(clipx::ipc_event::Event::DiagnosticLog(
+                                    clipx::DiagnosticLogEvent { entry },
+                                )),
+                            }).await?;
+                        }
+                        // Not logged, to avoid feeding the feed. The next
+                        // subscribe request backfills what was missed.
+                        Err(broadcast::error::RecvError::Lagged(_)) => {}
+                        Err(broadcast::error::RecvError::Closed) => logs = None,
+                    }
+                }
                 msg = ws.next() => {
                     let Some(msg) = msg else { break };
                     let msg = msg?;
@@ -299,7 +344,35 @@ impl IpcService {
                                 }
                                 continue;
                             }
-                            IpcService::handle_ipc_request(&device_tx, &clipboard_tx, &stop_tx, &prompt_hub, ipcreq, &mut ws).await?;
+                            if let Some(clipx::ipc_request::Request::DiagnosticsSubscribe(req)) = &ipcreq.request {
+                                let (session_id, entries) = if req.stop {
+                                    logs = None;
+                                    (0, Vec::new())
+                                } else {
+                                    // Subscribe before reading the buffer, so nothing falls between.
+                                    logs.get_or_insert_with(logging::subscribe);
+                                    logging::entries_after(req.session_id, req.after_seq)
+                                };
+                                IpcService::send_response(&mut ws, clipx::IpcResponse {
+                                    response: Some(clipx::ipc_response::Response::DiagnosticsSubscribe(
+                                        clipx::DiagnosticsSubscribeResponse {
+                                            session_id,
+                                            entries: entries.into_iter().map(log_entry).collect(),
+                                        },
+                                    )),
+                                }).await?;
+                                continue;
+                            }
+                            if matches!(ipcreq.request, Some(clipx::ipc_request::Request::DiagnosticsClear(_))) {
+                                let last_seq = logging::clear();
+                                IpcService::send_response(&mut ws, clipx::IpcResponse {
+                                    response: Some(clipx::ipc_response::Response::DiagnosticsClear(
+                                        clipx::DiagnosticsClearResponse { last_seq },
+                                    )),
+                                }).await?;
+                                continue;
+                            }
+                            IpcService::handle_ipc_request(&device_tx, &clipboard_tx, &stop_tx, &prompt_hub, &controller, ipcreq, &mut ws).await?;
                         }
                         _ => break,
                     }
@@ -316,6 +389,7 @@ impl IpcService {
         clipboard_tx: &UnboundedSender<ClipboardCommand>,
         stop_tx: &UnboundedSender<()>,
         prompt_hub: &PromptHub,
+        controller: &ControllerHandle,
         ipcreq: clipx::IpcRequest,
         ws: &mut WebSocketStream<LocalStream>,
     ) -> anyhow::Result<()> {
@@ -325,6 +399,9 @@ impl IpcService {
             None => return Err(anyhow::anyhow!("Invalid Ipc request")),
         };
         let request_kind = match &req {
+            clipx::ipc_request::Request::GetSettings(_) => "get_settings",
+            clipx::ipc_request::Request::UpdateSettings(_) => "update_settings",
+            clipx::ipc_request::Request::RunAction(_) => "run_action",
             clipx::ipc_request::Request::Seen(_) => "seen",
             clipx::ipc_request::Request::Trusted(_) => "trusted",
             clipx::ipc_request::Request::Identity(_) => "identity",
@@ -357,6 +434,11 @@ impl IpcService {
             clipx::ipc_request::Request::ResolvePrompt(_) => "resolve_prompt",
             clipx::ipc_request::Request::ControlTransfer(_) => "control_transfer",
             clipx::ipc_request::Request::ListTransfers(_) => "list_transfers",
+            clipx::ipc_request::Request::DiagnosticsSubscribe(_)
+            | clipx::ipc_request::Request::DiagnosticsClear(_) => "diagnostics",
+            clipx::ipc_request::Request::NetworkGuidance(_) => "network_guidance",
+            clipx::ipc_request::Request::NetworkAction(_) => "network_action",
+            clipx::ipc_request::Request::UiVisibility(_) => "ui_visibility",
         };
         tracing::trace!(request = request_kind, "IPC request dispatch started");
 
@@ -379,18 +461,21 @@ impl IpcService {
                     response: Some(clipx::ipc_response::Response::Seen(clipx::SeenResponse {
                         devices: devices
                             .into_iter()
-                            .map(|device| clipx::DeviceInfo {
-                                id: device.id,
-                                name: device.name,
-                                device_type: device.device_type as i32,
-                                address: device.addr.to_string(),
-                                last_seen_ms: device.last_seen.elapsed().as_millis() as u64,
-                                ws_port: device.ws_port,
-                                connection: clipx::ConnectionState::Disconnected as i32,
-                                auto_connect: false,
-                                trusted: false,
-                                auto_send: false,
-                                send_kinds: 0,
+                            .map(|device| {
+                                let (address, last_seen_ms, ws_port) = device.best_path_summary();
+                                clipx::DeviceInfo {
+                                    id: device.id,
+                                    name: device.name,
+                                    device_type: device.device_type as i32,
+                                    address,
+                                    last_seen_ms,
+                                    ws_port,
+                                    connection: clipx::ConnectionState::Disconnected as i32,
+                                    auto_connect: false,
+                                    trusted: false,
+                                    auto_send: false,
+                                    send_kinds: 0,
+                                }
                             })
                             .collect(),
                     })),
@@ -408,18 +493,22 @@ impl IpcService {
                         clipx::TrustedResponse {
                             devices: devices
                                 .into_iter()
-                                .map(|device| clipx::DeviceInfo {
-                                    id: device.id,
-                                    name: device.name,
-                                    device_type: device.device_type as i32,
-                                    address: device.addr.to_string(),
-                                    last_seen_ms: device.last_seen.elapsed().as_millis() as u64,
-                                    ws_port: device.ws_port,
-                                    connection: clipx::ConnectionState::Disconnected as i32,
-                                    auto_connect: false,
-                                    trusted: false,
-                                    auto_send: false,
-                                    send_kinds: 0,
+                                .map(|device| {
+                                    let (address, last_seen_ms, ws_port) =
+                                        device.best_path_summary();
+                                    clipx::DeviceInfo {
+                                        id: device.id,
+                                        name: device.name,
+                                        device_type: device.device_type as i32,
+                                        address,
+                                        last_seen_ms,
+                                        ws_port,
+                                        connection: clipx::ConnectionState::Disconnected as i32,
+                                        auto_connect: false,
+                                        trusted: false,
+                                        auto_send: false,
+                                        send_kinds: 0,
+                                    }
                                 })
                                 .collect(),
                         },
@@ -534,18 +623,22 @@ impl IpcService {
                         clipx::ConnectedResponse {
                             devices: devices
                                 .into_iter()
-                                .map(|device| clipx::DeviceInfo {
-                                    id: device.id,
-                                    name: device.name,
-                                    device_type: device.device_type as i32,
-                                    address: device.addr.to_string(),
-                                    last_seen_ms: device.last_seen.elapsed().as_millis() as u64,
-                                    ws_port: device.ws_port,
-                                    connection: clipx::ConnectionState::Disconnected as i32,
-                                    auto_connect: false,
-                                    trusted: false,
-                                    auto_send: false,
-                                    send_kinds: 0,
+                                .map(|device| {
+                                    let (address, last_seen_ms, ws_port) =
+                                        device.best_path_summary();
+                                    clipx::DeviceInfo {
+                                        id: device.id,
+                                        name: device.name,
+                                        device_type: device.device_type as i32,
+                                        address,
+                                        last_seen_ms,
+                                        ws_port,
+                                        connection: clipx::ConnectionState::Disconnected as i32,
+                                        auto_connect: false,
+                                        trusted: false,
+                                        auto_send: false,
+                                        send_kinds: 0,
+                                    }
                                 })
                                 .collect(),
                         },
@@ -618,6 +711,38 @@ impl IpcService {
                             ok: result.is_some(),
                             auto_send: result.map(|r| r.0).unwrap_or_default(),
                             send_kinds: result.map(|r| r.1).unwrap_or_default(),
+                        },
+                    )),
+                }
+            }
+            clipx::ipc_request::Request::GetSettings(_) => {
+                let (reply_to, reply) = tokio::sync::oneshot::channel();
+                let _ = device_tx.send(DeviceCommands::GetSettings { reply_to });
+                settings_response(reply.await.map_err(|_| "core is stopping".to_string()))
+            }
+            clipx::ipc_request::Request::UpdateSettings(req) => {
+                let (reply_to, reply) = tokio::sync::oneshot::channel();
+                let _ = device_tx.send(DeviceCommands::UpdateSettings {
+                    patch_json: req.patch_json,
+                    reply_to,
+                });
+                let result = reply.await.map_err(|_| "core is stopping".to_string());
+                settings_response(result.and_then(|r| r))
+            }
+            clipx::ipc_request::Request::RunAction(req) => {
+                let (reply_to, reply) = tokio::sync::oneshot::channel();
+                let _ = device_tx.send(DeviceCommands::RunAction {
+                    action: req.action,
+                    reply_to,
+                });
+                let result = reply.await.unwrap_or_default();
+                clipx::IpcResponse {
+                    response: Some(clipx::ipc_response::Response::Action(
+                        clipx::RunActionResponse {
+                            ok: result.ok,
+                            message: result.message,
+                            restart_required: result.restart_required,
+                            data_json: result.data_json,
                         },
                     )),
                 }
@@ -959,6 +1084,76 @@ impl IpcService {
                     notification_center::list_transfers_response(device_tx).await,
                 )),
             },
+            clipx::ipc_request::Request::NetworkGuidance(_) => clipx::IpcResponse {
+                response: Some(clipx::ipc_response::Response::NetworkGuidance(
+                    guidance_to_ipc(controller.guidance()),
+                )),
+            },
+            clipx::ipc_request::Request::NetworkAction(req) => {
+                use clipx::network_action_request::Action;
+                // The answer says whether the action was accepted. A long
+                // action (waiting for the user) finishes in the background
+                // and shows up as a guidance change.
+                let outcome = match Action::try_from(req.action) {
+                    Ok(Action::EnableWifi) => {
+                        controller.request_action(NetworkAction::EnableWifi).await
+                    }
+                    Ok(Action::StartGroup) => {
+                        controller.request_action(NetworkAction::StartGroup).await
+                    }
+                    Ok(Action::StopGroup) => {
+                        controller.request_action(NetworkAction::StopGroup).await
+                    }
+                    Ok(Action::StartHotspot) => {
+                        controller
+                            .request_action(NetworkAction::StartHotspot {
+                                prefer_5ghz: req.prefer_5ghz,
+                            })
+                            .await
+                    }
+                    Ok(Action::Join) => {
+                        controller
+                            .request_action(NetworkAction::Join {
+                                ssid: req.ssid,
+                                passphrase: req.passphrase,
+                            })
+                            .await
+                    }
+                    Ok(Action::StartP2p) => {
+                        controller.request_action(NetworkAction::StartP2p).await
+                    }
+                    Ok(Action::StopP2p) => controller.request_action(NetworkAction::StopP2p).await,
+                    Ok(Action::DisconnectP2p) => {
+                        controller
+                            .request_action(NetworkAction::DisconnectP2p)
+                            .await
+                    }
+                    Err(_) => Err("Unknown network action.".to_string()),
+                };
+                let (accepted, message) = match outcome {
+                    Ok(()) => (true, String::new()),
+                    Err(message) => (false, message),
+                };
+                clipx::IpcResponse {
+                    response: Some(clipx::ipc_response::Response::NetworkAction(
+                        clipx::NetworkActionResponse { accepted, message },
+                    )),
+                }
+            }
+            clipx::ipc_request::Request::UiVisibility(req) => {
+                controller.set_ui_visible(req.visible);
+                clipx::IpcResponse {
+                    response: Some(clipx::ipc_response::Response::UiVisibility(
+                        clipx::UiVisibilityResponse {},
+                    )),
+                }
+            }
+            clipx::ipc_request::Request::DiagnosticsSubscribe(_)
+            | clipx::ipc_request::Request::DiagnosticsClear(_) => clipx::IpcResponse {
+                response: Some(clipx::ipc_response::Response::Error(clipx::ErrorResponse {
+                    message: "diagnostics requests are handled per connection".into(),
+                })),
+            },
             clipx::ipc_request::Request::Shutdown(_) => {
                 let _ = stop_tx.send(());
                 clipx::IpcResponse {
@@ -1046,6 +1241,90 @@ fn send_blocked(connected_ids: &[String], targets: &[String]) -> Option<String> 
     }
 }
 
+/// The wire name of a link kind. `other` means the platform could not
+/// classify it, so the UI must not name a medium for it.
+fn link_kind_name(kind: LinkKind) -> &'static str {
+    match kind {
+        LinkKind::Ethernet => "ethernet",
+        LinkKind::Wifi => "wifi",
+        LinkKind::WifiDirect => "wifi_direct",
+        LinkKind::Cellular => "cellular",
+        LinkKind::Tunnel => "tunnel",
+        LinkKind::Other => "other",
+    }
+}
+
+/// Turns the Controller's guidance into the IPC response. The hosted
+/// network's password is only ever sent here, to a client that asked.
+fn guidance_to_ipc(guidance: NetworkGuidance) -> clipx::NetworkGuidanceResponse {
+    use crate::controller::WifiFlow;
+    use crate::netio::netlink::platform::WifiRadioState;
+    let (hosted_ssid, hosted_passphrase) = match guidance.hosted {
+        Some(hosted) => (hosted.ssid, hosted.passphrase),
+        None => (String::new(), String::new()),
+    };
+    clipx::NetworkGuidanceResponse {
+        can_enable_wifi: guidance.offers.can_enable_wifi,
+        can_start_group: guidance.offers.can_start_group,
+        can_start_hotspot: guidance.offers.can_start_hotspot,
+        can_choose_hotspot_band: guidance.offers.can_choose_hotspot_band,
+        can_join_network: guidance.offers.can_join_network,
+        links: guidance
+            .links
+            .into_iter()
+            .map(|link| clipx::GuidanceLink {
+                name: link.name,
+                kind: link_kind_name(link.kind).to_string(),
+            })
+            .collect(),
+        busy: guidance
+            .busy
+            .map(|kind| kind.as_str().to_string())
+            .unwrap_or_default(),
+        last_error: guidance.last_error.unwrap_or_default(),
+        group_exists: guidance.group_exists,
+        hosted_ssid,
+        hosted_passphrase,
+        wifi_radio: match guidance.wifi_radio {
+            WifiRadioState::Unknown => clipx::WifiRadio::RadioUnknown,
+            WifiRadioState::On => clipx::WifiRadio::RadioOn,
+            WifiRadioState::Off => clipx::WifiRadio::RadioOff,
+            WifiRadioState::Unavailable => clipx::WifiRadio::RadioUnavailable,
+        } as i32,
+        no_network: guidance.no_network,
+        quiet_network: guidance.quiet_network,
+        wifi_flow: match guidance.wifi_flow {
+            WifiFlow::Idle => clipx::WifiFlow::FlowIdle,
+            WifiFlow::Enabling => clipx::WifiFlow::FlowEnabling,
+            WifiFlow::Waiting => clipx::WifiFlow::FlowWaiting,
+            WifiFlow::Connected => clipx::WifiFlow::FlowConnected,
+            WifiFlow::NotConnected => clipx::WifiFlow::FlowNotConnected,
+        } as i32,
+        join_may_disconnect: guidance.join_may_disconnect,
+        can_wifi_direct_p2p: guidance.offers.can_wifi_direct_p2p,
+        p2p_active: guidance.p2p_active,
+    }
+}
+
+fn settings_response(
+    result: Result<crate::device::manager::SettingsReply, String>,
+) -> clipx::IpcResponse {
+    let response = match result {
+        Ok(reply) => clipx::SettingsResponse {
+            settings_json: serde_json::to_string(&reply.settings).unwrap_or_default(),
+            restart_required: reply.restart_required,
+            error: String::new(),
+        },
+        Err(error) => clipx::SettingsResponse {
+            error,
+            ..Default::default()
+        },
+    };
+    clipx::IpcResponse {
+        response: Some(clipx::ipc_response::Response::Settings(response)),
+    }
+}
+
 #[cfg(test)]
 mod socket_tests {
     //! The notification center end to end over a real local socket: the same
@@ -1124,6 +1403,7 @@ mod socket_tests {
             events_tx,
             stop_tx,
             hub.clone(),
+            ControllerHandle::detached(),
         );
         let service = tokio::spawn(async move { service.start().await });
         Rig {
@@ -1417,7 +1697,7 @@ mod socket_tests {
                         file_id, reply_to, ..
                     } => {
                         let _ = reply_to.send(if file_id == "old-peer" {
-                            Err("older ClipX".to_string())
+                            Err("older Clipx".to_string())
                         } else {
                             Ok("transfer paused".to_string())
                         });
@@ -1461,7 +1741,7 @@ mod socket_tests {
         match expect_response(&mut ui).await.response {
             Some(clipx::ipc_response::Response::ControlTransfer(r)) => {
                 assert!(!r.ok);
-                assert_eq!(r.message, "older ClipX");
+                assert_eq!(r.message, "older Clipx");
             }
             other => panic!("unexpected {other:?}"),
         }
@@ -1486,6 +1766,46 @@ mod socket_tests {
             other => panic!("unexpected {other:?}"),
         }
         manager.abort();
+        rig.stop().await;
+    }
+
+    #[tokio::test]
+    async fn network_guidance_is_fetched_on_request_and_actions_are_refused_without_a_controller() {
+        let rig = rig().await;
+        let mut ui = rig.connect().await;
+
+        request(
+            &mut ui,
+            clipx::ipc_request::Request::NetworkGuidance(clipx::NetworkGuidanceRequest {}),
+        )
+        .await;
+        match expect_response(&mut ui).await.response {
+            Some(clipx::ipc_response::Response::NetworkGuidance(r)) => {
+                assert_eq!(r.wifi_radio, clipx::WifiRadio::RadioUnknown as i32);
+                assert!(!r.group_exists);
+                assert!(r.hosted_passphrase.is_empty());
+            }
+            other => panic!("unexpected response: {other:?}"),
+        }
+
+        request(
+            &mut ui,
+            clipx::ipc_request::Request::NetworkAction(clipx::NetworkActionRequest {
+                action: clipx::network_action_request::Action::EnableWifi as i32,
+                ssid: String::new(),
+                passphrase: String::new(),
+                prefer_5ghz: false,
+            }),
+        )
+        .await;
+        match expect_response(&mut ui).await.response {
+            Some(clipx::ipc_response::Response::NetworkAction(r)) => {
+                assert!(!r.accepted);
+                assert!(!r.message.is_empty());
+            }
+            other => panic!("unexpected response: {other:?}"),
+        }
+
         rig.stop().await;
     }
 }
