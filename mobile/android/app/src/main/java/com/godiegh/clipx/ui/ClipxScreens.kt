@@ -1,5 +1,15 @@
 package com.godiegh.clipx.ui
 
+import kotlin.math.abs
+import java.time.format.DateTimeFormatter
+import java.time.ZoneId
+import java.time.Instant
+import kotlinx.coroutines.launch
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.Animatable
 import android.net.Uri
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -1888,6 +1898,17 @@ private fun PendingFileRow(file: OutgoingFile, onRemove: () -> Unit, onRetry: ()
     }
 }
 
+private val LogClock = DateTimeFormatter.ofPattern("HH:mm:ss")
+
+/** Swaps the bridge's leading UTC timestamp for the device's clock time, as desktop shows it. */
+private fun localLogLine(line: String): String {
+    val stamp = line.substringBefore(' ')
+    val time = runCatching {
+        LogClock.format(Instant.parse(stamp).atZone(ZoneId.systemDefault()))
+    }.getOrNull() ?: return line
+    return time + line.substring(stamp.length)
+}
+
 @Composable
 fun DiagnosticsScreen(
     logs: List<String>,
@@ -1922,6 +1943,9 @@ fun DiagnosticsScreen(
         }
         rank <= levels.indexOf(level)
     }
+    // -1 or 1 right after a level switch (the side the list comes in from), easing to 0.
+    val listShift = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
     // What is wrong, in the user's terms, and the Help topic that says what to do.
     val problems = buildList {
         if (guidance != null) {
@@ -1963,7 +1987,7 @@ fun DiagnosticsScreen(
                         val header = "Clipx diagnostic report\nApplication version: $version\n" +
                                 "Platform: Android ${android.os.Build.VERSION.RELEASE}\n" +
                                 "Core status: $coreStatus\n\n"
-                        clipboardManager.setText(AnnotatedString(header + shown.joinToString("\n")))
+                        clipboardManager.setText(AnnotatedString(header + shown.joinToString("\n", transform = ::localLogLine)))
                     },
                     enabled = true
                 ) {
@@ -2013,25 +2037,33 @@ fun DiagnosticsScreen(
                 color = palette.mutedText
             )
         }
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            levels.forEach { name ->
-                TextButton(onClick = { level = name }) {
-                    Text(
-                        name,
-                        color = if (name == level) MaterialTheme.colorScheme.primary
-                        else palette.mutedText,
-                    )
+        GlideTabs(
+            options = levels,
+            selected = levels.indexOf(level),
+            onSelect = { index ->
+                val from = levels.indexOf(level)
+                if (index != from) {
+                    level = levels[index]
+                    scope.launch {
+                        listShift.snapTo(if (index > from) 1f else -1f)
+                        listShift.animateTo(
+                            0f,
+                            spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow),
+                        )
+                    }
                 }
-            }
-        }
+            },
+            modifier = Modifier.padding(horizontal = 18.dp, vertical = 5.dp),
+        )
         LazyColumn(
             state = listState,
             modifier = Modifier
                 .weight(1f)
-                .fillMaxWidth(),
+                .fillMaxWidth()
+                .graphicsLayer {
+                    translationX = listShift.value * 48.dp.toPx()
+                    alpha = 1f - abs(listShift.value).coerceAtMost(1f)
+                },
             contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 16.dp)
         ) {
             if (shown.isEmpty()) item {
@@ -2044,7 +2076,7 @@ fun DiagnosticsScreen(
             } else items(shown) { line ->
                 SelectionContainer {
                     Text(
-                        line,
+                        localLogLine(line),
                         style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier
