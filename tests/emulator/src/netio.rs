@@ -291,8 +291,18 @@ async fn auto_capture(state: &Arc<AppState>, label: &str, message: &proto::PeerM
             sess.peer_name = Some(r.name.clone());
         }
         Some(Body::PairChallenge(c)) => {
-            if let Ok(n) = <[u8; 32]>::try_from(c.nonce.as_slice()) {
-                sess.nonce = Some(n);
+            if let Ok(n) = <[u8; 32]>::try_from(c.commit.as_slice()) {
+                sess.pair_commit = Some(n);
+            }
+        }
+        Some(Body::PairChallengeAck(a)) => {
+            if let Ok(n) = <[u8; 32]>::try_from(a.nonce_r.as_slice()) {
+                sess.pair_nonce_r = Some(n);
+            }
+        }
+        Some(Body::PairReveal(r)) => {
+            if let Ok(n) = <[u8; 32]>::try_from(r.nonce_i.as_slice()) {
+                sess.pair_nonce_i = Some(n);
             }
         }
         Some(Body::ConnectChallenge(c)) => {
