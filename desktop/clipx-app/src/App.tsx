@@ -25,7 +25,6 @@ import {
   Link2,
   MonitorSmartphone,
   PencilLine,
-  RefreshCw,
   Send,
   Settings,
   Trash2,
@@ -33,7 +32,13 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import { formatEntries, useLiveLogs } from "./diagnostics/useLiveLogs";
+import { useLiveLogs } from "./diagnostics/useLiveLogs";
+import {
+  fileRows,
+  liveRows,
+  LogLines,
+  rowToLine,
+} from "./diagnostics/LogLines";
 import type { LogLevel } from "./diagnostics/useLiveLogs";
 import { Select } from "./settings/controls";
 import { SettingsWindow } from "./settings/SettingsWindow";
@@ -130,7 +135,6 @@ function App() {
   const [diagnosticsClearMarker, setDiagnosticsClearMarker] = useState<
     string | null
   >(null);
-  const [diagnosticsLoading, setDiagnosticsLoading] = useState(false);
   const [diagnosticsError, setDiagnosticsError] = useState<string | null>(null);
 
   const [toasts, setToasts] = useState<ToastState[]>([]);
@@ -353,9 +357,9 @@ function App() {
       setOwnIdentity(result);
     } catch (e) {
       // With automatic start off, a stopped core is expected, not fatal.
-      const app = await invoke<{ startCore: boolean }>("get_app_settings").catch(
-        () => null,
-      );
+      const app = await invoke<{ startCore: boolean }>(
+        "get_app_settings",
+      ).catch(() => null);
       if (app && !app.startCore) {
         showToast(
           "The core is not running. Start it from the tray menu (Restart core).",
@@ -1053,10 +1057,10 @@ function App() {
   );
   const [logLevel, setLogLevel] = useState<LogLevel>("INFO");
   // The live feed, or the saved file's tail when the core can't be reached.
-  const shownLogs = () =>
+  const shownRows = () =>
     liveLogs.live
-      ? formatEntries(liveLogs.entries, logLevel)
-      : visibleDiagnosticLogs(diagnostics, diagnosticsClearMarker);
+      ? liveRows(liveLogs.entries, logLevel)
+      : fileRows(visibleDiagnosticLogs(diagnostics, diagnosticsClearMarker));
 
   const refreshDiagnostics = useCallback(async () => {
     try {
@@ -1066,14 +1070,11 @@ function App() {
       setDiagnosticsError(null);
     } catch (error) {
       setDiagnosticsError(String(error));
-    } finally {
-      setDiagnosticsLoading(false);
     }
   }, []);
 
   useEffect(() => {
     if (screen !== "diagnostics") return;
-    setDiagnosticsLoading(true);
     void refreshDiagnostics();
     const timer = window.setInterval(() => {
       void refreshDiagnostics();
@@ -1091,7 +1092,7 @@ function App() {
   }
 
   async function handleCopyDiagnosticReport() {
-    const reportLogs = shownLogs();
+    const reportLogs = shownRows().map(rowToLine);
     const report = [
       "Clipx diagnostic report",
       `Application version: ${diagnostics?.appVersion ?? "unknown"}`,
@@ -1199,10 +1200,7 @@ function App() {
                   />
                 )}
                 {guidance && (
-                  <P2pCard
-                    guidance={guidance}
-                    onAction={handleNetworkAction}
-                  />
+                  <P2pCard guidance={guidance} onAction={handleNetworkAction} />
                 )}
               </div>
             </ScrollFade>
@@ -1627,10 +1625,7 @@ function App() {
       (firewall.platform === "linux"
         ? firewall.manager !== null || !!guidance?.quietNetwork
         : !!guidance?.quietNetwork);
-    const visibleLogs = shownLogs();
-    const visibleLogText = visibleLogs.length
-      ? visibleLogs.join("\n")
-      : "No visible log entries. New events will appear here.";
+    const visibleLogs = shownRows();
 
     return (
       <section className="diagnostics-screen">
@@ -1648,18 +1643,6 @@ function App() {
               onClick={() => setHelpTopic("discovery")}
             >
               Help
-            </button>
-            <button
-              className="diagnostics-action-button"
-              onClick={() => {
-                setDiagnosticsLoading(true);
-                void refreshDiagnostics();
-              }}
-              disabled={diagnosticsLoading}
-              title="Refresh recent logs"
-              aria-label="Refresh recent logs"
-            >
-              <RefreshCw size={16} aria-hidden="true" />
             </button>
             <button
               className="diagnostics-action-button"
@@ -1742,9 +1725,9 @@ function App() {
           )}
           <ScrollFade
             className="diagnostics-log-scroll"
-            autoScrollKey={visibleLogText}
+            autoScrollKey={visibleLogs.map(rowToLine).join("\n")}
           >
-            <pre className="diagnostics-log">{visibleLogText}</pre>
+            <LogLines rows={visibleLogs} />
           </ScrollFade>
         </section>
         <p className="diagnostics-privacy">

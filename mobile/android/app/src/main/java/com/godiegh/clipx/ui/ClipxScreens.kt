@@ -11,11 +11,13 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.Animatable
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
@@ -34,8 +36,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -51,10 +55,16 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.outlined.HelpOutline
@@ -74,7 +84,6 @@ import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.QrCodeScanner
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.Sync
@@ -98,7 +107,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -109,6 +117,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -118,22 +127,33 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.lerp
 import com.godiegh.clipx.CardPhase
 import com.godiegh.clipx.ClipType
 import com.godiegh.clipx.ClipxApplication
@@ -1900,13 +1920,54 @@ private fun PendingFileRow(file: OutgoingFile, onRemove: () -> Unit, onRetry: ()
 
 private val LogClock = DateTimeFormatter.ofPattern("HH:mm:ss")
 
-/** Swaps the bridge's leading UTC timestamp for the device's clock time, as desktop shows it. */
-private fun localLogLine(line: String): String {
-    val stamp = line.substringBefore(' ')
-    val time = runCatching {
-        LogClock.format(Instant.parse(stamp).atZone(ZoneId.systemDefault()))
-    }.getOrNull() ?: return line
-    return time + line.substring(stamp.length)
+private val LogDay = DateTimeFormatter.ofPattern("EEE d MMM yyyy")
+private val LogStamp = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ssxxx")
+
+/** The bridge's leading UTC timestamp in the device's zone, if the line has one. */
+private fun logTime(line: String) = runCatching {
+    Instant.parse(line.substringBefore(' ')).atZone(ZoneId.systemDefault())
+}.getOrNull()
+
+/** For copied reports: keeps the date and the offset. */
+private fun copyLogLine(line: String): String {
+    val time = logTime(line) ?: return line
+    return LogStamp.format(time) + " " + line.substringAfter(' ')
+}
+
+@Composable
+private fun LogRow(line: String) {
+    val muted = LocalClipxPalette.current.mutedText
+    val accent = MaterialTheme.colorScheme.primary
+    val time = logTime(line)
+    val rest = if (time != null) line.substringAfter(' ') else line
+    val level = rest.substringBefore(' ')
+    val body = rest.substringAfter(' ').trimStart()
+    val levelColor = when (level) {
+        "ERROR" -> com.godiegh.clipx.ui.theme.ClipxError
+        "WARN" -> com.godiegh.clipx.ui.theme.ClipxWarning
+        "INFO" -> accent
+        else -> muted
+    }
+    val text = buildAnnotatedString {
+        if (time != null) withStyle(SpanStyle(color = muted)) { append(LogClock.format(time) + " ") }
+        withStyle(SpanStyle(color = levelColor, fontWeight = FontWeight.Bold)) {
+            append(level.padEnd(5) + " ")
+        }
+        withStyle(SpanStyle(color = muted)) { append(body.substringBefore(' ')) }
+        if (' ' in body) append(" " + body.substringAfter(' '))
+    }
+    SelectionContainer {
+        Text(
+            text,
+            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(6.dp))
+                .background(if (level == "ERROR") levelColor.copy(alpha = 0.08f) else Color.Transparent)
+                .padding(horizontal = 6.dp, vertical = 3.dp),
+        )
+    }
 }
 
 @Composable
@@ -1975,35 +2036,6 @@ fun DiagnosticsScreen(
             elevated = elevated,
             rightContent = {
                 TextButton(onClick = { onOpenHelp("discovery") }) { Text("Help") }
-                IconButton(onClick = onRefresh) {
-                    Icon(
-                        Icons.Filled.Refresh,
-                        contentDescription = "Refresh diagnostics",
-                        tint = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-                IconButton(
-                    onClick = {
-                        val header = "Clipx diagnostic report\nApplication version: $version\n" +
-                                "Platform: Android ${android.os.Build.VERSION.RELEASE}\n" +
-                                "Core status: $coreStatus\n\n"
-                        clipboardManager.setText(AnnotatedString(header + shown.joinToString("\n", transform = ::localLogLine)))
-                    },
-                    enabled = true
-                ) {
-                    Icon(
-                        Icons.Filled.ContentCopy,
-                        contentDescription = "Copy diagnostic logs",
-                        tint = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-                IconButton(onClick = onClear, enabled = logs.isNotEmpty()) {
-                    Icon(
-                        Icons.Filled.DeleteForever,
-                        contentDescription = "Clear diagnostic logs",
-                        tint = MaterialTheme.colorScheme.onSurface
-                    )
-                }
             },
         )
         GlassCard(modifier = Modifier.padding(horizontal = 18.dp, vertical = 5.dp)) {
@@ -2037,58 +2069,157 @@ fun DiagnosticsScreen(
                 color = palette.mutedText
             )
         }
-        GlideTabs(
-            options = levels,
-            selected = levels.indexOf(level),
-            onSelect = { index ->
-                val from = levels.indexOf(level)
-                if (index != from) {
-                    level = levels[index]
-                    scope.launch {
-                        listShift.snapTo(if (index > from) 1f else -1f)
-                        listShift.animateTo(
-                            0f,
-                            spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow),
-                        )
-                    }
-                }
-            },
-            modifier = Modifier.padding(horizontal = 18.dp, vertical = 5.dp),
-        )
-        LazyColumn(
-            state = listState,
+        val logShape = RoundedCornerShape(24.dp) // follows the tab pill's curve
+        Column(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .graphicsLayer {
-                    translationX = listShift.value * 48.dp.toPx()
-                    alpha = 1f - abs(listShift.value).coerceAtMost(1f)
-                },
-            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 16.dp)
+                .padding(start = 18.dp, end = 18.dp, top = 5.dp, bottom = 12.dp)
+                .clip(logShape)
+                .background(palette.card)
+                .border(1.dp, palette.cardBorder, logShape),
         ) {
-            if (shown.isEmpty()) item {
-                Text(
-                    "Waiting for Clipx events…",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = palette.mutedText,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 16.dp)
-                )
-            } else items(shown) { line ->
-                SelectionContainer {
-                    Text(
-                        localLogLine(line),
-                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 6.dp, vertical = 3.dp)
-                    )
+            GlideTabs(
+                options = levels,
+                selected = levels.indexOf(level),
+                onSelect = { index ->
+                    val from = levels.indexOf(level)
+                    if (index != from) {
+                        level = levels[index]
+                        scope.launch {
+                            listShift.snapTo(if (index > from) 1f else -1f)
+                            listShift.animateTo(
+                                0f,
+                                spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow),
+                            )
+                        }
+                    }
+                },
+                track = false,
+            )
+            HorizontalDivider(color = palette.divider)
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            translationX = listShift.value * 48.dp.toPx()
+                            alpha = 1f - abs(listShift.value).coerceAtMost(1f)
+                        },
+                    // Top room so the floating actions never hide the oldest line.
+                    contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 54.dp, bottom = 14.dp),
+                ) {
+                    if (shown.isEmpty()) item {
+                        Text(
+                            "Waiting for Clipx events…",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = palette.mutedText,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 16.dp),
+                        )
+                    } else itemsIndexed(shown) { index, line ->
+                        val day = logTime(line)?.toLocalDate()
+                        val previous = shown.getOrNull(index - 1)?.let { logTime(it)?.toLocalDate() }
+                        Column {
+                            if (day != null && day != previous) {
+                                Text(
+                                    LogDay.format(day),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = palette.mutedText,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                                )
+                            }
+                            LogRow(line)
+                        }
+                    }
                 }
+                LogActions(
+                    listState = listState,
+                    clearEnabled = logs.isNotEmpty(),
+                    onCopy = {
+                        val header = "Clipx diagnostic report\nApplication version: $version\n" +
+                                "Platform: Android ${android.os.Build.VERSION.RELEASE}\n" +
+                                "Core status: $coreStatus\n\n"
+                        clipboardManager.setText(
+                            AnnotatedString(header + shown.joinToString("\n", transform = ::copyLogLine)),
+                        )
+                    },
+                    onClear = onClear,
+                    modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+                )
             }
         }
     }
 }
 
+
+/** The "…" pill over the logs. Folds away after 5s or when the list is dragged. */
+@Composable
+private fun LogActions(
+    listState: androidx.compose.foundation.lazy.LazyListState,
+    clearEnabled: Boolean,
+    onCopy: () -> Unit,
+    onClear: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalClipxPalette.current
+    var open by rememberSaveable { mutableStateOf(false) }
+    // Drags only: new lines auto-scroll the list and must not close the menu.
+    val dragged by listState.interactionSource.collectIsDraggedAsState()
+    LaunchedEffect(dragged) { if (dragged) open = false }
+    LaunchedEffect(open) {
+        if (open) {
+            delay(5_000.milliseconds)
+            open = false
+        }
+    }
+    Row(
+        modifier = modifier
+            .clip(CircleShape)
+            .background(palette.surface)
+            .border(1.dp, palette.cardBorder, CircleShape)
+            .padding(2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        AnimatedVisibility(
+            visible = open,
+            enter = expandHorizontally(expandFrom = Alignment.End) + fadeIn(),
+            exit = shrinkHorizontally(shrinkTowards = Alignment.End) + fadeOut(),
+        ) {
+            Row {
+                IconButton(onClick = onCopy, modifier = Modifier.size(40.dp)) {
+                    Icon(
+                        Icons.Filled.ContentCopy,
+                        contentDescription = "Copy diagnostic logs",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                IconButton(onClick = onClear, enabled = clearEnabled, modifier = Modifier.size(40.dp)) {
+                    Icon(
+                        Icons.Filled.DeleteForever,
+                        contentDescription = "Clear diagnostic logs",
+                        tint = MaterialTheme.colorScheme.onSurface.copy(
+                            alpha = if (clearEnabled) 1f else 0.4f,
+                        ),
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+        }
+        IconButton(onClick = { open = !open }, modifier = Modifier.size(40.dp)) {
+            Crossfade(targetState = open, label = "logActions") { expanded ->
+                Icon(
+                    if (expanded) Icons.Filled.ChevronRight else Icons.Filled.MoreHoriz,
+                    contentDescription = if (expanded) "Hide log actions" else "Show log actions",
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+    }
+}
 
 @Composable
 private fun CurrentClipboardItem(
@@ -2202,72 +2333,15 @@ fun HistoryScreen(
     val elevated by remember { derivedStateOf { listState.canScrollBackward } }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        if (search) {
-            TopBarSurface(elevated = elevated) {
-                IconButton(onClick = { query = ""; onSearchChange(false) }) {
-                    Icon(
-                        Icons.Filled.Clear,
-                        contentDescription = "Close search",
-                        tint = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    modifier = Modifier.weight(1f),
-                    singleLine = true,
-                    shape = RoundedCornerShape(50),
-                    placeholder = {
-                        Text(
-                            "Search history",
-                            color = palette.mutedText,
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                    },
-                    trailingIcon = if (query.isNotEmpty()) {
-                        {
-                            IconButton(onClick = { query = "" }) {
-                                Icon(
-                                    Icons.Filled.Clear,
-                                    contentDescription = "Clear search",
-                                    tint = palette.mutedText
-                                )
-                            }
-                        }
-                    } else null,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = MaterialTheme.colorScheme.onBackground,
-                        unfocusedTextColor = MaterialTheme.colorScheme.onBackground,
-                        cursorColor = MaterialTheme.colorScheme.primary,
-                        focusedBorderColor = MaterialTheme.colorScheme.primary,
-                        unfocusedBorderColor = palette.cardBorder,
-                        focusedContainerColor = palette.surface,
-                        unfocusedContainerColor = palette.surface,
-                    ),
-                    textStyle = MaterialTheme.typography.bodyMedium,
-                )
-            }
-        } else {
-            AppTopBar(
-                title = "Clipboard History",
-                onBack = null,
-                elevated = elevated,
-                rightContent = {
-                    IconButton(onClick = { onSearchChange(true) }) {
-                        Icon(
-                            Icons.Filled.Search,
-                            contentDescription = "Search history",
-                            tint = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                    TextButton(onClick = onClearAll, enabled = items.isNotEmpty()) {
-                        Text(
-                            "Clear all",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                },
+        TopBarSurface(elevated = elevated) {
+            HistoryTopBar(
+                search = search,
+                query = query,
+                onQueryChange = { query = it },
+                onSearchChange = onSearchChange,
+                clearEnabled = items.isNotEmpty(),
+                onClearAll = onClearAll,
+                modifier = Modifier.weight(1f),
             )
         }
         LazyColumn(
@@ -2293,6 +2367,132 @@ fun HistoryScreen(
                     onResume = { onResumeTransfer(item) },
                     onCancel = { onCancelTransfer(item) },
                 )
+            }
+        }
+    }
+}
+
+/** History title bar. The search pill grows leftwards out of the search icon. */
+@Composable
+private fun HistoryTopBar(
+    search: Boolean,
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onSearchChange: (Boolean) -> Unit,
+    clearEnabled: Boolean,
+    onClearAll: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalClipxPalette.current
+    val accent = MaterialTheme.colorScheme.primary
+    val focus = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    val density = LocalDensity.current
+    var clearWidth by remember { mutableIntStateOf(0) }
+    val progress by animateFloatAsState(
+        if (search) 1f else 0f,
+        spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+        label = "historySearch",
+    )
+    val p = progress.coerceIn(0f, 1f)
+    val close = {
+        focusManager.clearFocus()
+        onQueryChange("")
+        onSearchChange(false)
+    }
+    BackHandler(enabled = search, onBack = close)
+
+    BoxWithConstraints(modifier.height(48.dp), contentAlignment = Alignment.CenterEnd) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth().alpha(1f - p),
+        ) {
+            Text(
+                "Clipboard History",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(onClick = { onSearchChange(true) }, enabled = !search) {
+                Icon(
+                    Icons.Filled.Search,
+                    contentDescription = "Search history",
+                    tint = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            TextButton(
+                onClick = onClearAll,
+                enabled = clearEnabled && !search,
+                modifier = Modifier.onSizeChanged { clearWidth = it.width },
+            ) {
+                Text(
+                    "Clear all",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+        }
+
+        if (search || p > 0.01f) {
+            val clearDp = with(density) { clearWidth.toDp() }
+            LaunchedEffect(search) { if (search) focus.requestFocus() }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .padding(end = lerp(clearDp, 0.dp, p))
+                    .width(lerp(40.dp, maxWidth, p))
+                    .height(38.dp)
+                    .graphicsLayer { alpha = (p * 3f).coerceAtMost(1f) }
+                    .clip(CircleShape)
+                    .background(palette.surface)
+                    .border(1.dp, accent.copy(alpha = 0.55f), CircleShape),
+            ) {
+                IconButton(onClick = close, modifier = Modifier.size(38.dp)) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Close search",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+                BasicTextField(
+                    value = query,
+                    onValueChange = onQueryChange,
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                        color = MaterialTheme.colorScheme.onSurface,
+                    ),
+                    cursorBrush = SolidColor(accent),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
+                    modifier = Modifier.weight(1f).focusRequester(focus),
+                    decorationBox = { field ->
+                        Box(contentAlignment = Alignment.CenterStart) {
+                            if (query.isEmpty()) {
+                                Text(
+                                    "Search history",
+                                    color = palette.mutedText,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 1,
+                                )
+                            }
+                            field()
+                        }
+                    },
+                )
+                if (query.isNotEmpty()) {
+                    IconButton(onClick = { onQueryChange("") }, modifier = Modifier.size(38.dp)) {
+                        Icon(
+                            Icons.Filled.Clear,
+                            contentDescription = "Clear search",
+                            tint = palette.mutedText,
+                            modifier = Modifier.size(17.dp),
+                        )
+                    }
+                }
             }
         }
     }

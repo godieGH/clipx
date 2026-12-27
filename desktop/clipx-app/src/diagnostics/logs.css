@@ -1,0 +1,34 @@
+.log-day {
+  text-align: center;
+  opacity: 0.55;
+  padding: 6px 0;
+}
+
+.log-muted {
+  opacity: 0.55;
+}
+
+.log-level {
+  font-weight: 700;
+}
+
+.log-row--error {
+  background: rgba(229, 72, 77, 0.08);
+}
+
+.log-row--error .log-level {
+  color: #e5484d;
+}
+
+.log-row--warn .log-level {
+  color: #d9930d;
+}
+
+.log-row--info .log-level {
+  color: #3b82f6;
+}
+
+.log-row--debug .log-level,
+.log-row--trace .log-level {
+  opacity: 0.55;
+}

@@ -26,28 +26,73 @@ struct EventFields {
 impl Visit for EventFields {
     fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
         let key = field.name().to_ascii_lowercase();
-        let sensitive = [
-            "clipboard",
-            "content",
-            "text",
-            "payload",
-            "path",
-            "ip",
-            "address",
-            "addr",
-            "fingerprint",
-            "file_name",
-            "filename",
-        ]
-        .iter()
-        .any(|p| key.contains(p));
-        let value = if sensitive {
+        let value = if is_sensitive(&key) {
             "<redacted>".to_string()
         } else {
-            format!("{value:?}")
+            scrub_addresses(&format!("{value:?}"))
         };
         self.fields.push(format!("{}={}", field.name(), value));
     }
+}
+/// Matched by exact name or suffix, so `description` is not mistaken for `ip`.
+fn is_sensitive(name: &str) -> bool {
+    const NAMES: [&str; 15] = [
+        "addr",
+        "address",
+        "ip",
+        "path",
+        "dir",
+        "file_name",
+        "filename",
+        "content",
+        "text",
+        "payload",
+        "token",
+        "pairing_code",
+        "fingerprint",
+        "public_key",
+        "clipboard",
+    ];
+    const SUFFIXES: [&str; 14] = [
+        "_addr",
+        "_addrs",
+        "_address",
+        "_ip",
+        "_ips",
+        "_path",
+        "_paths",
+        "_dir",
+        "_text",
+        "_content",
+        "_payload",
+        "_file_name",
+        "_filename",
+        "_fingerprint",
+    ];
+    NAMES.contains(&name) || SUFFIXES.iter().any(|s| name.ends_with(s))
+}
+
+/// Hides IP addresses written into messages or error text.
+fn scrub_addresses(text: &str) -> String {
+    text.split(' ')
+        .map(|word| {
+            let inner =
+                word.trim_matches(|c| matches!(c, ',' | ';' | '.' | '(' | ')' | '"' | '\''));
+            let inner = if inner.ends_with("::") {
+                inner
+            } else {
+                inner.strip_suffix(':').unwrap_or(inner)
+            };
+            if inner.parse::<std::net::IpAddr>().is_ok()
+                || inner.parse::<std::net::SocketAddr>().is_ok()
+            {
+                word.replace(inner, "<redacted>")
+            } else {
+                word.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 struct DiagnosticBufferLayer;
 impl<S: Subscriber> Layer<S> for DiagnosticBufferLayer {

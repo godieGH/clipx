@@ -13,17 +13,6 @@ export interface LogEntry {
 }
 
 const MAX_ENTRIES = 1000;
-const RANK: Record<LogLevel, number> = { ERROR: 0, WARN: 1, INFO: 2, DEBUG: 3 };
-
-export function formatEntries(entries: LogEntry[], level: LogLevel): string[] {
-  return entries
-    .filter((e) => RANK[e.level] <= RANK[level])
-    .map((e) => {
-      const time = new Date(e.timeMs).toLocaleTimeString([], { hour12: false });
-      const target = e.target.replace(/^clipx_core::/, "");
-      return `${time} ${e.level.padEnd(5)} ${target}: ${e.message}`;
-    });
-}
 
 /** The core's live log feed. `live` is false while the core can't be reached. */
 export function useLiveLogs(active: boolean) {

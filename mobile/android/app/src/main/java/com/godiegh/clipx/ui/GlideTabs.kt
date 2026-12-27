@@ -27,6 +27,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -45,6 +46,7 @@ fun GlideTabs(
     selected: Int,
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    track: Boolean = true,
 ) {
     val palette = LocalClipxPalette.current
     val accent = MaterialTheme.colorScheme.primary
@@ -71,7 +73,10 @@ fun GlideTabs(
     Box(
         modifier
             .fillMaxWidth()
-            .background(palette.divider.copy(alpha = 0.35f), CircleShape)
+            .background(
+                if (track) palette.divider.copy(alpha = 0.35f) else Color.Transparent,
+                CircleShape,
+            )
             .padding(4.dp),
     ) {
         Row(
