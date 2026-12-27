@@ -791,7 +791,8 @@ impl Transport {
                     }
                 }
             } else {
-                (Box::new(stream), None)
+                tracing::warn!("plaintext connection from {addr} refused; TLS is required");
+                return;
             };
 
             let mut ws = match tokio::time::timeout(Duration::from_secs(10), accept_async(io)).await
