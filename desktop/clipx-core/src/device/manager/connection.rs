@@ -104,6 +104,10 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
         if self.connect_sessions.contains_key(device_id) {
             return "connect already in progress".to_string();
         }
+        // A connect during a re-pair would be rejected as unknown and end both.
+        if self.pair_sessions.contains_key(device_id) {
+            return "pairing already in progress".to_string();
+        }
         let Some(addr) = self.seen.get(device_id).and_then(|seen| seen.dial_addr()) else {
             return "device not currently reachable".to_string();
         };
@@ -199,8 +203,8 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
                     .is_some_and(|p| p.stale_connection_id == connection_id)
                     && let Some(p) = self.stale_probes.remove(&device_id)
                 {
-                    let (newer, tls, c) = p.waiting;
-                    self.on_connect_challenge(device_id, newer, tls, c);
+                    let (newer, tls, body) = p.waiting;
+                    self.resume_waiting(device_id, newer, tls, body, notify_tx);
                 }
             }
             TransportEvent::ConnectFailed(device_id) => self.on_connect_failed(device_id),
@@ -214,11 +218,13 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
                 if let Some(current) = self.connected.get(&device_id).cloned()
                     && current != connection_id
                 {
-                    // A new connect request while we still think we're
+                    // A new connect or pair request while we still think we're
                     // connected: the old connection may be dead (the peer lost
-                    // its radio). Verify it instead of silently dropping this.
-                    if let Some(Body::ConnectChallenge(c)) = message.body {
-                        self.probe_stale_connection(device_id, current, connection_id, tls, c);
+                    // its radio or restarted). Verify it instead of dropping this.
+                    if let Some(body @ (Body::ConnectChallenge(_) | Body::PairRequest(_))) =
+                        message.body
+                    {
+                        self.probe_stale_connection(device_id, current, connection_id, tls, body);
                     }
                     return;
                 }
@@ -266,18 +272,31 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
                 if probe.stale_connection_id != connection_id {
                     return;
                 }
-                let (newer, tls, c) = probe.waiting;
+                let (newer, tls, body) = probe.waiting;
                 if alive {
                     // The old connection is healthy: the newcomer stands down.
-                    self.send_control_on_connection(
-                        &device_id,
-                        &newer,
-                        pairing::control::CONNECT_IN_PROGRESS,
-                        "connection already established",
-                    );
+                    let (code, message) = if matches!(body, Body::PairRequest(_)) {
+                        (
+                            pairing::control::PROTOCOL_ERROR,
+                            "still connected to that device; try again",
+                        )
+                    } else {
+                        (
+                            pairing::control::CONNECT_IN_PROGRESS,
+                            "connection already established",
+                        )
+                    };
+                    self.send_control_on_connection(&device_id, &newer, code, message);
                     self.request_transport_disconnect_on_connection(&device_id, &newer);
                 } else {
-                    self.replace_stale_connection(device_id, connection_id, newer, tls, c);
+                    self.replace_stale_connection(
+                        device_id,
+                        connection_id,
+                        newer,
+                        tls,
+                        body,
+                        notify_tx,
+                    );
                 }
             }
         }
@@ -424,11 +443,11 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
         stale: String,
         newer: String,
         tls: bool,
-        c: proto::PeerConnectChallenge,
+        body: Body,
     ) {
         let probe = StaleProbe {
             stale_connection_id: stale.clone(),
-            waiting: (newer, tls, c),
+            waiting: (newer, tls, body),
         };
         if let Some(old) = self.stale_probes.insert(device_id.clone(), probe) {
             // A probe is already running: the newest request replaces the
@@ -453,7 +472,8 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
         stale: String,
         newer: String,
         tls: bool,
-        c: proto::PeerConnectChallenge,
+        body: Body,
+        notify_tx: &mpsc::UnboundedSender<NotifyResult>,
     ) {
         tracing::info!(device_id = %shorter!(&device_id), "existing connection unresponsive; replacing it");
         self.request_transport_disconnect_on_connection(&device_id, &stale);
@@ -461,7 +481,53 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
         if self.connected.remove(&device_id).is_some() {
             self.notify_devices_changed();
         }
-        self.on_connect_challenge(device_id, newer, tls, c);
+        self.resume_waiting(device_id, newer, tls, body, notify_tx);
+    }
+
+    /// Handles the request that waited behind a probe.
+    fn resume_waiting(
+        &mut self,
+        device_id: String,
+        connection_id: String,
+        tls: bool,
+        body: Body,
+        notify_tx: &mpsc::UnboundedSender<NotifyResult>,
+    ) {
+        match body {
+            Body::ConnectChallenge(c) => {
+                self.on_connect_challenge(device_id, connection_id, tls, c)
+            }
+            Body::PairRequest(req) => {
+                self.on_pair_request(device_id, connection_id, req, notify_tx)
+            }
+            _ => {}
+        }
+    }
+
+    fn send_device_name(&mut self, device_id: &str) {
+        self.send_peer(
+            device_id,
+            Body::PeerInfo(proto::PeerInfo {
+                device_name: config::get_hostname(),
+            }),
+        );
+    }
+
+    /// Stores a connected peer's new name. Only the live connection gets here.
+    fn on_peer_info(&mut self, device_id: &str, connection_id: &str, info: proto::PeerInfo) {
+        if self.connected.get(device_id).map(String::as_str) != Some(connection_id) {
+            return;
+        }
+        let name: String = info
+            .device_name
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(64)
+            .collect();
+        let name = name.trim();
+        if !name.is_empty() && self.trusted.set_name(device_id, name) {
+            self.notify_devices_changed();
+        }
     }
 
     /// A dial never became a live connection at all (TCP connect failed/timed
@@ -556,7 +622,8 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
                 self.on_connect_challenge_response(device_id, connection_id, tls, r)
             }
             Some(Body::ConnectAck(_)) => self.on_connect_ack(device_id, connection_id, tls),
-            Some(Body::Control(ctrl)) => self.on_control(device_id, connection_id, ctrl),
+            Some(Body::Control(ctrl)) => self.on_control(device_id, connection_id, tls, ctrl),
+            Some(Body::PeerInfo(info)) => self.on_peer_info(&device_id, &connection_id, info),
             Some(Body::Clipboard(msg)) => self.on_clipboard_message(device_id, msg),
             Some(Body::FileDownloadRequest(req)) => {
                 self.on_file_download_request(device_id, req);
@@ -801,6 +868,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
         self.connected.insert(device_id.clone(), connection_id);
         self.connect_sessions.remove(&device_id);
         self.resume_downloads_for_device(&device_id);
+        self.send_device_name(&device_id);
         self.notify_devices_changed();
     }
 
@@ -862,6 +930,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
         self.connected.insert(device_id.clone(), connection_id);
         self.connect_sessions.remove(&device_id);
         self.resume_downloads_for_device(&device_id);
+        self.send_device_name(&device_id);
         self.notify_devices_changed();
     }
 
@@ -895,6 +964,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
         &mut self,
         device_id: String,
         connection_id: String,
+        tls: bool,
         ctrl: proto::PreTransportControl,
     ) {
         tracing::warn!(
@@ -904,9 +974,19 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
         );
 
         if ctrl.code == pairing::control::UNKNOWN_DEVICE {
-            // Trust is symmetric. If a trusted peer explicitly says this
-            // device is no longer trusted, forget the stale local trust too.
+            // Trust is symmetric, but only the peer itself may end it. TLS
+            // proves who is talking. Plaintext proves nothing and is only
+            // honoured in debug builds, for devices that never used TLS.
             let was_trusted = self.trusted.is_trusted(&device_id);
+            let proven = tls
+                || (cfg!(debug_assertions)
+                    && !self.trusted.get(&device_id).is_some_and(|d| d.tls_required));
+            if was_trusted && !proven {
+                tracing::warn!(%device_id, "ignoring unauthenticated unpair notice");
+                self.connect_sessions.remove(&device_id);
+                self.request_transport_disconnect_on_connection(&device_id, &connection_id);
+                return;
+            }
             if was_trusted {
                 self.trusted.revoke(&device_id);
                 self.notify_devices_changed();

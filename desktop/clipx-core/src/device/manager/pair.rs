@@ -74,15 +74,6 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
             return;
         }
 
-        if self.trusted.is_trusted(&device_id) {
-            self.reject_pair_request(
-                &device_id,
-                &connection_id,
-                pairing::control::ALREADY_TRUSTED,
-                "already trusted",
-            );
-            return;
-        }
         let Ok(pubkey): Result<[u8; 32], _> = req.public_key.as_slice().try_into() else {
             self.reject_pair_request(
                 &device_id,
@@ -102,6 +93,18 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
             return;
         }
 
+        // The request may have arrived on a second connection to this device.
+        if self
+            .transport_connections
+            .get(&device_id)
+            .map(String::as_str)
+            != Some(connection_id.as_str())
+        {
+            self.promote_transport_connection(&device_id, &connection_id);
+            self.transport_connections
+                .insert(device_id.clone(), connection_id.clone());
+        }
+
         let seen = self.seen.get(&device_id);
         let addr = seen
             .and_then(|d| d.dial_addr())
@@ -115,7 +118,13 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
         );
 
         let engine = self.notification.clone();
-        let peer_name = req.name;
+        // A device we still trust has forgotten us. The old trust stays until
+        // this pairing succeeds, so a denied request changes nothing.
+        let peer_name = if self.trusted.is_trusted(&device_id) {
+            format!("{} (already paired, asking to pair again)", req.name)
+        } else {
+            req.name
+        };
         let dev_id = device_id;
         let tx = notify_tx.clone();
         tokio::spawn(async move {
@@ -468,19 +477,30 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
             .clone()
             .unwrap_or_else(|| device_id.to_string());
         let device_type = sess.peer_device_type;
+        // Pairing again keeps the user's choices and the TLS requirement.
+        let (auto_connect, auto_send, send_kinds, tls_required) = self
+            .trusted
+            .get(device_id)
+            .map(|d| (d.auto_connect, d.auto_send, d.send_kinds, d.tls_required))
+            .unwrap_or((true, true, crate::device::types::SEND_ALL, false));
         self.trusted.trust(TrustedDevice {
             id: device_id.to_string(),
             name,
             device_type,
             paired_at: std::time::SystemTime::now(),
             public_key: pubkey,
-            auto_connect: true,
-            auto_send: true,
-            send_kinds: crate::device::types::SEND_ALL,
-            tls_required: false,
+            auto_connect,
+            auto_send,
+            send_kinds,
+            tls_required,
         });
-        self.connected
-            .insert(device_id.to_string(), "connected".to_string());
+        // The real id: messages on any other connection are dropped.
+        let connection_id = self
+            .transport_connections
+            .get(device_id)
+            .cloned()
+            .unwrap_or_else(|| "connected".to_string());
+        self.connected.insert(device_id.to_string(), connection_id);
         self.notify_devices_changed();
     }
 

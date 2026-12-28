@@ -103,6 +103,9 @@ message PeerConnectChallenge { bytes nonce = 1; bytes initiator_fingerprint = 2;
 message PeerConnectChallengeResponse { bytes signature = 1; Hello hello = 2; }
 message ConnectAck {}
 message PreTransportControl { uint32 code = 1; string message = 2; }
+// Sent by each side once a connection is up, so a renamed device is picked up.
+// Older builds ignore it.
+message PeerInfo { string device_name = 1; }
 message PeerMessage {
   oneof body {
     PeerPairRequest pair_request = 1;
@@ -122,6 +125,7 @@ message PeerMessage {
     FileChunkAck file_chunk_ack = 13;
     FileTransferCancel file_transfer_cancel = 14;
     FileTransferResume file_transfer_resume = 15;
+    PeerInfo peer_info = 19;
   }
 }
 

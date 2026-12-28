@@ -99,6 +99,7 @@ fn peer_message_name(body: &Body) -> &'static str {
         Body::FileChunkAck(_) => "file_chunk_ack",
         Body::FileTransferCancel(_) => "file_transfer_cancel",
         Body::FileTransferResume(_) => "file_transfer_resume",
+        Body::PeerInfo(_) => "peer_info",
     }
 }
 
@@ -180,8 +181,8 @@ pub struct DeviceManager<E: Engine> {
 /// is still registered; it waits here while the older one is probed.
 struct StaleProbe {
     stale_connection_id: String,
-    /// (newer connection id, tls, its challenge)
-    waiting: (String, bool, proto::PeerConnectChallenge),
+    /// (newer connection id, tls, its connect challenge or pair request)
+    waiting: (String, bool, Body),
 }
 
 #[derive(Debug, Clone)]

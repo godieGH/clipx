@@ -58,6 +58,22 @@ impl TrustedDeviceStore {
         }
     }
 
+    /// Persists a new display name. False if unchanged or not trusted.
+    pub fn set_name(&mut self, device_id: &str, name: &str) -> bool {
+        let Some(device) = self.devices.get_mut(device_id) else {
+            return false;
+        };
+        if device.name == name {
+            return false;
+        }
+        device.name = name.to_string();
+        tracing::info!(%device_id, "trusted-device name updated");
+        if let Err(e) = self.save() {
+            tracing::error!("failed to persist trusted devices: {e}");
+        }
+        true
+    }
+
     /// Removes a device's trust and persists immediately.
     pub fn revoke(&mut self, device_id: &str) {
         let removed = self.devices.remove(device_id).is_some();

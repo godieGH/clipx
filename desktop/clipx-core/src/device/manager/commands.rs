@@ -188,6 +188,12 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
                 // before wiping trust — other the socket (and any other background dial task)
                 // leaks and block repairing later
                 if self.connected.contains_key(&device_id) {
+                    // Tell the peer first, so it forgets us too.
+                    self.send_control(
+                        &device_id,
+                        pairing::control::UNKNOWN_DEVICE,
+                        "unpaired by the other device",
+                    );
                     let _ = self.handle_disconnect(&device_id).await;
                 }
                 self.trusted.revoke(&device_id);

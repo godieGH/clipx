@@ -107,6 +107,7 @@ fn describe(m: &proto::PeerMessage) -> String {
             c.file_id, c.pause
         ),
         Some(Body::FileTransferResume(r)) => format!("FileTransferResume{{file_id={}}}", r.file_id),
+        Some(Body::PeerInfo(i)) => format!("PeerInfo{{device_name={}}}", i.device_name),
         None => "EMPTY".to_string(),
     }
 }

@@ -836,7 +836,10 @@ impl Transport {
                     return;
                 }
             };
-            let allow_duplicate = matches!(message.body, Some(Body::ConnectChallenge(_)));
+            let allow_duplicate = matches!(
+                message.body,
+                Some(Body::ConnectChallenge(_) | Body::PairRequest(_))
+            );
             let device_id = match &message.body {
                 Some(Body::PairRequest(req)) => hex::encode(&req.fingerprint),
                 Some(Body::ConnectChallenge(c)) => hex::encode(&c.initiator_fingerprint),
