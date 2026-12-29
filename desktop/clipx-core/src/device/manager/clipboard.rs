@@ -215,10 +215,18 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
             ClipboardOutbound::FileStream {
                 device_id,
                 file_id,
+                file_name,
                 path,
                 total_size,
                 start_offset,
-            } => self.stream_file_to_peer(device_id, file_id, path, total_size, start_offset),
+            } => self.stream_file_to_peer(
+                device_id,
+                file_id,
+                file_name,
+                path,
+                total_size,
+                start_offset,
+            ),
         }
     }
 

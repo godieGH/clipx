@@ -16,6 +16,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
         &mut self,
         device_id: String,
         file_id: String,
+        file_name: String,
         path: PathBuf,
         total_size: u64,
         start_offset: u64,
@@ -48,11 +49,6 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
         let interrupt = CancellationToken::new();
         let (ack_tx, mut ack_rx) = mpsc::unbounded_channel();
 
-        let file_name = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("file")
-            .to_string();
         let confirmed_offset = Arc::new(AtomicU64::new(start_offset));
         let confirmed_offset_task = confirmed_offset.clone();
         let paused_by_user = Arc::new(AtomicBool::new(false));

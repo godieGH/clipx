@@ -121,6 +121,7 @@ pub enum ClipboardOutbound {
     FileStream {
         device_id: String,
         file_id: String,
+        file_name: String,
         path: PathBuf,
         total_size: u64,
         start_offset: u64,
@@ -1589,6 +1590,7 @@ impl<E: Engine + Clone + 'static, S: ClipboardSink + 'static> ClipboardManager<E
         let _ = self.outbound_tx.send(ClipboardOutbound::FileStream {
             device_id,
             file_id,
+            file_name: manifest.name,
             path,
             total_size: manifest.size,
             start_offset: offset,
