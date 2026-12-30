@@ -21,6 +21,8 @@ Clipx keeps the clipboards of your own devices in sync over your local network. 
     - [Verify your download (recommended)](#verify-your-download-recommended)
   - [Pairing two devices](#pairing-two-devices)
   - [Everyday use](#everyday-use)
+  - [Sending from Android](#sending-from-android)
+  - [Settings and per-device controls](#settings-and-per-device-controls)
   - [Getting connected without a router](#getting-connected-without-a-router)
   - [Send with Clipx (Windows right-click menu)](#send-with-clipx-windows-right-click-menu)
   - [Running in the background](#running-in-the-background)
@@ -174,7 +176,7 @@ Pairing requests expire after about a minute and a half. If you miss it, just st
 
 ## Everyday use
 
-**Automatic sharing.** When two paired devices are connected, what you copy on one is sent to the other. Items that arrive are also kept in **History**.
+**Automatic sharing.** When two paired devices are connected, what you copy on a computer is sent to the other. Android works differently, see [Sending from Android](#sending-from-android). Items that arrive are also kept in **History**.
 
 **Sending on purpose.** Press the **+** button in the title bar to open the **Send** screen:
 
@@ -182,13 +184,30 @@ Pairing requests expire after about a minute and a half. If you miss it, just st
 - **Send as link:** when the text is a web address (`http://` or `https://`), the link button next to it becomes available. Turn it on and the other device shows the text as a link with an **Open** action instead of copying it. Devices running an older version just receive the address as plain text.
 - **Files:** drop files anywhere in the window, or click the box to choose them. Files stay on your device until you press **Send now**.
 
-**Files are offers.** When you send a file, the other device gets an *offer*. They press the download button in **History** when they want it. An offer stays available for up to 24 hours, and an interrupted download can pick up where it left off. You can **pause**, **resume** or **cancel** a transfer: on desktop from the notification window, on Android from its notification or from the History row. Cancelling stops the transfer and discards the partial download, but the entry stays in History, so the file can be downloaded again while its offer is valid. Only removing the entry from History deletes the offer.
+**Files are offers.** When you send a file, the other device gets an *offer*. They press the download button in **History** when they want it. An offer stays available for 24 hours by default (configurable from 1 hour to 7 days), and an interrupted download can pick up where it left off. You can **pause**, **resume** or **cancel** a transfer: on desktop from the notification window, on Android from its notification or from the History row. Cancelling stops the transfer and discards the partial download, but the entry stays in History, so the file can be downloaded again while its offer is valid. Only removing the entry from History deletes the offer.
 
-**History.** The clipboard icon in the title bar shows what has arrived (up to the 200 most recent items). You can copy an item again, download a file, open a received link, remove one item, or **Clear all**.
+**History.** The clipboard icon in the title bar shows what has arrived (the 200 most recent items by default, adjustable in Settings). You can copy an item again, download a file, open a received link, remove one item, or **Clear all**.
 
 **Device details.** Click a paired device to see its address, turn **Auto-connect** on or off, **Disconnect**, or **Forget** it (which un-pairs it).
 
-**Size limits.** Very large items can be rejected. Roughly: text up to 4 MB, formatted text and images up to 8 MB. For anything bigger, send it as a file.
+**Size limits.** Text up to 4 MB and formatted text up to 8 MB. Images over the inline limit (10 MiB by default, adjustable in Settings) are sent as file offers. For anything else that is too big, send it as a file.
+
+### Sending from Android
+
+Android doesn't let background apps read the clipboard, so copying in another app does **not** send it by itself. Use one of these:
+
+- **Open Clipx:** with **Sync when Clipx opens** turned on, it sends what you copied.
+- **Floating clip button:** tap it to send without leaving your app. It needs the "display over other apps" permission.
+- **Share menu:** share text or files from any app to Clipx, then send them from the Send screen.
+
+The Quick Settings tiles **Clipx Sync** and **Clipx Floating Button** turn syncing and the floating button on or off from the notification shade.
+
+### Settings and per-device controls
+
+- **Per device:** turn **Auto-send** off, or limit which content types are sent automatically. Deliberate sends still work.
+- **Sharing:** automatic sharing, send images as file offers, inline image limit, link detection (off by default).
+- **Files and history:** download location, how long file offers are kept, history limit, simultaneous transfers.
+- **Reset device identity:** makes this a new device, so you must pair again.
 
 ## Getting connected without a router
 
@@ -332,7 +351,7 @@ clipx/
 │   ├── Cargo.toml           workspace: clipx-app/src-tauri, clipx-core, clipx
 │   ├── clipx-core/          the engine (service.rs is the entry point)
 │   │   ├── OBSERVABILITY.md log levels, `RUST_LOG` examples, what is never logged
-│   │   └── src/{clipboard,device,netio,notification}/
+│   │   └── src/{clipboard,controller,device,netio,notification}/
 │   ├── clipx/               CLI + IPC client library (clipx-send for the Windows context menu)
 │   └── clipx-app/           Tauri + React app
 │       ├── src/             React UI (App.tsx)
@@ -359,7 +378,7 @@ Three separate Cargo projects exist: `desktop/`, `mobile/native/`, and `tests/em
 
 | Tool | Why | Notes |
 |---|---|---|
-| **Rust** | Core, Tauri app, CLI | Use a recent stable toolchain. CI pins `1.96.0`. The code uses Rust edition 2024. |
+| **Rust** | Core, Tauri app, CLI | Pinned to `1.99.0` in `rust-toolchain.toml` (rustup picks it up). The code uses Rust edition 2024. |
 | **protoc** (Protocol Buffers compiler) | `clipx-core`'s build script compiles `protos/clipx.proto` | The build fails without it. Windows: `winget install protobuf`. Ubuntu/Debian: `sudo apt install protobuf-compiler`. macOS: `brew install protobuf`. |
 | **Node.js 22** and **pnpm** | Frontend and Tauri CLI | `package.json` pins `pnpm@11.6.0`: run `corepack enable` and it will use that version. |
 | **Python 3.11+** | The issues tool (`issues/issues.py`) | Standard library only, nothing to install. Needed only to log or check issues. On Windows use `py -3` if `python` isn't found. |
@@ -530,15 +549,15 @@ Read `protos/clipx.proto` first. It is the canonical contract for both device-to
 
 **Discovery.** Every 2 seconds each core broadcasts an `Announce` (fingerprint, name, device type, WebSocket port) over UDP port 9999, to the broadcast address of every network interface. Listeners ignore their own fingerprint.
 
-**Pairing and trust.** Pairing is a request/response exchange followed by a signed-nonce challenge, with a confirmation code shown on both sides. After pairing, the other device's public key is stored in the trusted-devices list.
+**Pairing and trust.** Pairing is a request/response exchange followed by a commit-then-reveal of each side's nonce, with a confirmation code shown on both sides. After pairing, the other device's public key is stored in the trusted-devices list.
 
 **Connecting.** Every connection between trusted devices starts with a signed challenge, so each side proves it holds the key it paired with. *Auto-connect* is triggered when a trusted device newly appears on the network (not on every reconnect). Both sides may try at once. The handshake settles the overlap: a request that arrives before the other side has sent its own wins, and if both are truly simultaneous the random nonces break the tie, so exactly one connection survives. Failed or dropped attempts are retried a limited number of times. ([Issue 0001](issues/items/7f716d6727c7-auto-connect-overlap-between-two-trusted-devices.md) still describes, as its first fix, an earlier fingerprint tie-breaker that the code no longer uses; its update explains the change.)
 
-**Transport.** Peers talk Protobuf `PeerMessage`s over a WebSocket on TCP, inside mutual TLS 1.3 when both advertise `CAPABILITY_TLS`. There is no CA: each device wraps its Ed25519 identity key in a self-signed certificate, and the trusted-device pin decides who it belongs to (`netio/tls.rs`). Release builds refuse incoming plain connections; debug builds still accept them for `tests/emulator`.
+**Transport.** Peers talk Protobuf `PeerMessage`s over a WebSocket on TCP, inside mutual TLS 1.3. There is no CA: each device wraps its Ed25519 identity key in a self-signed certificate, and the trusted-device pin decides who it belongs to (`netio/tls.rs`). Release builds always dial with TLS and refuse incoming plain connections. Debug builds can still use plain connections for `tests/emulator`.
 
 **Network links.** `netio/netlink/` tracks interfaces and performs network actions through a provider per platform, and `controller/` decides what to offer the user. See [`netlink.md`](desktop/clipx-core/src/netio/netlink/netlink.md) and [`CORE_CONTROLLER_POLICY.md`](desktop/clipx-core/src/controller/CORE_CONTROLLER_POLICY.md).
 
-**Clipboard sync.** A watcher polls the local clipboard (text, rich text via HTML, images, and `file://` lists). Changes are broadcast to connected trusted peers; incoming content is applied through the platform's clipboard sink and recorded in history (the 200 most recent entries).
+**Clipboard sync.** A watcher polls the local clipboard (text, rich text via HTML, images, and `file://` lists). Changes are broadcast to connected trusted peers; incoming content is applied through the platform's clipboard sink and recorded in history (200 entries by default, configurable from 10 to 2000).
 
 **Links.** A sender can mark a URL as a link (`SendTextRequest.as_link`, which must be a valid `http`/`https` address). It travels as `ClipboardMessage.link`, only to peers that advertise `CAPABILITY_LINK_CONTENT`; other peers get the same URL as plain text. A receiver records it as a link history entry and offers an **Open** action instead of copying it (`OpenClipboardLinkRequest` opens it in the system browser on desktop).
 
@@ -581,7 +600,7 @@ On Linux, the tray app decides whether to start hidden at login by asking the se
 
 ## Known limitations
 
-- **Discovery messages are not encrypted.** Outgoing connections can still be plain if the other device doesn't advertise TLS.
+- **Discovery messages are not encrypted.**
 - **Linux:** no native system notifications (a placeholder engine, see above), so pairing and file prompts only work while the desktop app is running and shows them in its notification window; no tools to share or join a network.
 - **Wi-Fi Direct** (groups and Android P2P) is experimental and varies between devices.
 - **Installers aren't code-signed** on Windows and macOS.
