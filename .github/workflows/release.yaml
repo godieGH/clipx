@@ -105,7 +105,7 @@ jobs:
         working-directory: mobile/android
         run: |
           chmod +x gradlew
-          ./gradlew assembleRelease -PclipxAbis=arm64-v8a
+                    ./gradlew assembleRelease -PclipxAbis=arm64-v8a,armeabi-v7a
 
       - name: Package APK (signed if keystore secrets exist)
         working-directory: mobile/android
@@ -124,9 +124,9 @@ jobs:
             "$BT/zipalign" -f -p 4 "$SRC" "$RUNNER_TEMP/aligned.apk"
             "$BT/apksigner" sign --ks "$RUNNER_TEMP/release.jks" \
               --ks-key-alias "$KEY_ALIAS" --ks-pass env:KS_PASS --key-pass env:KEY_PASS \
-              --out "dist/clipx-$V-android-arm64.apk" "$RUNNER_TEMP/aligned.apk"
+              --out "dist/clipx-$V-android-arm.apk" "$RUNNER_TEMP/aligned.apk"
           else
-            cp "$SRC" "dist/clipx-$V-android-arm64-unsigned.apk"
+            cp "$SRC" "dist/clipx-$V-android-arm-unsigned.apk"
           fi
           MAP=app/build/outputs/mapping/release/mapping.txt
           if [ -f "$MAP" ]; then

@@ -14,6 +14,10 @@ val version = rootProject
     .readText()
     .trim()
 
+val targetAbis = (findProperty("clipxAbis") as String? ?: "arm64-v8a")
+    .split(",")
+    .map { it.trim() }
+
 android {
     namespace = "com.godiegh.clipx"
     compileSdk {
@@ -28,6 +32,11 @@ android {
         versionName = version
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        ndk {
+            //noinspection ChromeOsAbiSupport
+            abiFilters += targetAbis
+        }
     }
 
     buildTypes {
@@ -45,10 +54,6 @@ android {
         compose = true
     }
 }
-
-val targetAbis = (findProperty("clipxAbis") as String? ?: "arm64-v8a")
-    .split(",")
-    .map { it.trim() }
 
 tasks.register<Exec>("buildRustAndroidFfiBridge") {
     group = "custom"
