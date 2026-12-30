@@ -164,7 +164,7 @@ Only download Clipx from the project's Releases page.
 You do this once per pair of devices. Both devices need Clipx installed and must be on the same network.
 
 1. Open Clipx on both devices.
-2. On the first device, look at **Available Devices**. If the other device isn't listed, press **Scan**.
+2. On the first device, find the other device in the list (on Android, tap **Scan** to open **Nearby Devices**). It appears automatically.
 3. Press **Pair** next to the other device.
 4. On the *other* device, a pairing request appears in Clipx's notification window, which comes to the front and stays on top of other windows until you answer it. If you don't see it, open it from the tray menu's **Notifications** item or the notification button in the app. Approve it.
 5. Both devices show a short **code**. Check that it is the same on both screens, and confirm.
@@ -262,7 +262,7 @@ Clipx is meant to keep running quietly so syncing just works.
 **My other device doesn't show up under Available Devices.**
 
 - Make sure both devices are on the same Wi-Fi or network, and Clipx is running on both.
-- Press **Scan** again.
+- Wait a few seconds: devices announce themselves every 2 seconds. On Android, reopen **Nearby Devices**.
 - Some networks (guest Wi-Fi, offices, public hotspots) block devices from seeing each other. Try your home network or a phone hotspot.
 - Check your firewall. On Windows, allow Clipx on **private** networks when asked. Devices find each other using UDP port 9999, and connect using TCP port 8080 by default, which you can change in Settings on desktop (it can pick another port if 8080 is taken, so allowing the app is better than allowing one port).
 - Turn off VPNs while testing. They often hide you from the local network.
