@@ -1,23 +1,16 @@
 package com.godiegh.clipx.ui
 
-import kotlin.math.abs
-import java.time.format.DateTimeFormatter
-import java.time.ZoneId
-import java.time.Instant
-import kotlinx.coroutines.launch
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.Animatable
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
@@ -120,6 +113,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -133,6 +127,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
@@ -145,15 +140,15 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.lerp
+import androidx.compose.ui.unit.sp
 import com.godiegh.clipx.CardPhase
 import com.godiegh.clipx.ClipType
 import com.godiegh.clipx.ClipxApplication
@@ -180,6 +175,11 @@ import com.godiegh.clipx.shareHint
 import com.godiegh.clipx.ui.theme.LocalClipxPalette
 import com.godiegh.clipx.wifiQrPayload
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import kotlin.math.abs
 import kotlin.time.Duration.Companion.milliseconds
 
 @Composable
@@ -2098,7 +2098,9 @@ fun DiagnosticsScreen(
                 track = false,
             )
             HorizontalDivider(color = palette.divider)
-            Box(Modifier.weight(1f).fillMaxWidth()) {
+            Box(Modifier
+                .weight(1f)
+                .fillMaxWidth()) {
                 LazyColumn(
                     state = listState,
                     modifier = Modifier
@@ -2108,7 +2110,12 @@ fun DiagnosticsScreen(
                             alpha = 1f - abs(listShift.value).coerceAtMost(1f)
                         },
                     // Top room so the floating actions never hide the oldest line.
-                    contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 54.dp, bottom = 14.dp),
+                    contentPadding = PaddingValues(
+                        start = 8.dp,
+                        end = 8.dp,
+                        top = 54.dp,
+                        bottom = 14.dp
+                    ),
                 ) {
                     if (shown.isEmpty()) item {
                         Text(
@@ -2119,7 +2126,8 @@ fun DiagnosticsScreen(
                         )
                     } else itemsIndexed(shown) { index, line ->
                         val day = logTime(line)?.toLocalDate()
-                        val previous = shown.getOrNull(index - 1)?.let { logTime(it)?.toLocalDate() }
+                        val previous =
+                            shown.getOrNull(index - 1)?.let { logTime(it)?.toLocalDate() }
                         Column {
                             if (day != null && day != previous) {
                                 Text(
@@ -2127,7 +2135,9 @@ fun DiagnosticsScreen(
                                     style = MaterialTheme.typography.labelSmall,
                                     color = palette.mutedText,
                                     textAlign = TextAlign.Center,
-                                    modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 6.dp),
                                 )
                             }
                             LogRow(line)
@@ -2142,11 +2152,18 @@ fun DiagnosticsScreen(
                                 "Platform: Android ${android.os.Build.VERSION.RELEASE}\n" +
                                 "Core status: $coreStatus\n\n"
                         clipboardManager.setText(
-                            AnnotatedString(header + shown.joinToString("\n", transform = ::copyLogLine)),
+                            AnnotatedString(
+                                header + shown.joinToString(
+                                    "\n",
+                                    transform = ::copyLogLine
+                                )
+                            ),
                         )
                     },
                     onClear = onClear,
-                    modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp),
                 )
             }
         }
@@ -2196,7 +2213,11 @@ private fun LogActions(
                         modifier = Modifier.size(20.dp),
                     )
                 }
-                IconButton(onClick = onClear, enabled = clearEnabled, modifier = Modifier.size(40.dp)) {
+                IconButton(
+                    onClick = onClear,
+                    enabled = clearEnabled,
+                    modifier = Modifier.size(40.dp)
+                ) {
                     Icon(
                         Icons.Filled.DeleteForever,
                         contentDescription = "Clear diagnostic logs",
@@ -2405,7 +2426,9 @@ private fun HistoryTopBar(
     BoxWithConstraints(modifier.height(48.dp), contentAlignment = Alignment.CenterEnd) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth().alpha(1f - p),
+            modifier = Modifier
+                .fillMaxWidth()
+                .alpha(1f - p),
         ) {
             Text(
                 "Clipboard History",
@@ -2468,7 +2491,9 @@ private fun HistoryTopBar(
                     cursorBrush = SolidColor(accent),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
-                    modifier = Modifier.weight(1f).focusRequester(focus),
+                    modifier = Modifier
+                        .weight(1f)
+                        .focusRequester(focus),
                     decorationBox = { field ->
                         Box(contentAlignment = Alignment.CenterStart) {
                             if (query.isEmpty()) {

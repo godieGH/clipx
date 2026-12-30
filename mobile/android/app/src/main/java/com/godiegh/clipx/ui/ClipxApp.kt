@@ -463,6 +463,14 @@ fun ClipxApp(viewModel: ClipxCoreViewModel) {
                         viewModel.removeHistory(item.id)
                         selectedHistory = null
                     },
+                    onOpenFile = if (item.type == ClipType.FILE && item.fileDownloaded) {
+                        { viewModel.openHistoryFile(context, item); selectedHistory = null }
+                    } else null,
+                    onShowInDownloads = if (item.type == ClipType.FILE && item.fileDownloaded &&
+                        item.localFilePath?.startsWith("content://") == true
+                    ) {
+                        { viewModel.showDownloads(context); selectedHistory = null }
+                    } else null,
                 )
             }
 

@@ -75,8 +75,8 @@ import com.godiegh.clipx.AppPrefs
 import com.godiegh.clipx.ClipxApplication
 import com.godiegh.clipx.ClipxCoreForegroundService
 import com.godiegh.clipx.ClipxFloatingButtonTile
-import com.godiegh.clipx.CoreSettingsModel
 import com.godiegh.clipx.ClipxQuickSettingsTile
+import com.godiegh.clipx.CoreSettingsModel
 import com.godiegh.clipx.FloatingButtonPrefs
 import com.godiegh.clipx.JoinMode
 import com.godiegh.clipx.JoinModePrefs
@@ -143,10 +143,20 @@ fun SettingsScreen(
                 }
                 FloatingButtonRow(floatingButtonEnabled, onFloatingButtonChange)
                 QuickSettingsTileRow()
-                CoreSwitchRow(core, "Send images as file offers", "images_as_files", values?.imagesAsFiles)
+                CoreSwitchRow(
+                    core,
+                    "Send images as file offers",
+                    "images_as_files",
+                    values?.imagesAsFiles
+                )
                 CoreChoiceRow(
-                    core, "Inline image limit", "inline_image_limit_mib", values?.inlineImageLimitMib,
-                    listOf(1, 2, 5, 10), " MiB", hint = "Larger images become file offers",
+                    core,
+                    "Inline image limit",
+                    "inline_image_limit_mib",
+                    values?.inlineImageLimitMib,
+                    listOf(1, 2, 5, 10),
+                    " MiB",
+                    hint = "Larger images become file offers",
                 )
                 CoreChoiceRow(
                     core, "History limit", "history_limit", values?.historyLimit,

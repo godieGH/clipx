@@ -472,6 +472,30 @@ class ClipxCoreViewModel(
         }
     }
 
+    fun openHistoryFile(context: Context, item: ClipxHistoryItem) {
+        val path = item.localFilePath ?: return
+        runCatching {
+            val uri = if (path.startsWith("content://")) path.toUri()
+            else androidx.core.content.FileProvider.getUriForFile(
+                context, "${context.packageName}.fileprovider", java.io.File(path)
+            )
+            context.startActivity(
+                Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(uri, item.mimeType ?: "*/*")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }.onFailure { emitMessage("No app can open this file") }
+    }
+
+    fun showDownloads(context: Context) {
+        runCatching {
+            context.startActivity(
+                Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }.onFailure { emitMessage("Could not open Downloads") }
+    }
+
     fun clearSyncClipboardItem() {
         systemClipboardItem = null
         writtenText = null

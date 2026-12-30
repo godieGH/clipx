@@ -48,6 +48,7 @@ import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.DevicesOther
 import androidx.compose.material.icons.filled.FileCopy
 import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.FontDownload
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Laptop
@@ -55,6 +56,7 @@ import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.PhoneIphone
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.TextFields
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -100,6 +102,7 @@ import com.godiegh.clipx.PairedDevice
 import com.godiegh.clipx.R
 import com.godiegh.clipx.ui.theme.ClipxError
 import com.godiegh.clipx.ui.theme.LocalClipxPalette
+import com.godiegh.clipx.ui.theme.appInDarkTheme
 
 val LocalClipxSheetController = staticCompositionLocalOf<ClipxSheetController> {
     error("Clipx sheet controller is not provided")
@@ -599,12 +602,15 @@ fun HistoryActionsSheet(
     onDownload: (() -> Unit)? = null,
     onRemove: () -> Unit,
     onOpenLink: (() -> Unit)? = null,
+    onOpenFile: (() -> Unit)? = null,
+    onShowInDownloads: (() -> Unit)? = null,
 ) {
     val palette = LocalClipxPalette.current
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false),
-        containerColor = palette.surface,
+        containerColor = if (appInDarkTheme()) Color(0xFF1A2436) else palette.surface,
+        scrimColor = Color.Black.copy(alpha = 0.6f),
         contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
         Column(
@@ -641,12 +647,14 @@ fun HistoryActionsSheet(
             }
             Spacer(Modifier.height(12.dp))
             HorizontalDivider(color = palette.divider)
-            if (item.type == ClipType.FILE && onDownload != null) {
-                HistoryActionRow(
-                    "Download",
-                    Icons.Filled.FileDownload,
-                    onDownload,
-                )
+            if (item.type == ClipType.FILE && !item.fileDownloaded && onDownload != null) {
+                HistoryActionRow("Download", Icons.Filled.FileDownload, onDownload)
+            }
+            if (onOpenFile != null) {
+                HistoryActionRow("Open file", Icons.Filled.Visibility, onOpenFile)
+            }
+            if (onShowInDownloads != null) {
+                HistoryActionRow("Show in Downloads", Icons.Filled.FolderOpen, onShowInDownloads)
             }
 
             if (item.type == ClipType.LINK && onOpenLink != null) {
@@ -840,7 +848,8 @@ fun ClipxDecisionSheetHost(controller: ClipxSheetController) {
     ModalBottomSheet(
         onDismissRequest = controller::dismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false),
-        containerColor = palette.surface,
+        containerColor = if (appInDarkTheme()) Color(0xFF1A2436) else palette.surface,
+        scrimColor = Color.Black.copy(alpha = 0.6f),
         contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
         Column(
