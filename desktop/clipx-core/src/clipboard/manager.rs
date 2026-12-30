@@ -1508,10 +1508,10 @@ impl<E: Engine + Clone + 'static, S: ClipboardSink + 'static> ClipboardManager<E
         let mut changed = false;
         for item in self.store.history.iter_mut() {
             if item.kind == ClipKind::File && item.file_downloaded {
-                let exists = item
-                    .local_file_path
-                    .as_deref()
-                    .is_some_and(|path| PathBuf::from(path).is_file());
+                let exists = item.local_file_path.as_deref().is_some_and(|path| {
+                    // Android content URIs aren't filesystem paths; the app checks those itself.
+                    path.starts_with("content://") || PathBuf::from(path).is_file()
+                });
                 if !exists {
                     item.file_downloaded = false;
                     item.local_file_path = None;
