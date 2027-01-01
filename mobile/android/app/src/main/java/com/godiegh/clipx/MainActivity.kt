@@ -37,8 +37,8 @@ class MainActivity : ComponentActivity() {
      */
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Only notifications matter from the start. Nearby-device permissions
-        // are asked for by the feature that needs them.
+        // Local network access and notifications are asked at launch.
+        // Nearby-device permissions are asked for by the feature that needs them.
         if (savedInstanceState == null) {
             if (ClipxPermissions.missingLocalNetwork(this)) {
                 requestPermissions(arrayOf(Manifest.permission.ACCESS_LOCAL_NETWORK), 101)
