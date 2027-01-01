@@ -2098,9 +2098,11 @@ fun DiagnosticsScreen(
                 track = false,
             )
             HorizontalDivider(color = palette.divider)
-            Box(Modifier
-                .weight(1f)
-                .fillMaxWidth()) {
+            Box(
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
                 LazyColumn(
                     state = listState,
                     modifier = Modifier

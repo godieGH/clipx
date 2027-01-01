@@ -39,7 +39,13 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // Only notifications matter from the start. Nearby-device permissions
         // are asked for by the feature that needs them.
-        if (savedInstanceState == null) explainNotifications()
+        if (savedInstanceState == null) {
+            if (ClipxPermissions.missingLocalNetwork(this)) {
+                requestPermissions(arrayOf(Manifest.permission.ACCESS_LOCAL_NETWORK), 101)
+            } else {
+                explainNotifications()
+            }
+        }
         enableEdgeToEdge()
         handleShareIntent(intent)
         setContent {
@@ -69,6 +75,22 @@ class MainActivity : ComponentActivity() {
             .setNegativeButton("Not now") { _, _ ->
                 ClipxPermissions.markNotificationsAsked(this)
             }
+            .show()
+    }
+
+    private fun explainLocalNetwork() {
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Local network access needed")
+            .setMessage("Clipx can't find or connect to your devices without it. Allow “Nearby devices” in Settings.")
+            .setPositiveButton("Open settings") { _, _ ->
+                startActivity(
+                    Intent(
+                        android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        android.net.Uri.fromParts("package", packageName, null),
+                    )
+                )
+            }
+            .setNegativeButton("Not now") { _, _ -> explainNotifications() }
             .show()
     }
 
@@ -114,6 +136,10 @@ class MainActivity : ComponentActivity() {
         grantResults: IntArray,
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 101) {
+            if (ClipxPermissions.missingLocalNetwork(this)) explainLocalNetwork()
+            else explainNotifications()
+        }
         // Lets the service post its notification now that it may.
         ClipxCoreForegroundService.start(this)
     }

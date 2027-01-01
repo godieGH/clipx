@@ -42,7 +42,11 @@ object ClipxPermissions {
         get() = if (Build.VERSION.SDK_INT >= 33) "Find nearby devices" else "Location permission"
 
     val nearbyExplanation: String
-        get() = if (Build.VERSION.SDK_INT >= 33) {
+        get() = if (Build.VERSION.SDK_INT >= 37) {
+            "Allow “Nearby devices” so Clipx can find and connect to devices around you and " +
+                    "create a network to share. Without it, Clipx may not find devices, even " +
+                    "on the same Wi-Fi."
+        } else if (Build.VERSION.SDK_INT >= 33) {
             "Allow “Nearby devices” so Clipx can connect to devices around you and create " +
                     "a network to share. Without it, Wi-Fi Direct and network sharing don’t work. " +
                     "Devices already on your Wi-Fi still appear."
@@ -73,4 +77,9 @@ object ClipxPermissions {
     fun markNotificationsAsked(context: Context) {
         prefs(context).edit { putBoolean(KEY_NOTIFICATIONS_ASKED, true) }
     }
+
+    fun missingLocalNetwork(context: Context): Boolean =
+        Build.VERSION.SDK_INT >= 37 &&
+                context.checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) !=
+                PackageManager.PERMISSION_GRANTED
 }
