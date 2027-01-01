@@ -102,7 +102,7 @@ Installers are attached to each **release** on the project's Releases page. Ever
 
 **Windows**
 
-1. Download the `.exe` setup file (or the `.msi` if included).
+1. Download the `.exe` setup file.
 2. Run it. Windows may warn you, see [About the unsigned warning](#about-the-unsigned-warning).
 
 **Android**
@@ -200,7 +200,7 @@ Android doesn't let background apps read the clipboard, so copying in another ap
 - **Floating clip button:** tap it to send without leaving your app. It needs the "display over other apps" permission.
 - **Share menu:** share text or files from any app to Clipx, then send them from the Send screen.
 
-The Quick Settings tiles **Clipx Sync** and **Clipx Floating Button** turn syncing and the floating button on or off from the notification shade.
+The Quick Settings tiles **Clipx Sync** and **Clipx Floating Button** turn background sync (keeping Clipx running) and the floating button on or off. Background sync does not let Clipx read the clipboard in the background.
 
 ### Settings and per-device controls
 
@@ -253,7 +253,7 @@ Clipx is meant to keep running quietly so syncing just works.
 
 **Encryption.** Connections between your devices are encrypted with TLS 1.3, and each side proves its identity during the handshake. Release builds refuse incoming connections that aren't encrypted.
 
-**What is not encrypted.** The discovery messages that devices broadcast to find each other (name, ID, device type and port) are readable by others on the network. So use Clipx on networks you know and trust.
+**What is not encrypted.** The discovery messages that devices broadcast to find each other (name, ID, device type, port, and protocol version and features) are readable by others on the network. So use Clipx on networks you know and trust.
 
 **Reporting a security problem.** Please don't post it publicly. Contact the maintainer directly.
 
@@ -431,6 +431,8 @@ cd desktop/clipx-app
 pnpm release
 ```
 
+On Linux or macOS, add `--bundles` (for example `pnpm release --bundles deb` or `--bundles dmg`), because the release config only targets the Windows NSIS installer.
+
 `pnpm release` first runs the `prerelease` script, which syncs the icons and generates the Windows installer images (`src-tauri/windows/images/*.bmp`, gitignored) from the brand mark in `assets/`. It then runs `tauri build` with the release config (`src-tauri/tauri.release.conf.json`). That config's `beforeBuildCommand` builds the frontend and runs `scripts/prepare-core.mjs`, which builds and stages `clipx-core`, `clipx-send` and `clipx` as bundled sidecars (they are listed under `externalBin`), and then the installers are bundled. Running `tauri build` with the release config directly skips `prerelease`, so the installer images would be missing; use `pnpm release`.
 
 **Maintenance helper:** `desktop/clipx-app/scripts/manage-tauri.mjs` can sync the icon into `public/` (`--sync-icons`, which generates the icon set first if it is missing), generate the Windows installer images (`--installer-images`, implemented in `scripts/installer-images.mjs`: the NSIS sidebar and header plus the MSI dialog and banner), remove `dist/` (`--clean-dist`), or run `cargo clean` (`--cargo-clean`, `--cargo-clean-all`, `--all`).
@@ -547,7 +549,7 @@ Read `protos/clipx.proto` first. It is the canonical contract for both device-to
 
 **Identity and fingerprint.** Each device generates an ed25519 key pair the first time it runs. The private key never leaves the device. A device's **fingerprint** (its ID everywhere in the app) is the SHA-256 hash of its public key.
 
-**Discovery.** Every 2 seconds each core broadcasts an `Announce` (fingerprint, name, device type, WebSocket port) over UDP port 9999, to the broadcast address of every network interface. Listeners ignore their own fingerprint.
+**Discovery.** Every 2 seconds each core broadcasts an `Announce` (fingerprint, name, device type, WebSocket port, and a `Hello` with protocol version and capabilities) over UDP port 9999, to the broadcast address of every network interface. Listeners ignore their own fingerprint.
 
 **Pairing and trust.** Pairing is a request/response exchange followed by a commit-then-reveal of each side's nonce, with a confirmation code shown on both sides. After pairing, the other device's public key is stored in the trusted-devices list.
 
@@ -698,7 +700,7 @@ If anything fails or you decline, it reverts its changes. Pushing the tag is wha
 | Job | What it checks |
 |---|---|
 | `version` | All version numbers agree. |
-| `issues` (Ubuntu and Windows) | The issues tool's unit tests and `issues.py check`: records are valid, the generated `INDEX.md` / `what_happens.md` are up to date, and every link under `issues/` resolves. |
+| `issues` (Ubuntu) | The issues tool's unit tests and `issues.py check`: records are valid, the generated `INDEX.md` / `what_happens.md` are up to date, and every link under `issues/` resolves. |
 | `desktop` (Ubuntu 22.04 and Windows) | Frontend build, then `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test --workspace`. |
 | `ffi` | The mobile bridge: fmt, clippy, tests, an Android cross-compile, and Kotlin binding generation. |
 | `android` | Kotlin unit tests and a debug APK build. |
@@ -707,7 +709,7 @@ If anything fails or you decline, it reverts its changes. Pushing the tag is wha
 **`release.yaml`** runs when a tag matching `v*` is pushed (or manually, as a dry run that builds everything but publishes nothing):
 
 1. `check-version`: the tag must equal `VERSION`, and versions must be in sync.
-2. `desktop`: builds installers on Ubuntu 22.04, Windows, and macOS (`.exe`/`.msi`, `.deb`/`.rpm`/`.AppImage`, `.dmg`).
+2. `desktop`: builds installers on Ubuntu 22.04, Windows, and macOS (`.exe`, `.deb`/`.rpm`/`.AppImage`, `.dmg`).
 3. `android`: builds the APK, signed if the keystore secrets exist, unsigned otherwise.
 4. `release`: collects every artifact, writes `SHA256SUMS.txt`, and creates the GitHub release with generated notes.
 
