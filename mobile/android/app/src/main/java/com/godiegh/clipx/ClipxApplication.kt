@@ -105,6 +105,38 @@ class ClipxApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         initLogging()
+        com.godiegh.clipx.ffi.setLogDir(java.io.File(filesDir, "logs").absolutePath)
+        com.godiegh.clipx.ui.LogLimit.load(this)
+        registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
+            private var permissions = ""
+            override fun onActivityResumed(activity: android.app.Activity) {
+                ClipxLog.d("Screen", "${activity.javaClass.simpleName} resumed")
+                val now = "nearbyMissing=${ClipxPermissions.missingNearby(activity)} " +
+                        "localNetworkMissing=${ClipxPermissions.missingLocalNetwork(activity)}"
+                if (now != permissions) ClipxLog.i("Permissions", "was [$permissions] now [$now]")
+                permissions = now
+            }
+
+            override fun onActivityPaused(activity: android.app.Activity) {
+                ClipxLog.d("Screen", "${activity.javaClass.simpleName} paused")
+            }
+
+            override fun onActivityCreated(
+                activity: android.app.Activity,
+                state: android.os.Bundle?
+            ) {
+            }
+
+            override fun onActivityStarted(activity: android.app.Activity) {}
+            override fun onActivityStopped(activity: android.app.Activity) {}
+            override fun onActivitySaveInstanceState(
+                activity: android.app.Activity,
+                state: android.os.Bundle
+            ) {
+            }
+
+            override fun onActivityDestroyed(activity: android.app.Activity) {}
+        })
         AppPrefs.load(this)
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
 
@@ -116,6 +148,7 @@ class ClipxApplication : Application() {
             override fun onActivityStarted(activity: Activity) {
                 startedActivityCount++
                 isActivityVisible = startedActivityCount > 0
+                floatingButtonSync?.invoke()
                 if (NotificationPrefs.onlyInBackground(this@ClipxApplication)) {
                     transferNotifications.hideLiveTransfers()
                 }
@@ -137,6 +170,7 @@ class ClipxApplication : Application() {
             override fun onActivityStopped(activity: Activity) {
                 startedActivityCount = (startedActivityCount - 1).coerceAtLeast(0)
                 isActivityVisible = startedActivityCount > 0
+                floatingButtonSync?.invoke()
 
                 /*
                  * Only stop the Core when the last Clipx Activity has disappeared.

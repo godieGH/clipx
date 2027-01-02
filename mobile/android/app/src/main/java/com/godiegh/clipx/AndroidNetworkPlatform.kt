@@ -19,7 +19,6 @@ import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
-import android.util.Log
 import com.godiegh.clipx.ffi.ActivationCompletion
 import com.godiegh.clipx.ffi.DisconnectCompletion
 import com.godiegh.clipx.ffi.MobileActivationFailure
@@ -95,7 +94,7 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
     private val scope = CoroutineScope(
         SupervisorJob() + Dispatchers.Default +
                 CoroutineExceptionHandler { _, e ->
-                    Log.e(
+                    ClipxLog.e(
                         TAG,
                         "unhandled error in network provider",
                         e
@@ -144,6 +143,7 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
     // ---- lifecycle -------------------------------------------------------
 
     override fun attach(sink: NetworkChangeSink) {
+        ClipxLog.d("Network", "step attach")
         this.sink = sink
         if (supportsP2p) {
             direct = p2p?.let { WifiDirectP2p(appContext, it) { announceInterfaceChange() } }
@@ -175,7 +175,7 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
             connectivity.registerNetworkCallback(NetworkRequest.Builder().build(), callback)
             defaultCallback = callback
         } catch (e: Exception) {
-            Log.w(TAG, "network callback not registered; relying on polling", e)
+            ClipxLog.w(TAG, "network callback not registered; relying on polling", e)
         }
         // Wi-Fi Direct groups and soft-AP interfaces are not Android
         // networks and produce no callback, so also poll for differences.
@@ -193,6 +193,7 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
     }
 
     override fun detach() {
+        ClipxLog.d("Network", "step detach")
         pollJob?.cancel()
         pollJob = null
         defaultCallback?.let { runCatching { connectivity.unregisterNetworkCallback(it) } }
@@ -543,6 +544,7 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
     // ---- activation ------------------------------------------------------
 
     override fun activate(request: MobileActivationRequest, completion: ActivationCompletion) {
+        ClipxLog.d("Network", "step activate")
         scope.launch {
             val result = try {
                 withTimeout(ACTIVATION_TIMEOUT_MS.milliseconds) {
@@ -614,11 +616,13 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
 
     private fun failure(reason: MobileActivationFailure, message: String?) =
         MobileActivationResult.Failure(reason, message.orEmpty())
+            .also { ClipxLog.w("Network", "activation failed: $reason $message") }
 
     private fun newHandle(kind: String) = "$kind:${handleCounter.incrementAndGet()}"
 
     /** Asks the user to turn Wi-Fi on through the system panel, then checks what really happened. */
     private suspend fun enableWifi(): MobileActivationResult {
+        ClipxLog.d("Network", "step enableWifi")
         val wm =
             wifi ?: return failure(MobileActivationFailure.UNSUPPORTED, "This device has no Wi-Fi.")
         if (wm.isWifiEnabled) {
@@ -659,6 +663,7 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
     }
 
     private suspend fun startHotspot(): MobileActivationResult {
+        ClipxLog.d("Network", "step startHotspot")
         val wm =
             wifi ?: return failure(MobileActivationFailure.UNSUPPORTED, "This device has no Wi-Fi.")
         // Already running from an earlier request: hand back its credentials.
@@ -700,6 +705,7 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
      * granted yet. Returns the failure to report, or null once it is granted.
      */
     private suspend fun ensureNetworkPermission(what: String): MobileActivationResult.Failure? {
+        ClipxLog.d("Network", "step ensureNetworkPermission")
         val missing = missingHotspotPermissions()
         if (missing.isEmpty()) return null
         when (val r =
@@ -728,6 +734,7 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
     }
 
     private suspend fun startP2p(): MobileActivationResult {
+        ClipxLog.d("Network", "step startP2p")
         ensureNetworkPermission("find nearby devices")?.let { return it }
         val handle = p2pFingerprint?.let { direct?.start(it) }
             ?: return failure(
@@ -742,6 +749,7 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
         else null
 
     override fun disconnectWifiDirect(completion: DisconnectCompletion) {
+        ClipxLog.d("Network", "step disconnectWifiDirect")
         val p2pDirect = direct
         if (p2pDirect == null) {
             completion.complete(MobileOperationResult(null))
@@ -762,6 +770,7 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
      * 2.4 GHz channel.
      */
     private suspend fun startFastGroup(): MobileActivationResult {
+        ClipxLog.d("Network", "step startFastGroup")
         val manager = p2p
             ?: return failure(
                 MobileActivationFailure.UNSUPPORTED,
@@ -852,17 +861,19 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
     ): Int? = suspendCancellableCoroutine { cont ->
         val listener = object : WifiP2pManager.ActionListener {
             override fun onSuccess() {
+                ClipxLog.d("Network", "p2pCreateGroup accepted")
                 if (cont.isActive) cont.resume(null)
             }
 
             override fun onFailure(reason: Int) {
+                ClipxLog.w("Network", "p2pCreateGroup failed: reason=$reason")
                 if (cont.isActive) cont.resume(reason)
             }
         }
         try {
             manager.createGroup(channel, config, listener)
         } catch (e: SecurityException) {
-            Log.w(TAG, "creating the 5 GHz group was refused", e)
+            ClipxLog.w(TAG, "creating the 5 GHz group was refused", e)
             if (cont.isActive) cont.resume(WifiP2pManager.ERROR)
         }
     }
@@ -871,6 +882,7 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
         manager: WifiP2pManager,
         channel: WifiP2pManager.Channel,
     ) {
+        ClipxLog.d("Network", "step p2pRemoveGroup")
         suspendCancellableCoroutine<Unit> { cont ->
             val listener = object : WifiP2pManager.ActionListener {
                 override fun onSuccess() {
@@ -971,6 +983,7 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
         passphrase: String,
         band: MobileWifiBand?,
     ): MobileActivationResult {
+        ClipxLog.d("Network", "step joinNetwork")
         // The band is carried for diagnosis only. Android's Wi-Fi service
         // refuses any join request that names a band ("Requesting specific
         // frequency bands is not yet supported"), so it must not be set here.
@@ -1013,7 +1026,7 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
         }
         if (joined == null) {
             runCatching { connectivity.unregisterNetworkCallback(callback) }
-            Log.w(TAG, "join: no network after $elapsed ms (host band=$band)")
+            ClipxLog.w(TAG, "join: no network after $elapsed ms (host band=$band)")
             return if (elapsed < QUICK_REFUSAL_MS) {
                 failure(
                     MobileActivationFailure.FAILED,
@@ -1032,6 +1045,7 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
     private suspend fun requestJoin(
         request: NetworkRequest,
     ): Pair<Network?, ConnectivityManager.NetworkCallback> {
+        ClipxLog.d("Network", "step requestJoin")
         var callbackRef: ConnectivityManager.NetworkCallback? = null
         val network: Network? = suspendCancellableCoroutine { cont ->
             val callback = object : ConnectivityManager.NetworkCallback() {
@@ -1065,6 +1079,7 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
 
     /** Lets go of earlier join requests. Their handles stay valid and release safely later. */
     private fun releaseStaleJoins() {
+        ClipxLog.d("Network", "step releaseStaleJoins")
         active.values.filterIsInstance<Active.Join>().forEach {
             runCatching { connectivity.unregisterNetworkCallback(it.callback) }
         }
@@ -1087,11 +1102,12 @@ class AndroidNetworkPlatform(context: Context) : NetworkPlatform {
 
     /** Returns false if the handle is unknown. */
     private fun release(handle: String): Boolean {
+        ClipxLog.d("Network", "step release")
         val entry = active.remove(handle) ?: return false
         when (entry) {
             // Android does not let apps turn Wi-Fi off, and it is a setting
             // the user now owns, so it is deliberately left on.
-            Active.WifiEnabled -> Log.d(TAG, "Wi-Fi was enabled by the user; leaving it on")
+            Active.WifiEnabled -> ClipxLog.d(TAG, "Wi-Fi was enabled by the user; leaving it on")
             is Active.Hotspot -> {
                 runCatching { entry.reservation.close() }
                 announceInterfaceChange()

@@ -448,6 +448,9 @@ impl<E: Engine + Clone + 'static, S: ClipboardSink + 'static> ClipboardManager<E
             command = clipboard_command_name(&cmd),
             "clipboard command received"
         );
+        if clipboard_command_name(&cmd) != "get_history" {
+            tracing::debug!(command = clipboard_command_name(&cmd), "clipboard command");
+        }
         self.cleanup_expired_files();
         match cmd {
             ClipboardCommand::GetHistory { limit, reply_to } => {

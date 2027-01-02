@@ -177,7 +177,7 @@ class ClipxCoreForegroundService : Service() {
             stopIfNotNeeded(context)
         }
 
-        private fun requestFloatingTileUpdate(context: android.content.Context) {
+        internal fun requestFloatingTileUpdate(context: android.content.Context) {
             android.service.quicksettings.TileService.requestListeningState(
                 context,
                 android.content.ComponentName(context, ClipxFloatingButtonTile::class.java),
@@ -246,6 +246,8 @@ class ClipxCoreForegroundService : Service() {
 
     private var floatingButton: FloatingClipButtonController? = null
 
+    private val floatingHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
     private fun syncFloatingButton() {
         if (FloatingButtonPrefs.isEnabled(this) && !FloatingButtonPrefs.canDrawOverlays(this)) {
             FloatingButtonPrefs.setEnabled(this, false)   // permission was revoked
@@ -258,7 +260,12 @@ class ClipxCoreForegroundService : Service() {
                     clipboardPlatform,
                     scope
                 ).also { floatingButton = it }
-            controller.show()
+            val preview =
+                FloatingButtonPrefs.previewUntil - android.os.SystemClock.elapsedRealtime()
+            val inApp = (application as ClipxApplication).isActivityVisible
+            if (!inApp || preview > 0) controller.show() else controller.hide()
+            floatingHandler.removeCallbacksAndMessages(null)
+            if (inApp && preview > 0) floatingHandler.postDelayed({ syncFloatingButton() }, preview)
         } else {
             floatingButton?.hide()
             floatingButton = null
@@ -384,6 +391,7 @@ class ClipxCoreForegroundService : Service() {
     }
 
     override fun onDestroy() {
+        floatingHandler.removeCallbacksAndMessages(null)
         floatingButton?.hide()
         floatingButton = null
         (application as ClipxApplication).floatingButtonSync = null

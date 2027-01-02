@@ -16,7 +16,14 @@ object FloatingButtonPrefs {
     fun isEnabled(context: Context): Boolean =
         prefs(context).getBoolean(KEY_ENABLED, false)
 
+    /** Until this time the button also shows inside Clipx, right after being turned on. */
+    var previewUntil = 0L
+        private set
+
     fun setEnabled(context: Context, enabled: Boolean) {
+        if (enabled && !isEnabled(context)) previewUntil =
+            android.os.SystemClock.elapsedRealtime() + 5_000
+        ClipxLog.i("Settings", "setEnabled enabled=$enabled")
         prefs(context).edit { putBoolean(KEY_ENABLED, enabled) }
     }
 
@@ -30,6 +37,7 @@ object FloatingButtonPrefs {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
     fun markPendingEnable(context: Context, pending: Boolean) {
+        ClipxLog.i("Settings", "markPendingEnable pending=$pending")
         prefs(context).edit { putBoolean(KEY_PENDING_ENABLE, pending) }
     }
 

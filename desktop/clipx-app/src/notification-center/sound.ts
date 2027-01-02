@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../diagnostics/invoke";
 import { loadPrefs } from "../settings/prefs";
 
 let ctx: AudioContext | null = null;

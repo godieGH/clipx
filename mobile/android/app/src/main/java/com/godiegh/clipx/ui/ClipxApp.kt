@@ -29,6 +29,7 @@ import com.godiegh.clipx.AndroidClipboardPlatform
 import com.godiegh.clipx.ClipType
 import com.godiegh.clipx.ClipxApplication
 import com.godiegh.clipx.ClipxCoreViewModel
+import com.godiegh.clipx.ClipxLog
 import com.godiegh.clipx.saveNetworkIntent
 import com.godiegh.clipx.ui.theme.ClipxLiveBackground
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
@@ -61,7 +62,7 @@ fun ClipxApp(viewModel: ClipxCoreViewModel) {
                     viewModel.networkGuidance.joinFromQr(barcode.rawValue)
                 }
                 .addOnFailureListener { e ->
-                    android.util.Log.d("ClipxQr", "scan failed: ${e.message}")
+                    ClipxLog.d("ClipxQr", "scan failed: ${e.message}")
                 }
         }
     }

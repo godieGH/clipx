@@ -5,7 +5,7 @@ import type {
   PairedDevice,
 } from "../types";
 import { useCallback, useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../diagnostics/invoke";
 import {
   ArrowRightLeft,
   Bell,

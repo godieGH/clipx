@@ -19,3 +19,5 @@
 
 # QR scanner: Google's library creates these by name
 -keep class * implements com.google.firebase.components.ComponentRegistrar { <init>(); }
+
+-keepnames class com.godiegh.clipx.**CoreUiEvent$*

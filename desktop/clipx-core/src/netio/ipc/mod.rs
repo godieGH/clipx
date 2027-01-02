@@ -372,7 +372,7 @@ impl IpcService {
                                 }).await?;
                                 continue;
                             }
-                            IpcService::handle_ipc_request(&device_tx, &clipboard_tx, &stop_tx, &prompt_hub, &controller, ipcreq, &mut ws).await?;
+                            IpcService::handle_ipc_request(&device_tx, &clipboard_tx, &stop_tx, &prompt_hub, &controller, ipcreq, &mut ws).await.inspect_err(|error| tracing::warn!(%error, "IPC request failed"))?;
                         }
                         _ => break,
                     }
@@ -440,7 +440,19 @@ impl IpcService {
             clipx::ipc_request::Request::NetworkAction(_) => "network_action",
             clipx::ipc_request::Request::UiVisibility(_) => "ui_visibility",
         };
-        tracing::trace!(request = request_kind, "IPC request dispatch started");
+        // Polled by the UIs; logging them would bury everything else.
+        let quiet = matches!(
+            request_kind,
+            "seen"
+                | "get_paired"
+                | "connected"
+                | "network_guidance"
+                | "ui_visibility"
+                | "clipboard_history"
+        );
+        if !quiet {
+            tracing::debug!(request = request_kind, "IPC request received");
+        }
 
         let response = match req {
             clipx::ipc_request::Request::Seen(clipx::SeenRequest { mode }) => {
@@ -1178,6 +1190,13 @@ impl IpcService {
             elapsed_us = request_started.elapsed().as_micros() as u64,
             "IPC response sent"
         );
+        if !quiet {
+            tracing::debug!(
+                request = request_kind,
+                elapsed_ms = request_started.elapsed().as_millis() as u64,
+                "IPC request done"
+            );
+        }
         Ok(())
     }
 }

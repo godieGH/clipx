@@ -9,7 +9,7 @@ import { anchorOf } from "./components/Popover";
 import type { Anchor } from "./components/Popover";
 import "./styles/index.css"; // replaces import "./App.css";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./diagnostics/invoke";
 import { listen } from "@tauri-apps/api/event";
 import {
   ArrowLeft,
@@ -40,6 +40,11 @@ import {
   rowToLine,
 } from "./diagnostics/LogLines";
 import type { LogLevel } from "./diagnostics/useLiveLogs";
+import {
+  clearAppLogs,
+  useAppLogs,
+  type LogSource,
+} from "./diagnostics/appLog";
 import { Select } from "./settings/controls";
 import { SettingsWindow } from "./settings/SettingsWindow";
 import { loadPrefs } from "./settings/prefs";
@@ -1040,9 +1045,10 @@ function App() {
   ]);
 
   async function handleDownloadHistoryFile(id: string) {
+    // Shown first: a failure event can arrive before the command returns.
+    showToast("File download requested");
     try {
       await invoke("download_clipboard_file", { id });
-      showToast("File download requested");
     } catch (e) {
       showToast(`${e}`, { variant: "error" });
     }
@@ -1067,12 +1073,22 @@ function App() {
   const firewall = useFirewallGuidance(
     screen === "diagnostics" || !!guidance?.quietNetwork,
   );
-  const [logLevel, setLogLevel] = useState<LogLevel>("INFO");
+  const [logLevel, setLogLevel] = useState<LogLevel>("DEBUG");
+  const appLogs = useAppLogs();
+  const [logSource, setLogSource] = useState<LogSource>("core");
   // The live feed, or the saved file's tail when the core can't be reached.
-  const shownRows = () =>
-    liveLogs.live
-      ? liveRows(liveLogs.entries, logLevel)
-      : fileRows(visibleDiagnosticLogs(diagnostics, diagnosticsClearMarker));
+  const shownRows = () => {
+    const app = logSource === "core" ? [] : appLogs;
+    if (liveLogs.live) {
+      const core = logSource === "app" ? [] : liveLogs.entries;
+      return liveRows(
+        [...core, ...app].sort((a, b) => a.timeMs - b.timeMs),
+        logLevel,
+      );
+    }
+    const saved = logSource === "app" ? [] : fileRows(visibleDiagnosticLogs(diagnostics, diagnosticsClearMarker));
+    return [...saved, ...liveRows(app, logLevel)];
+  };
 
   const refreshDiagnostics = useCallback(async () => {
     try {
@@ -1128,6 +1144,7 @@ function App() {
   async function handleClearDiagnosticView() {
     if (liveLogs.live) {
       try {
+        clearAppLogs();
         await liveLogs.clear();
         showToast("Cleared the live logs. Saved log files were not changed.");
       } catch (error) {
@@ -1716,6 +1733,16 @@ function App() {
         <section className="diagnostics-log-panel">
           <div className="diagnostics-log-heading">
             <h3>{liveLogs.live ? "Live logs" : "Saved logs"}</h3>
+            <Select<LogSource>
+              label="Log source"
+              value={logSource}
+              options={[
+                { value: "core", label: "Core" },
+                { value: "app", label: "App" },
+                { value: "all", label: "All" },
+              ]}
+              onChange={setLogSource}
+            />
             {liveLogs.live ? (
               <Select<LogLevel>
                 label="Log level"

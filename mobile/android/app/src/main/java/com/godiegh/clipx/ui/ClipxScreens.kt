@@ -72,6 +72,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FileOpen
+import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.MoreHoriz
@@ -152,6 +153,7 @@ import androidx.compose.ui.unit.sp
 import com.godiegh.clipx.CardPhase
 import com.godiegh.clipx.ClipType
 import com.godiegh.clipx.ClipxApplication
+import com.godiegh.clipx.ClipxLog
 import com.godiegh.clipx.ClipxPermissions
 import com.godiegh.clipx.ConnectionStatus
 import com.godiegh.clipx.DeviceType
@@ -181,6 +183,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlin.math.abs
 import kotlin.time.Duration.Companion.milliseconds
+import androidx.core.content.edit
 
 @Composable
 fun DevicesScreen(
@@ -1935,7 +1938,7 @@ private fun copyLogLine(line: String): String {
 }
 
 @Composable
-private fun LogRow(line: String) {
+internal fun LogRow(line: String) {
     val muted = LocalClipxPalette.current.mutedText
     val accent = MaterialTheme.colorScheme.primary
     val time = logTime(line)
@@ -1993,17 +1996,30 @@ fun DiagnosticsScreen(
     val coreStatus = if (guidance != null) "running" else "not reachable"
     val levels = listOf("Errors", "Warnings", "Info", "Debug")
     val connectionError by P2pStatus.error.collectAsState()
-    var level by rememberSaveable { mutableStateOf("Debug") }
-    val shown = logs.filter { line ->
-        // Lines read "<time> <LEVEL> <target> <fields>".
-        val rank = when (line.split(' ').getOrNull(1)) {
-            "ERROR" -> 0
-            "WARN" -> 1
-            "INFO" -> 2
-            else -> 3
-        }
-        rank <= levels.indexOf(level)
+    val prefs = remember { context.getSharedPreferences("diagnostics", android.content.Context.MODE_PRIVATE) }
+    var level by remember { mutableStateOf(prefs.getString("level", "Debug") ?: "Debug") }
+    var source by remember { mutableStateOf(prefs.getString("source", "Core") ?: "Core") }
+    LaunchedEffect(level, source) {
+        prefs.edit { putString("level", level).putString("source", source) }
     }
+    val shown = remember(logs, level, source) {
+        logs.filter { line ->
+            val target = line.split(' ').filter { it.isNotEmpty() }.getOrNull(2).orEmpty()
+            val fromCore = target.startsWith("clipx_core")
+            (source == "All" || (source == "Core") == fromCore) &&
+                    // Lines read "<time> <LEVEL> <target> <fields>".
+                    run {
+                        val rank = when (line.split(' ').getOrNull(1)) {
+                            "ERROR" -> 0
+                            "WARN" -> 1
+                            "INFO" -> 2
+                            else -> 3
+                        }
+                        rank <= levels.indexOf(level)
+                    }
+        }
+    }
+    var fullScreen by rememberSaveable { mutableStateOf(false) }
     // -1 or 1 right after a level switch (the side the list comes in from), easing to 0.
     val listShift = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
@@ -2029,13 +2045,45 @@ fun DiagnosticsScreen(
     LaunchedEffect(shown.lastOrNull()) {
         if (shown.isNotEmpty()) listState.animateScrollToItem(shown.lastIndex)
     }
+    val copyLogs: () -> Unit = {
+        val header = "Clipx diagnostic report\nApplication version: $version\n" +
+                "Platform: Android ${android.os.Build.VERSION.RELEASE}\n" +
+                "Core status: $coreStatus\n\n"
+        val maxBodyChars = 300_000
+        val selectedLines = ArrayDeque<String>()
+        var totalChars = 0
+
+        for (i in shown.indices.reversed()) {
+            val line = copyLogLine(shown[i])
+            val separatorChars = if (selectedLines.isEmpty()) 0 else 1
+            if (selectedLines.isNotEmpty() && totalChars + separatorChars + line.length > maxBodyChars) {
+                break
+            }
+            selectedLines.addFirst(line)
+            totalChars += separatorChars + line.length
+        }
+
+        val truncated = selectedLines.size < shown.size
+        val marker = if (truncated) "[...truncated earlier lines...]\n" else ""
+        val clipText = AnnotatedString(header + marker + selectedLines.joinToString("\n"))
+
+        runCatching { clipboardManager.setText(clipText) }
+            .onFailure { ClipxLog.e("Diagnostics", "copy failed", it) }
+
+    }
+    if (fullScreen) {
+        FullScreenLogs(shown, copyLogs, onClear) { fullScreen = false }
+    }
     Column(modifier = Modifier.fillMaxSize()) {
         ScreenHeader(
             "Diagnostics",
             onBack,
             elevated = elevated,
             rightContent = {
-                TextButton(onClick = { onOpenHelp("discovery") }) { Text("Help") }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { onOpenHelp("discovery") }) { Text("Help") }
+                    LogsMenu(onClear)
+                }
             },
         )
         GlassCard(modifier = Modifier.padding(horizontal = 18.dp, vertical = 5.dp)) {
@@ -2057,14 +2105,13 @@ fun DiagnosticsScreen(
             }
         }
         GlassCard(modifier = Modifier.padding(horizontal = 18.dp, vertical = 5.dp)) {
-            Text(
-                "Live logs",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface
+            LogsHeader(
+                source = source,
+                onSource = { source = it },
             )
             Spacer(Modifier.height(5.dp))
             Text(
-                "This in-memory feed keeps up to 250 recent Clipx core/bridge events while the app process is running. It is not the full Android system log. Review entries before sharing them.",
+                "This in-memory feed keeps the number of recent Clipx events chosen above; the last 7 days are also saved on this device. It is not the full Android system log. Review entries before sharing them.",
                 style = MaterialTheme.typography.bodySmall,
                 color = palette.mutedText
             )
@@ -2149,19 +2196,8 @@ fun DiagnosticsScreen(
                 LogActions(
                     listState = listState,
                     clearEnabled = logs.isNotEmpty(),
-                    onCopy = {
-                        val header = "Clipx diagnostic report\nApplication version: $version\n" +
-                                "Platform: Android ${android.os.Build.VERSION.RELEASE}\n" +
-                                "Core status: $coreStatus\n\n"
-                        clipboardManager.setText(
-                            AnnotatedString(
-                                header + shown.joinToString(
-                                    "\n",
-                                    transform = ::copyLogLine
-                                )
-                            ),
-                        )
-                    },
+                    onCopy = copyLogs,
+                    onFullScreen = { fullScreen = true },
                     onClear = onClear,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
@@ -2180,6 +2216,7 @@ private fun LogActions(
     clearEnabled: Boolean,
     onCopy: () -> Unit,
     onClear: () -> Unit,
+    onFullScreen: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalClipxPalette.current
@@ -2226,6 +2263,14 @@ private fun LogActions(
                         tint = MaterialTheme.colorScheme.onSurface.copy(
                             alpha = if (clearEnabled) 1f else 0.4f,
                         ),
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                IconButton(onClick = onFullScreen, modifier = Modifier.size(40.dp)) {
+                    Icon(
+                        Icons.Filled.Fullscreen,
+                        contentDescription = "Show logs full screen",
+                        tint = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(20.dp),
                     )
                 }

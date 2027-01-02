@@ -145,6 +145,15 @@ class ClipxCoreViewModel(
     }
 
     private suspend fun handleEvent(event: CoreUiEvent) {
+        // Names the event only: payloads can hold clipboard content.
+        if (event !is CoreUiEvent.FileTransferChanged) {
+            ClipxLog.d("CoreEvent", event.javaClass.simpleName)
+        } else if (event.state != "receiving" && event.state != "sending") {
+            ClipxLog.d(
+                "CoreEvent",
+                "transfer ${event.state} file=${event.fileId} device=${event.deviceId} ${event.done}/${event.total}"
+            )
+        }
         when (event) {
             CoreUiEvent.DevicesChanged -> {
                 refreshPaired()
@@ -194,8 +203,9 @@ class ClipxCoreViewModel(
     }
 
     fun refreshDiagnosticLogs() {
-        diagnosticLogs = runCatching { recentLogEntries() }
-            .getOrElse { error -> listOf("[error] Unable to read Clipx diagnostics: ${error.message ?: "unknown error"}") }
+        diagnosticLogs =
+            runCatching { recentLogEntries(com.godiegh.clipx.ui.LogLimit.value.toUInt()) }
+                .getOrElse { error -> listOf("[error] Unable to read Clipx diagnostics: ${error.message ?: "unknown error"}") }
     }
 
     fun clearDiagnosticLogs() {
@@ -575,7 +585,7 @@ class ClipxCoreViewModel(
             }
         }
     } catch (e: Exception) {
-        android.util.Log.w("ClipxDedup", "compare failed", e)
+        ClipxLog.w("ClipxDedup", "compare failed", e)
         false
     }
 
@@ -887,7 +897,7 @@ class ClipxCoreViewModel(
                     }
                 } ?: error("Unable to read $name")
             }
-            android.util.Log.d("elapsed-time", "copy to cache: $copyTime ($name, $size bytes)")
+            ClipxLog.d("elapsed-time", "copy to cache: $copyTime ($size bytes)")
             onOffering()
             val elapsed = kotlin.time.measureTime {
                 service.sendTempFilePath(
@@ -897,7 +907,7 @@ class ClipxCoreViewModel(
                     targets
                 )
             }
-            android.util.Log.d("elapsed-time", "time elapsed: $elapsed")
+            ClipxLog.d("elapsed-time", "time elapsed: $elapsed")
         } finally {
             staged.delete()   // canceled or failed: the partial copy goes away
         }
@@ -946,8 +956,10 @@ class ClipxCoreViewModel(
         ) return
         viewModelScope.launch {
             bridge?.let { service ->
+                // Shown first: a failure event can arrive before the call returns.
+                emitMessage("File download requested")
                 runCatching { service.downloadClipboardFile(item.id) }
-                    .onSuccess { emitMessage(it) }
+                    .onSuccess { if (it != "download requested") emitMessage(it) }
                     .onFailure { emitMessage(it.message ?: "Could not download file") }
             }
         }

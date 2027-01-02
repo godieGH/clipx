@@ -86,7 +86,13 @@ impl SeenDeviceRegistry {
             device.paths.retain(&mut keep);
             changed |= device.paths.len() != before;
         }
-        self.devices.retain(|_, device| !device.paths.is_empty());
+        self.devices.retain(|device_id, device| {
+            let keep = !device.paths.is_empty();
+            if !keep {
+                tracing::info!(%device_id, "device no longer seen");
+            }
+            keep
+        });
         changed
     }
 }

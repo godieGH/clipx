@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../diagnostics/invoke";
 
 /** Topic ids are shared with the Android Help screen. */
 export type HelpTopicId =

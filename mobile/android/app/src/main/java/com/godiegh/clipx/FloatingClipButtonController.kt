@@ -18,6 +18,7 @@ import android.view.ViewTreeObserver
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.ImageView
+import android.widget.TextView
 import android.widget.Toast
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -47,6 +48,62 @@ class FloatingClipButtonController(
     private var focusTimeout: Runnable? = null
     private var resetVisual: Runnable? = null
 
+    private var removeTarget: TextView? = null
+    private var overTarget = false
+
+    private fun showRemoveTarget() {
+        if (removeTarget != null) return
+        val view = TextView(context).apply {
+            text = "✕"
+            textSize = 26f
+            gravity = Gravity.CENTER
+            setTextColor(0xFFFFFFFF.toInt())
+            contentDescription = "Drop here to turn off the floating button"
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(0xCC222222.toInt())
+            }
+        }
+        val (w, h) = screenBounds()
+        val lp = WindowManager.LayoutParams(
+            sizePx * 5 / 4, sizePx * 5 / 4,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            flagsFor(focusable = false) or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = (w - sizePx * 5 / 4) / 2
+            y = h - sizePx * 3
+        }
+        runCatching { windowManager.addView(view, lp) }.onSuccess { removeTarget = view }
+    }
+
+    private fun trackRemoveTarget(x: Int, y: Int) {
+        val target = removeTarget ?: return
+        val (w, h) = screenBounds()
+        val dx = (x + sizePx / 2 - w / 2).toFloat()
+        val dy = (y + sizePx / 2 - (h - sizePx * 3 + sizePx * 5 / 8)).toFloat()
+        val over = hypot(dx, dy) < sizePx
+        if (over && !overTarget) root?.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        overTarget = over
+        target.scaleX = if (over) 1.25f else 1f
+        target.scaleY = target.scaleX
+    }
+
+    private fun hideRemoveTarget() {
+        removeTarget?.let { runCatching { windowManager.removeViewImmediate(it) } }
+        removeTarget = null
+        overTarget = false
+    }
+
+    /** Turns the button off. The overlay permission stays granted. */
+    private fun turnOff() {
+        FloatingButtonPrefs.setEnabled(context, false)
+        hide()
+        ClipxCoreForegroundService.requestFloatingTileUpdate(context)
+        toast("Floating button turned off")
+    }
+
     fun show() {
         if (root != null) return
         val view = buildView()
@@ -63,7 +120,7 @@ class FloatingClipButtonController(
         try {
             windowManager.addView(view, lp)
         } catch (t: Throwable) {
-            android.util.Log.w(TAG, "Could not add overlay", t)
+            ClipxLog.w(TAG, "Could not add overlay", t)
             FloatingButtonPrefs.setEnabled(context, false)
             toast("Couldn't show the floating button")
             return
@@ -74,6 +131,7 @@ class FloatingClipButtonController(
     }
 
     fun hide() {
+        hideRemoveTarget()
         settleAnimator?.cancel()
         settleAnimator = null
         cancelFocusWait()
@@ -149,7 +207,7 @@ class FloatingClipButtonController(
         setVisual(Visual.WORKING)
 
         awaitWindowFocus(view) { focused ->
-            android.util.Log.d(
+            ClipxLog.d(
                 TAG,
                 "focus=$focused sdk=${Build.VERSION.SDK_INT} oem=${Build.MANUFACTURER}"
             )
@@ -347,18 +405,25 @@ class FloatingClipButtonController(
                         lp.x = (startX + dx).toInt().coerceIn(0, (w - sizePx).coerceAtLeast(0))
                         lp.y = (startY + dy).toInt().coerceIn(0, (h - sizePx).coerceAtLeast(0))
                         runCatching { windowManager.updateViewLayout(v, lp) }
+                        showRemoveTarget()
+                        trackRemoveTarget(lp.x, lp.y)
                     }
                     return true
                 }
 
                 MotionEvent.ACTION_UP -> {
                     handler.removeCallbacks(longPressRunnable)
-                    if (dragging) settleToEdge() else if (!longPressed) v.performClick()
+                    val remove = overTarget
+                    hideRemoveTarget()
+                    if (remove) handler.post { turnOff() }
+                    else if (dragging) settleToEdge()
+                    else if (!longPressed) v.performClick()
                     return true
                 }
 
                 MotionEvent.ACTION_CANCEL -> {
                     handler.removeCallbacks(longPressRunnable)
+                    hideRemoveTarget()
                     if (dragging) settleToEdge()
                     return true
                 }

@@ -169,9 +169,17 @@ impl SettingsStore {
         let patch: Map<String, Value> =
             serde_json::from_str(patch_json).map_err(|e| format!("invalid patch: {e}"))?;
         let _guard = self.0.write.lock().unwrap_or_else(|e| e.into_inner());
-        let next = self.get().patched(&patch)?;
+        let previous = self.get();
+        let next = previous.patched(&patch).inspect_err(|error| {
+            tracing::warn!(%error, "settings change rejected");
+        })?;
         if let Some(path) = &self.0.path {
             save(path, &next).map_err(|e| format!("could not save settings: {e}"))?;
+        }
+        if let (Ok(old), Ok(new)) = (serde_json::to_value(&previous), serde_json::to_value(&next)) {
+            for key in patch.keys() {
+                tracing::info!(setting = %key, from = %old[key], to = %new[key], "setting changed");
+            }
         }
         self.0.tx.send_replace(next.clone());
         Ok(next)

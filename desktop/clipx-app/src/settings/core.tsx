@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../diagnostics/invoke";
 import { showToast } from "../components/toast";
 import { Chevron, Select, Toggle } from "./controls";
 

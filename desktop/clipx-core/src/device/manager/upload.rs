@@ -21,6 +21,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
         total_size: u64,
         start_offset: u64,
     ) {
+        tracing::debug!(device_id = %device_id, file_id = %file_id, total_size = total_size, start_offset = start_offset, step = "stream_file_to_peer", "file transfer step");
         let Some(transport_tx) = self.transport_tx.as_ref().cloned() else {
             return;
         };
@@ -462,6 +463,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
         device_id: String,
         cancel: proto::FileTransferCancel,
     ) {
+        tracing::debug!(device_id = %device_id, file_id = %cancel.file_id, step = "on_file_transfer_cancel", "file transfer step");
         // The peer stopped receiving from us. A pause keeps the receiver's
         // partial data, so end our stream as an interruption, not a cancel.
         if let Some(session) = self
@@ -503,6 +505,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
     }
 
     pub(super) fn cancel_local_transfer(&mut self, file_id: &str) {
+        tracing::debug!(file_id = %file_id, step = "cancel_local_transfer", "file transfer step");
         self.cancel_queued(file_id);
         let keys: Vec<(String, String)> = self
             .upload_sessions

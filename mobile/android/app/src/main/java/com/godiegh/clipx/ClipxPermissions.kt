@@ -61,10 +61,12 @@ object ClipxPermissions {
     fun nearbyDeclined(context: Context) = prefs(context).getBoolean(KEY_NEARBY_DECLINED, false)
 
     fun setNearbyResult(context: Context, granted: Boolean) {
+        ClipxLog.i("Settings", "setNearbyResult granted=$granted")
         prefs(context).edit { putBoolean(KEY_NEARBY_DECLINED, !granted) }
     }
 
     fun markNearbyAsked(context: Context) {
+        ClipxLog.i("Settings", "markNearbyAsked")
         prefs(context).edit { putBoolean(KEY_NEARBY_ASKED, true) }
     }
 
@@ -75,6 +77,7 @@ object ClipxPermissions {
         prefs(context).getBoolean(KEY_NOTIFICATIONS_ASKED, false)
 
     fun markNotificationsAsked(context: Context) {
+        ClipxLog.i("Settings", "markNotificationsAsked")
         prefs(context).edit { putBoolean(KEY_NOTIFICATIONS_ASKED, true) }
     }
 

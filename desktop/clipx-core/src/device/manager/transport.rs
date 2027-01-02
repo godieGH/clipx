@@ -2,7 +2,11 @@ use super::*;
 
 impl<E: Engine + Clone + 'static> DeviceManager<E> {
     pub(super) fn send_peer(&self, device_id: &str, body: Body) {
+        if !matches!(body, Body::FileChunk(_) | Body::FileChunkAck(_)) {
+            tracing::debug!(%device_id, kind = peer_message_name(&body), "sending to peer");
+        }
         let Some(tx) = self.transport_tx.as_ref() else {
+            tracing::warn!(%device_id, "not sent: transport is not running");
             return;
         };
 

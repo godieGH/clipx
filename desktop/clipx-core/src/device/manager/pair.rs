@@ -15,6 +15,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
     // ---------------- Pair: initiator side ----------------
 
     pub(super) fn handle_pair_request(&mut self, device_id: &str) -> String {
+        tracing::debug!(%device_id, step = "handle_pair_request", "pairing/connection step");
         if self.trusted.is_trusted(device_id) {
             return "already trusted".to_string();
         }
@@ -49,6 +50,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
         code: u32,
         message: &str,
     ) {
+        tracing::debug!(%device_id, %connection_id, step = "reject_pair_request", "pairing/connection step");
         self.send_control_on_connection(device_id, connection_id, code, message);
 
         self.request_transport_disconnect_on_connection(device_id, connection_id);
@@ -63,6 +65,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
         req: proto::PeerPairRequest,
         notify_tx: &mpsc::UnboundedSender<NotifyResult>,
     ) {
+        tracing::debug!(%device_id, %connection_id, step = "on_pair_request", "pairing/connection step");
         // Legacy peers send no hello: let them through, gate future features by capabilities.
         if let Err(msg) = self.check_hello(&device_id, req.hello.clone()) {
             self.reject_pair_request(
@@ -139,6 +142,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
     }
 
     pub(super) fn on_pair_challenge(&mut self, device_id: String, c: proto::PeerPairChallenge) {
+        tracing::debug!(%device_id, step = "on_pair_challenge", "pairing/connection step");
         let Some(sess) = self.pair_sessions.get_mut(&device_id) else {
             return;
         };
@@ -188,6 +192,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
         r: proto::PeerPairReveal,
         notify_tx: &mpsc::UnboundedSender<NotifyResult>,
     ) {
+        tracing::debug!(%device_id, step = "on_pair_reveal", "pairing/connection step");
         let Some(sess) = self.pair_sessions.get_mut(&device_id) else {
             return;
         };
@@ -248,6 +253,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
     }
 
     pub(super) fn on_pair_ack(&mut self, device_id: String) {
+        tracing::debug!(%device_id, step = "on_pair_ack", "pairing/connection step");
         let Some(sess) = self.pair_sessions.get(&device_id) else {
             return;
         };
@@ -268,6 +274,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
         // nonce_r yet to compute a code), so this stage doesn't notify.
         _notify_tx: &mpsc::UnboundedSender<NotifyResult>,
     ) {
+        tracing::debug!(%device_id, step = "on_pair_response", "pairing/connection step");
         let Some(sess) = self.pair_sessions.get_mut(&device_id) else {
             return;
         };
@@ -333,6 +340,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
         ack: proto::PeerPairChallengeAck,
         notify_tx: &mpsc::UnboundedSender<NotifyResult>,
     ) {
+        tracing::debug!(%device_id, step = "on_pair_challenge_ack", "pairing/connection step");
         let Some(sess) = self.pair_sessions.get_mut(&device_id) else {
             return;
         };
@@ -390,6 +398,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
         device_id: String,
         r: proto::PeerPairChallengeResponse,
     ) {
+        tracing::debug!(%device_id, step = "on_pair_challenge_response", "pairing/connection step");
         let Some(sess) = self.pair_sessions.get_mut(&device_id) else {
             return;
         };
@@ -424,6 +433,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
     /// checks out, trusts the device and sends the Ack. Called from
     /// whichever of {signature arrival, user confirmation} completes last.
     pub(super) fn finalize_initiator_pair(&mut self, device_id: &str) {
+        tracing::debug!(%device_id, step = "finalize_initiator_pair", "pairing/connection step");
         let Some(sess) = self.pair_sessions.get(device_id) else {
             return;
         };
@@ -466,6 +476,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
     }
 
     pub(super) fn finalize_pair_trusted(&mut self, device_id: &str) {
+        tracing::debug!(%device_id, step = "finalize_pair_trusted", "pairing/connection step");
         let Some(sess) = self.pair_sessions.get(device_id) else {
             return;
         };
@@ -507,6 +518,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
     // ---------------- Shared: code confirmation result ----------------
 
     pub(super) fn handle_notify_result(&mut self, result: NotifyResult) {
+        tracing::debug!(step = "handle_notify_result", "pairing/connection step");
         match result {
             NotifyResult::PairApproval {
                 device_id,
@@ -520,6 +532,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
     }
 
     pub(super) fn on_pair_approval_result(&mut self, device_id: String, decision: PairDecision) {
+        tracing::debug!(%device_id, step = "on_pair_approval_result", "pairing/connection step");
         let Some(sess) = self.pair_sessions.get_mut(&device_id) else {
             return;
         };
@@ -550,6 +563,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
     }
 
     pub(super) fn on_code_confirm_result(&mut self, device_id: String, decision: PairDecision) {
+        tracing::debug!(%device_id, step = "on_code_confirm_result", "pairing/connection step");
         let Some(sess) = self.pair_sessions.get(&device_id) else {
             return;
         };
@@ -600,6 +614,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
     }
 
     pub(super) fn abort_pair(&mut self, device_id: &str, code: u32, message: &str) {
+        tracing::debug!(%device_id, step = "abort_pair", "pairing/connection step");
         self.send_control(device_id, code, message);
         self.pair_sessions.remove(device_id);
         self.notify_pair_events(
@@ -636,6 +651,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
     /// stage. First to arrive wins; the loser hits a stage mismatch and
     /// silently no-ops (see the guard at the top of both handlers below).
     pub(super) fn handle_approve_pairing(&mut self, device_id: &str, approve: bool) -> String {
+        tracing::debug!(%device_id, step = "handle_approve_pairing", "pairing/connection step");
         let Some(sess) = self.pair_sessions.get(device_id) else {
             return "no pending pairing".to_string();
         };

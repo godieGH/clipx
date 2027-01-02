@@ -13,6 +13,7 @@ object NotificationPrefs {
         prefs(context).getBoolean(KEY_ONLY_BACKGROUND, true)
 
     fun setOnlyInBackground(context: Context, only: Boolean) {
+        ClipxLog.i("Settings", "setOnlyInBackground only=$only")
         prefs(context).edit { putBoolean(KEY_ONLY_BACKGROUND, only) }
     }
 
@@ -21,6 +22,7 @@ object NotificationPrefs {
         prefs(context).getBoolean(KEY_TRANSFER_PROGRESS, true)
 
     fun setShowTransferProgress(context: Context, show: Boolean) {
+        ClipxLog.i("Settings", "setShowTransferProgress show=$show")
         prefs(context).edit { putBoolean(KEY_TRANSFER_PROGRESS, show) }
     }
 
@@ -29,6 +31,7 @@ object NotificationPrefs {
         prefs(context).getBoolean(KEY_TRANSFER_METRICS, true)
 
     fun setShowTransferMetrics(context: Context, show: Boolean) {
+        ClipxLog.i("Settings", "setShowTransferMetrics show=$show")
         prefs(context).edit { putBoolean(KEY_TRANSFER_METRICS, show) }
     }
 

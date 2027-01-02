@@ -14,6 +14,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
 
         let just_appeared = self.seen.observe(peer);
         if just_appeared {
+            tracing::info!(%device_id, ?link_id, "device appeared");
             tracing::info!(
                 "New {} device discovered: {}({addr})",
                 String::from(device_type),
@@ -95,6 +96,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
     // ---------------- Connect: initiator side ----------------
 
     pub(super) fn handle_connect(&mut self, device_id: &str) -> String {
+        tracing::debug!(%device_id, step = "handle_connect", "pairing/connection step");
         if !self.trusted.is_trusted(device_id) {
             return "device is not trusted".to_string();
         }
@@ -134,6 +136,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
     }
 
     pub(super) fn dial(&self, device_id: &str, addr: SocketAddr) {
+        tracing::debug!(%device_id, step = "dial", "pairing/connection step");
         let Some(tx) = self.transport_tx.as_ref() else {
             return;
         };
@@ -157,6 +160,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
     }
 
     pub(super) async fn handle_disconnect(&mut self, device_id: &str) -> String {
+        tracing::debug!(%device_id, step = "handle_disconnect", "pairing/connection step");
         self.connect_sessions.remove(device_id);
         let Some(tx) = self.transport_tx.as_ref() else {
             return "transport unavailable".to_string();
@@ -303,6 +307,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
     }
 
     pub(super) fn on_transport_connected(&mut self, device_id: String, connection_id: String) {
+        tracing::debug!(%device_id, %connection_id, step = "on_transport_connected", "pairing/connection step");
         self.transport_connections
             .insert(device_id.clone(), connection_id.clone());
         if let Some(sess) = self.pair_sessions.get_mut(&device_id) {
@@ -348,6 +353,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
     }
 
     pub(super) fn on_transport_disconnected(&mut self, device_id: String, connection_id: String) {
+        tracing::debug!(%device_id, %connection_id, step = "on_transport_disconnected", "pairing/connection step");
         if self
             .transport_connections
             .get(&device_id)
@@ -445,6 +451,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
         tls: bool,
         body: Body,
     ) {
+        tracing::debug!(%device_id, step = "probe_stale_connection", "pairing/connection step");
         let probe = StaleProbe {
             stale_connection_id: stale.clone(),
             waiting: (newer, tls, body),
@@ -475,6 +482,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
         body: Body,
         notify_tx: &mpsc::UnboundedSender<NotifyResult>,
     ) {
+        tracing::debug!(%device_id, step = "replace_stale_connection", "pairing/connection step");
         tracing::info!(device_id = %shorter!(&device_id), "existing connection unresponsive; replacing it");
         self.request_transport_disconnect_on_connection(&device_id, &stale);
         self.on_transport_disconnected(device_id.clone(), stale);
@@ -493,6 +501,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
         body: Body,
         notify_tx: &mpsc::UnboundedSender<NotifyResult>,
     ) {
+        tracing::debug!(%device_id, %connection_id, step = "resume_waiting", "pairing/connection step");
         match body {
             Body::ConnectChallenge(c) => {
                 self.on_connect_challenge(device_id, connection_id, tls, c)
@@ -505,6 +514,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
     }
 
     fn send_device_name(&mut self, device_id: &str) {
+        tracing::debug!(%device_id, step = "send_device_name", "pairing/connection step");
         self.send_peer(
             device_id,
             Body::PeerInfo(proto::PeerInfo {
@@ -515,6 +525,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
 
     /// Stores a connected peer's new name. Only the live connection gets here.
     fn on_peer_info(&mut self, device_id: &str, connection_id: &str, info: proto::PeerInfo) {
+        tracing::debug!(%device_id, %connection_id, step = "on_peer_info", "pairing/connection step");
         if self.connected.get(device_id).map(String::as_str) != Some(connection_id) {
             return;
         }
@@ -535,6 +546,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
     /// which is for a connection that *was* live and then dropped. `dial()` is
     /// shared by both the pairing and connect initiator paths, so check both.
     pub(super) fn on_connect_failed(&mut self, device_id: String) {
+        tracing::debug!(%device_id, step = "on_connect_failed", "pairing/connection step");
         if self.pair_sessions.remove(&device_id).is_some() {
             tracing::info!("pair dial to {device_id} never connected");
             self.notify_info("Pairing failed", "could not reach device");
@@ -579,6 +591,9 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
         notify_tx: &mpsc::UnboundedSender<NotifyResult>,
     ) {
         if let Some(body) = message.body.as_ref() {
+            if !matches!(body, Body::FileChunk(_) | Body::FileChunkAck(_)) {
+                tracing::debug!(%device_id, %connection_id, kind = peer_message_name(body), "received from peer");
+            }
             tracing::trace!(
                 device_id = %shorter!(&device_id),
                 %connection_id,
@@ -652,6 +667,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
         device_id: &str,
         hello: Option<Hello>,
     ) -> Result<(), String> {
+        tracing::debug!(%device_id, step = "check_hello", "pairing/connection step");
         let Some(h) = hello else { return Ok(()) };
         match check_proto_version(h.proto_version, h.min_proto_version) {
             Gate::Ok { effective } => {
@@ -685,6 +701,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
         tls: bool,
         c: proto::PeerConnectChallenge,
     ) {
+        tracing::debug!(%device_id, %connection_id, step = "on_connect_challenge", "pairing/connection step");
         if self
             .connected
             .get(&device_id)
@@ -844,6 +861,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
     }
 
     pub(super) fn on_connect_ack(&mut self, device_id: String, connection_id: String, tls: bool) {
+        tracing::debug!(%device_id, %connection_id, step = "on_connect_ack", "pairing/connection step");
         let Some(sess) = self.connect_sessions.get(&device_id) else {
             tracing::warn!("ConnectAck from {device_id} ignored: no connect session");
             return;
@@ -881,6 +899,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
         tls: bool,
         r: proto::PeerConnectChallengeResponse,
     ) {
+        tracing::debug!(%device_id, %connection_id, step = "on_connect_challenge_response", "pairing/connection step");
         let Some(sess) = self.connect_sessions.get(&device_id) else {
             return;
         };
@@ -935,6 +954,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
     }
 
     pub(super) fn abort_connect(&mut self, device_id: &str, code: u32, message: &str) {
+        tracing::debug!(%device_id, step = "abort_connect", "pairing/connection step");
         self.send_control(device_id, code, message);
         self.connect_sessions.remove(device_id);
         self.request_transport_disconnect(device_id);
@@ -947,6 +967,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
         code: u32,
         message: &str,
     ) {
+        tracing::debug!(%device_id, %connection_id, step = "abort_connect_on_connection", "pairing/connection step");
         self.send_control_on_connection(device_id, connection_id, code, message);
         if self
             .connect_sessions
@@ -967,6 +988,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
         tls: bool,
         ctrl: proto::PreTransportControl,
     ) {
+        tracing::debug!(%device_id, %connection_id, step = "on_control", "pairing/connection step");
         tracing::warn!(
             "pre-transport control from {device_id}: {} ({})",
             ctrl.code,

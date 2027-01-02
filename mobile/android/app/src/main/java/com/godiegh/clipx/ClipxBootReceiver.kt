@@ -13,6 +13,6 @@ class ClipxBootReceiver : BroadcastReceiver() {
             !FloatingButtonPrefs.isActive(context)
         ) return
         runCatching { ClipxCoreForegroundService.start(context) }
-            .onFailure { android.util.Log.w("ClipxBoot", "could not start the core", it) }
+            .onFailure { ClipxLog.w("ClipxBoot", "could not start the core", it) }
     }
 }

@@ -19,7 +19,6 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.util.Log
 import androidx.core.content.edit
 import com.godiegh.clipx.ffi.MobileNetworkRole
 import kotlinx.coroutines.Dispatchers
@@ -42,6 +41,7 @@ object P2pPrefs {
     fun isEnabled(context: Context): Boolean = prefs(context).getBoolean(KEY_ENABLED, true)
 
     fun setEnabled(context: Context, enabled: Boolean) {
+        ClipxLog.i("Settings", "setEnabled enabled=$enabled")
         prefs(context).edit { putBoolean(KEY_ENABLED, enabled) }
     }
 
@@ -132,7 +132,7 @@ internal class WifiDirectP2p(
 
     private val connectTimeout = Runnable {
         if (!connecting) return@Runnable
-        Log.w(TAG, "connection did not form in time")
+        ClipxLog.w(TAG, "connection did not form in time")
         P2pStatus.error.value = CONNECT_FAILED
         cancelPending()
     }
@@ -154,7 +154,7 @@ internal class WifiDirectP2p(
                 runCatching {
                     manager.discoverPeers(ch, logged("discoverPeers"))
                     manager.discoverServices(ch, logged("discoverServices"))
-                }.onFailure { Log.w(TAG, "rediscovery refused", it) }
+                }.onFailure { ClipxLog.w(TAG, "rediscovery refused", it) }
             }
             handler.postDelayed(this, REDISCOVER_MS)
         }
@@ -197,6 +197,7 @@ internal class WifiDirectP2p(
     }
 
     fun stop(handle: String) {
+        ClipxLog.d("WifiDirect", "step stop")
         handler.post { if (handle == liveHandle) endSearch() }
     }
 
@@ -205,6 +206,7 @@ internal class WifiDirectP2p(
      * Android confirms the group is gone (null), or with why it is not.
      */
     fun disconnect(done: (String?) -> Unit) {
+        ClipxLog.d("WifiDirect", "step disconnect")
         handler.post {
             endSearch()
             cancelPending()
@@ -224,7 +226,7 @@ internal class WifiDirectP2p(
                     // A refusal can mean a removal is already under way, so the
                     // group itself decides the outcome, not this answer.
                     runCatching { manager.removeGroup(ch, logged("removeGroup")) }
-                        .onFailure { Log.w(TAG, "removeGroup refused", it) }
+                        .onFailure { ClipxLog.w(TAG, "removeGroup refused", it) }
                     awaitRemoval(ch, 0, finish)
                 }
             }
@@ -253,13 +255,14 @@ internal class WifiDirectP2p(
     ) {
         runCatching { manager.requestGroupInfo(ch) { onInfo(it) } }
             .onFailure {
-                Log.w(TAG, "group info not available", it)
+                ClipxLog.w(TAG, "group info not available", it)
                 onRefused(DISCONNECT_FAILED)
             }
     }
 
     /** The provider is going away. A formed group is deliberately kept. */
     fun release() {
+        ClipxLog.d("WifiDirect", "step release")
         handler.post {
             endSearch()
             runCatching { context.unregisterReceiver(receiver) }
@@ -276,6 +279,7 @@ internal class WifiDirectP2p(
 
     /** Returns the handle of the search, or null if Android refused to start it. */
     suspend fun start(fingerprint: String): String? = withContext(Dispatchers.Main) {
+        ClipxLog.d("WifiDirect", "step start")
         liveHandle?.let { return@withContext it }
         val ch = openChannel() ?: return@withContext null
         val generation = ++sessions
@@ -341,7 +345,7 @@ internal class WifiDirectP2p(
             }
             serviceInfo?.let { manager.removeLocalService(ch, it, logged("removeLocalService")) }
             manager.stopPeerDiscovery(ch, logged("stopPeerDiscovery"))
-        }.onFailure { Log.w(TAG, "could not stop discovery", it) }
+        }.onFailure { ClipxLog.w(TAG, "could not stop discovery", it) }
         serviceRequest = null
         serviceInfo = null
     }
@@ -349,6 +353,7 @@ internal class WifiDirectP2p(
     // ---- connecting ----
 
     private fun onPeer(peerFingerprint: String, device: WifiP2pDevice) {
+        ClipxLog.d("WifiDirect", "step onPeer")
         if (liveHandle == null || !P2pPrefs.isEnabled(context)) return
         val address = normalizeDeviceAddress(device.deviceAddress) ?: return
         if (peerFingerprint != ownFingerprint) clipxPeers.add(address)
@@ -384,7 +389,7 @@ internal class WifiDirectP2p(
                 override fun onSuccess() = Unit
 
                 override fun onFailure(reason: Int) {
-                    Log.w(TAG, "connect failed: $reason")
+                    ClipxLog.w(TAG, "connect failed: $reason")
                     connecting = false
                     pendingTarget = null
                     P2pStatus.error.value = CONNECT_FAILED
@@ -393,7 +398,7 @@ internal class WifiDirectP2p(
                 }
             })
         }.onFailure {
-            Log.w(TAG, "connect refused", it)
+            ClipxLog.w(TAG, "connect refused", it)
             cancelPending()
         }
     }
@@ -415,7 +420,7 @@ internal class WifiDirectP2p(
                 onGroup(info)
                 if (!P2pPrefs.isEnabled(context)) leaveOwnedGroup()
             }
-        }.onFailure { Log.w(TAG, "group info not available", it) }
+        }.onFailure { ClipxLog.w(TAG, "group info not available", it) }
     }
 
     /** [authoritative] is false when the group is unknown rather than gone. */
@@ -452,6 +457,7 @@ internal class WifiDirectP2p(
      * 5 GHz password network is a different feature and is never claimed.
      */
     private fun claim(info: WifiP2pGroup) {
+        ClipxLog.d("WifiDirect", "step claim")
         val name = info.networkName ?: return
         if (name.startsWith(PASSWORD_GROUP_PREFIX) || isOwned(info)) return
         val members =
@@ -475,12 +481,13 @@ internal class WifiDirectP2p(
     private fun isOwned(info: WifiP2pGroup) = info.networkName == P2pPrefs.ownedGroup(context)
 
     private fun leaveOwnedGroup() {
+        ClipxLog.d("WifiDirect", "step leaveOwnedGroup")
         val current = group ?: return
         val ch = channel ?: return
         if (!isOwned(current)) return
         // Ownership is cleared when Android reports the group gone.
         runCatching { manager.removeGroup(ch, logged("removeGroup")) }
-            .onFailure { Log.w(TAG, "removeGroup refused", it) }
+            .onFailure { ClipxLog.w(TAG, "removeGroup refused", it) }
     }
 
     private fun hasIpv4(info: WifiP2pGroup): Boolean {
@@ -518,6 +525,7 @@ internal class WifiDirectP2p(
     // ---- helpers ----
 
     private fun openChannel(): WifiP2pManager.Channel? {
+        ClipxLog.d("WifiDirect", "step openChannel")
         channel?.let { return it }
         channel = manager.initialize(context, Looper.getMainLooper()) {
             // Android dropped the connection to the Wi-Fi Direct service.
@@ -547,7 +555,7 @@ internal class WifiDirectP2p(
         override fun onSuccess() = Unit
 
         override fun onFailure(reason: Int) {
-            Log.d(TAG, "$what failed: $reason")
+            ClipxLog.d(TAG, "$what failed: $reason")
         }
     }
 
@@ -560,14 +568,14 @@ internal class WifiDirectP2p(
                 }
 
                 override fun onFailure(reason: Int) {
-                    Log.w(TAG, "Wi-Fi Direct request failed: $reason")
+                    ClipxLog.w(TAG, "Wi-Fi Direct request failed: $reason")
                     if (cont.isActive) cont.resume(false)
                 }
             }
             try {
                 call(listener)
             } catch (e: SecurityException) {
-                Log.w(TAG, "Wi-Fi Direct request refused", e)
+                ClipxLog.w(TAG, "Wi-Fi Direct request refused", e)
                 if (cont.isActive) cont.resume(false)
             }
         }

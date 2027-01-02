@@ -450,6 +450,12 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
     }
 
     fn notify_pair_events(&self, device_id: &str, state: i32, message: &str) {
+        tracing::info!(
+            %device_id,
+            state = ?proto::pairing_event::State::try_from(state),
+            reason = %message,
+            "pairing event"
+        );
         let state = match proto::pairing_event::State::try_from(state) {
             Ok(proto::pairing_event::State::Started) => crate::platform::PairingEventState::Started,
             Ok(proto::pairing_event::State::Failed) => crate::platform::PairingEventState::Failed,
@@ -515,6 +521,9 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
                     let started = Instant::now();
                     self.handle_device_command(cmd).await;
                     tracing::trace!(command, elapsed_us = started.elapsed().as_micros() as u64, "device command processed");
+                    if !matches!(command, "get_settings" | "get_seen" | "get_paired" | "connected" | "list_transfers" | "pending_pairings" | "get_identity") {
+                        tracing::debug!(command, elapsed_ms = started.elapsed().as_millis() as u64, "device command done");
+                    }
                 }
                 Some(event) = peer_event_rx.recv() => { self.handle_transport_event(event, &notify_tx); }
                 Some(result) = self.notify_rx.recv() => { self.handle_notify_result(result); }

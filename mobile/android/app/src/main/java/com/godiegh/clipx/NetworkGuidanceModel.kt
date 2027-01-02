@@ -147,7 +147,7 @@ class NetworkGuidanceModel(
                 // Wi-Fi found off: the card is worth showing from now on.
                 if (g != null && shouldArmWifi(radio)) wifiArmed = true
             }
-            .onFailure { android.util.Log.d("ClipxGuidance", "could not read guidance", it) }
+            .onFailure { ClipxLog.d("ClipxGuidance", "could not read guidance", it) }
     }
 
     fun setUiVisible(visible: Boolean) {

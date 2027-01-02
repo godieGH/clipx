@@ -6,6 +6,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
         device_id: String,
         req: proto::FileDownloadRequest,
     ) {
+        tracing::debug!(device_id = %device_id, file_id = %req.file_id, offset = req.offset, step = "on_file_download_request", "file transfer step");
         let _ = self
             .clipboard_tx
             .send(ClipboardCommand::PeerFileDownloadRequest {
@@ -277,6 +278,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
         device_id: String,
         resume: proto::FileTransferResume,
     ) {
+        tracing::debug!(device_id = %device_id, file_id = %resume.file_id, step = "on_file_transfer_resume", "file transfer step");
         let file_id = resume.file_id;
         if self.pending_downloads.contains_key(&file_id) || !self.connected.contains_key(&device_id)
         {
@@ -305,6 +307,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
     /// Drop a kept partial download the sender cancelled, and report it so the
     /// row does not stay "paused" for a transfer that can no longer continue.
     pub(super) fn discard_kept_partial(&mut self, device_id: &str, file_id: &str) {
+        tracing::debug!(device_id = %device_id, file_id = %file_id, step = "discard_kept_partial", "file transfer step");
         let Some(state) = fs::read(self.incoming_state_path(file_id))
             .ok()
             .and_then(|b| serde_json::from_slice::<ResumeState>(&b).ok())
@@ -340,6 +343,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
         total_size: u64,
         offer_expires_at_ms: u64,
     ) {
+        tracing::debug!(device_id = %device_id, file_id = %file_id, total_size = total_size, step = "start_or_resume_download", "file transfer step");
         if self.pending_downloads.contains_key(&file_id) || !self.connected.contains_key(&device_id)
         {
             return;
@@ -482,6 +486,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
     }
 
     pub(super) fn resume_downloads_for_device(&mut self, device_id: &str) {
+        tracing::debug!(device_id = %device_id, step = "resume_downloads_for_device", "file transfer step");
         let pending: Vec<(String, PendingDownload)> = self
             .pending_downloads
             .iter()
@@ -517,6 +522,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
     }
 
     pub(super) fn abort_download(&mut self, file_id: &str, message: impl Into<String>) {
+        tracing::debug!(file_id = %file_id, step = "abort_download", "file transfer step");
         let message = message.into();
         tracing::warn!(%file_id, error = %message, "file download aborted");
         let pending = self.pending_downloads.remove(file_id);
@@ -550,6 +556,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
     }
 
     pub(super) fn cancel_local_download(&mut self, file_id: &str) {
+        tracing::debug!(file_id = %file_id, step = "cancel_local_download", "file transfer step");
         if let Some(p) = self.pending_downloads.remove(file_id)
             && let Some(s) = self
                 .incoming_files
@@ -578,6 +585,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
     }
 
     pub(super) fn release_pending_download(&mut self, file_id: &str) -> Option<PendingDownload> {
+        tracing::debug!(file_id = %file_id, step = "release_pending_download", "file transfer step");
         let pending = self.pending_downloads.remove(file_id);
         if pending.is_some() {
             let _ = self
@@ -600,6 +608,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
         state: &str,
         message: String,
     ) {
+        tracing::debug!(file_id = %file_id, keep_partial = keep_partial, step = "park_download", "file transfer step");
         if let Some(s) = self
             .incoming_files
             .remove(&(p.device_id.clone(), file_id.to_string()))

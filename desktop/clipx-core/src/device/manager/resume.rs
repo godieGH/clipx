@@ -25,6 +25,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
         pending: &PendingDownload,
         offset: u64,
     ) {
+        tracing::trace!(device_id = %device_id, file_id = %file_id, offset = offset, step = "persist_resume_state", "file transfer step");
         let state = ResumeState {
             version: 1,
             device_id: device_id.to_string(),
@@ -54,6 +55,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
         total_size: u64,
         offer_expires_at_ms: u64,
     ) -> Option<ResumeState> {
+        tracing::debug!(device_id = %device_id, file_id = %file_id, total_size = total_size, step = "load_valid_resume_state", "file transfer step");
         let state: ResumeState =
             serde_json::from_slice(&fs::read(self.incoming_state_path(file_id)).ok()?).ok()?;
         let valid = state.version == 1
@@ -75,6 +77,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
     }
 
     pub(super) fn load_resume_candidates(&mut self) {
+        tracing::debug!(step = "load_resume_candidates", "file transfer step");
         let Ok(entries) = fs::read_dir(&self.incoming_files_dir) else {
             return;
         };

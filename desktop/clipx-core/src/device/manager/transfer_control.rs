@@ -29,6 +29,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
         device_id: Option<&str>,
         action: TransferAction,
     ) -> Result<String, String> {
+        tracing::debug!(device_id = ?device_id, file_id = %file_id, step = "control_transfer", "file transfer step");
         // A waiting download has nothing running to stop or keep.
         if matches!(action, TransferAction::Cancel | TransferAction::Pause)
             && self.cancel_queued(file_id)
@@ -148,6 +149,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
     /// (continued from the confirmed offset on the next request); otherwise
     /// it is discarded.
     pub(super) fn stop_transfer(&mut self, file_id: &str, device_id: Option<&str>, pause: bool) {
+        tracing::debug!(device_id = ?device_id, file_id = %file_id, pause = pause, step = "stop_transfer", "file transfer step");
         let wanted = |d: &str| device_id.is_none_or(|w| w == d);
         // Receiving side.
         if let Some(p) = self
@@ -371,6 +373,9 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
         };
         if !should_emit {
             return;
+        }
+        if matches!(state, "failed" | "expired" | "interrupted") {
+            tracing::warn!(%file_id, %entry_id, %device_id, direction, state, done, total, reason = %message, "file transfer did not finish");
         }
         if terminal {
             tracing::debug!(%file_id, direction, state, done, total, "file transfer state changed");

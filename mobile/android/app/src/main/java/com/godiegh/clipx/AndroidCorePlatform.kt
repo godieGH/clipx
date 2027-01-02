@@ -113,7 +113,7 @@ class AndroidClipboardPlatform(
                     // Too large for an inline RGBA clipboard message.
                     // Send the original image as a normal file instead.
                     sendImageAsFile(item, uri, manual)
-                    android.util.Log.d(
+                    ClipxLog.d(
                         "ClipxImage",
                         "image ${width}x$height over inline cap, sending as file"
                     )
@@ -304,7 +304,7 @@ class AndroidClipboardPlatform(
             }
             ?.forEach { staleFile ->
                 if (!staleFile.delete()) {
-                    android.util.Log.w(
+                    ClipxLog.w(
                         "AndroidClipboardPlatform",
                         "Could not remove stale clipboard image: ${staleFile.name}",
                     )

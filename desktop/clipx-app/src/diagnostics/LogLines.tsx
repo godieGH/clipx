@@ -19,7 +19,7 @@ export function liveRows(entries: LogEntry[], level: LogLevel): LogRow[] {
     .map((e) => ({
       at: new Date(e.timeMs),
       level: e.level,
-      target: `${e.target.replace(/^clipx_core::/, "")}:`,
+      target: `${e.target}:`,
       message: e.message,
     }));
 }

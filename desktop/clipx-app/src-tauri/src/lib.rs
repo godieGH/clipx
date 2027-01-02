@@ -1,3 +1,4 @@
+mod app_log;
 mod app_settings;
 mod core_supervisor;
 mod firewall;
@@ -151,7 +152,7 @@ fn allow_windows_camera(window: &tauri::WebviewWindow) -> tauri::Result<()> {
         let core = match webview.controller().CoreWebView2() {
             Ok(value) => value,
             Err(error) => {
-                eprintln!("Clipx: unable to access WebView2: {error}");
+                tracing::warn!("Clipx: unable to access WebView2: {error}");
                 return;
             }
         };
@@ -168,7 +169,7 @@ fn allow_windows_camera(window: &tauri::WebviewWindow) -> tauri::Result<()> {
         }));
         let mut token = 0i64;
         if let Err(error) = core.add_PermissionRequested(&handler, &mut token) {
-            eprintln!("Clipx: unable to install WebView2 camera permission: {error}");
+            tracing::warn!("Clipx: unable to install WebView2 camera permission: {error}");
         }
     })
 }
@@ -179,14 +180,14 @@ fn configure_windows_context_menu(window: &tauri::WebviewWindow) -> tauri::Resul
         let core = match webview.controller().CoreWebView2() {
             Ok(value) => value,
             Err(error) => {
-                eprintln!("Clipx: unable to access WebView2: {error}");
+                tracing::warn!("Clipx: unable to access WebView2: {error}");
                 return;
             }
         };
         let core11: ICoreWebView2_11 = match core.cast() {
             Ok(value) => value,
             Err(error) => {
-                eprintln!("Clipx: WebView2 context-menu API unavailable: {error}");
+                tracing::warn!("Clipx: WebView2 context-menu API unavailable: {error}");
                 return;
             }
         };
@@ -214,7 +215,7 @@ fn configure_windows_context_menu(window: &tauri::WebviewWindow) -> tauri::Resul
         }));
         let mut token = 0i64;
         if let Err(error) = core11.add_ContextMenuRequested(&handler, &mut token) {
-            eprintln!("Clipx: unable to install WebView2 context-menu filter: {error}");
+            tracing::warn!("Clipx: unable to install WebView2 context-menu filter: {error}");
         }
     })
 }
@@ -241,6 +242,7 @@ fn set_autostart(app: tauri::AppHandle, enabled: bool) -> Result<bool, String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    app_log::init();
     let supervisor = Arc::new(core_supervisor::CoreSupervisor::new());
     let mut client = ipc::non_blocking::Client::new("clipx");
     // Show the core's prompts (pairing, code confirmation, incoming files) in the
@@ -264,7 +266,7 @@ pub fn run() {
         #[cfg(windows)]
         error_dialog::show_core_error(&e);
         #[cfg(not(windows))]
-        eprintln!("Failed to start core: {e}");
+        tracing::warn!("Failed to start core: {e}");
         return;
     }
 
@@ -277,7 +279,7 @@ pub fn run() {
             #[cfg(windows)]
             std::thread::spawn(move || error_dialog::show_core_version_mismatch(&message));
             #[cfg(not(windows))]
-            eprintln!("{message}");
+            tracing::warn!("{message}");
         }
     }
 
@@ -433,7 +435,9 @@ pub fn run() {
                     }
                     "notifications" => {
                         if let Err(error) = notification_center::show_center(app) {
-                            eprintln!("Clipx: could not show the notification center: {error}");
+                            tracing::warn!(
+                                "Clipx: could not show the notification center: {error}"
+                            );
                         }
                     }
                     "diagnostics" => {
@@ -445,7 +449,7 @@ pub fn run() {
                     }
                     "logs" => {
                         if let Err(error) = reveal_logs_folder() {
-                            eprintln!("Clipx: {error}");
+                            tracing::warn!("Clipx: {error}");
                         }
                     }
                     "core_restart" => {
@@ -470,7 +474,7 @@ pub fn run() {
                             al.enable()
                         };
                         if let Err(e) = res {
-                            eprintln!("Clipx: autostart toggle failed: {e}");
+                            tracing::warn!("Clipx: autostart toggle failed: {e}");
                         }
                         let _ =
                             autostart_item_for_event.set_checked(al.is_enabled().unwrap_or(false));
@@ -479,7 +483,7 @@ pub fn run() {
                         app.exit(0);
                     }
                     _ => {
-                        println!("Unknown tray event!");
+                        tracing::debug!("Unknown tray event!");
                     }
                 })
                 .on_tray_icon_event(|tray, evt| {
@@ -507,6 +511,7 @@ pub fn run() {
         })
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
+            app_log::diagnostics_app_logs,
             firewall::get_firewall_guidance,
             get_this_device_identity,
             get_paired_devices,
@@ -574,7 +579,7 @@ pub fn run() {
                 if window.label() == "main" && !app_settings::load().close_to_tray {
                     window.app_handle().exit(0);
                 } else if let Err(error) = window.hide() {
-                    eprintln!("Clipx: failed to hide window on close request: {error}");
+                    tracing::warn!("Clipx: failed to hide window on close request: {error}");
                 }
             }
         })

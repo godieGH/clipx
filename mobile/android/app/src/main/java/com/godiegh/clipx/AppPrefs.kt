@@ -53,6 +53,7 @@ object AppPrefs {
         prefs(context).getBoolean(KEY_START_ON_BOOT, true)
 
     fun setStartOnBoot(context: Context, enabled: Boolean) {
+        ClipxLog.i("Settings", "setStartOnBoot enabled=$enabled")
         prefs(context).edit { putBoolean(KEY_START_ON_BOOT, enabled) }
     }
 

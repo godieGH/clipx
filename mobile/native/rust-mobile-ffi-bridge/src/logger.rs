@@ -14,7 +14,45 @@ use tracing_subscriber::layer::{Context, Layer, SubscriberExt};
 use tracing_subscriber::util::SubscriberInitExt;
 
 static INIT: Once = Once::new();
-const MAX_DIAGNOSTIC_LOGS: usize = 250;
+const MAX_DIAGNOSTIC_LOGS: usize = 5000;
+const MAX_DAY_FILE_BYTES: u64 = 5 * 1024 * 1024;
+const KEPT_DAY_FILES: usize = 7;
+static LOG_DIR: OnceLock<std::path::PathBuf> = OnceLock::new();
+
+/// Also keep logs on disk, one file per UTC day, for the last few days.
+#[uniffi::export]
+pub fn set_log_dir(path: String) {
+    let dir = std::path::PathBuf::from(path);
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        let mut files: Vec<_> = entries.flatten().map(|e| e.path()).collect();
+        files.sort();
+        for old in files.iter().rev().skip(KEPT_DAY_FILES) {
+            let _ = std::fs::remove_file(old);
+        }
+    }
+    let _ = LOG_DIR.set(dir);
+}
+
+fn append_to_day_file(day: &str, line: &str) {
+    use std::io::Write;
+    let Some(dir) = LOG_DIR.get() else {
+        return;
+    };
+    let path = dir.join(format!("clipx-{day}.log"));
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() >= MAX_DAY_FILE_BYTES) {
+        return;
+    }
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = writeln!(file, "{line}");
+    }
+}
 static DIAGNOSTIC_LOGS: OnceLock<Mutex<VecDeque<String>>> = OnceLock::new();
 fn log_buffer() -> &'static Mutex<VecDeque<String>> {
     DIAGNOSTIC_LOGS.get_or_init(|| Mutex::new(VecDeque::with_capacity(MAX_DIAGNOSTIC_LOGS)))
@@ -31,7 +69,11 @@ impl Visit for EventFields {
         } else {
             scrub_addresses(&format!("{value:?}"))
         };
-        self.fields.push(format!("{}={}", field.name(), value));
+        if key == "message" {
+            self.fields.push(value);
+        } else {
+            self.fields.push(format!("{}={}", field.name(), value));
+        }
     }
 }
 /// Matched by exact name or suffix, so `description` is not mistaken for `ip`.
@@ -112,17 +154,15 @@ impl<S: Subscriber> Layer<S> for DiagnosticBufferLayer {
         if logs.len() >= MAX_DIAGNOSTIC_LOGS {
             logs.pop_front();
         }
+        append_to_day_file(&now.format("%Y-%m-%d").to_string(), &line);
         logs.push_back(line);
     }
 }
 #[uniffi::export]
-pub fn recent_log_entries() -> Vec<String> {
-    log_buffer()
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .iter()
-        .cloned()
-        .collect()
+pub fn recent_log_entries(limit: u32) -> Vec<String> {
+    let logs = log_buffer().lock().unwrap_or_else(|p| p.into_inner());
+    let skip = logs.len().saturating_sub(limit as usize);
+    logs.iter().skip(skip).cloned().collect()
 }
 #[uniffi::export]
 pub fn clear_log_entries() {
@@ -131,6 +171,27 @@ pub fn clear_log_entries() {
         .unwrap_or_else(|p| p.into_inner())
         .clear();
 }
+#[derive(uniffi::Enum)]
+pub enum AppLogLevel {
+    Trace,
+    Debug,
+    Info,
+    Warn,
+    Error,
+}
+
+/// Lets the Kotlin app log through the same subscriber as the core.
+#[uniffi::export]
+pub fn app_log(level: AppLogLevel, tag: String, message: String) {
+    match level {
+        AppLogLevel::Trace => tracing::trace!(target: "clipx_app", source = %tag, "{message}"),
+        AppLogLevel::Debug => tracing::debug!(target: "clipx_app", source = %tag, "{message}"),
+        AppLogLevel::Info => tracing::info!(target: "clipx_app", source = %tag, "{message}"),
+        AppLogLevel::Warn => tracing::warn!(target: "clipx_app", source = %tag, "{message}"),
+        AppLogLevel::Error => tracing::error!(target: "clipx_app", source = %tag, "{message}"),
+    }
+}
+
 #[uniffi::export]
 pub fn init_logging() {
     INIT.call_once(|| {
@@ -140,7 +201,9 @@ pub fn init_logging() {
             let core_filter = Targets::new().with_target("clipx_core", Level::DEBUG);
             let diagnostic_filter = Targets::new()
                 .with_target("rust_mobile_ffi_bridge", Level::TRACE)
-                .with_target("clipx_core", Level::DEBUG);
+                .with_target("clipx_core", Level::DEBUG)
+                .with_target("clipx_app", Level::DEBUG);
+            let app_filter = Targets::new().with_target("clipx_app", Level::TRACE);
             tracing_subscriber::registry()
                 .with(DiagnosticBufferLayer.with_filter(diagnostic_filter))
                 .with(
@@ -152,6 +215,11 @@ pub fn init_logging() {
                     paranoid_android::layer("clipx-core")
                         .with_ansi(false)
                         .with_filter(core_filter),
+                )
+                .with(
+                    paranoid_android::layer("clipx-app")
+                        .with_ansi(false)
+                        .with_filter(app_filter),
                 )
                 .init();
         }

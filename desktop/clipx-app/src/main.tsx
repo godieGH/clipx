@@ -2,8 +2,11 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import App from "./App";
+import { captureAppLogs } from "./diagnostics/appLog";
 import { initAppearance } from "./settings/prefs";
 import NotificationCenter from "./notification-center/NotificationCenter";
+
+captureAppLogs();
 
 // One bundle serves both windows. The notification center is a second window
 // (label "notifications") that opens the same page, so the label picks the view.

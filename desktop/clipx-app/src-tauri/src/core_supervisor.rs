@@ -58,6 +58,8 @@ fn spawn_child() -> Result<Child, String> {
     }
 
     cmd.spawn()
+        .inspect(|child| tracing::info!(pid = child.id(), "clipx-core launched"))
+        .inspect_err(|error| tracing::error!(%error, "could not launch clipx-core"))
         .map_err(|e| format!("could not launch clipx-core: {e}"))
 }
 

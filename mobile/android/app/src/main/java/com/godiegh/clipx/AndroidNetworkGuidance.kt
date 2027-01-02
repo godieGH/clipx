@@ -75,7 +75,7 @@ class VpnMonitor(context: Context) {
             connectivity.registerNetworkCallback(request, cb)
             callback = cb
         } catch (e: Exception) {
-            android.util.Log.w("ClipxVpn", "could not watch for a VPN", e)
+            ClipxLog.w("ClipxVpn", "could not watch for a VPN", e)
         }
     }
 
