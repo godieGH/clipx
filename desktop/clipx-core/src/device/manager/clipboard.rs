@@ -170,6 +170,12 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
                     return;
                 }
                 if !self.connected.contains_key(&device_id) {
+                    tracing::warn!(
+                        %file_id,
+                        %device_id,
+                        %file_name,
+                        "file download failed: device is not connected"
+                    );
                     let _ = self
                         .clipboard_tx
                         .send(ClipboardCommand::FileDownloadReleased {

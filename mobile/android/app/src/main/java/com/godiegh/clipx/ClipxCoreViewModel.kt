@@ -164,6 +164,12 @@ class ClipxCoreViewModel(
             }
 
             is CoreUiEvent.FileTransferChanged -> {
+                if (event.direction == "download" && event.state == "failed") {
+                    val reason =
+                        if (event.message == "Device is not connected") "${event.deviceName} is not connected"
+                        else event.message
+                    emitMessage("Can't download ${event.fileName}: $reason")
+                }
                 val ui = FileTransferUi(
                     event.fileId,
                     event.fileName,

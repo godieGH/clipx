@@ -478,8 +478,20 @@ function App() {
         total: number;
         state: string;
         message: string;
+        file_name: string;
+        direction: string;
+        device_name: string;
       }>("file-transfer", ({ payload }) => {
         if (cancelled) return;
+        if (payload.direction === "download" && payload.state === "failed") {
+          const reason =
+            payload.message === "Device is not connected"
+              ? `${payload.device_name} is not connected`
+              : payload.message;
+          showToast(`Can't download ${payload.file_name}: ${reason}`, {
+            variant: "error",
+          });
+        }
         setDownloadProgress((prev) => ({
           ...prev,
           [payload.entry_id]: payload,

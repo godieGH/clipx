@@ -549,7 +549,9 @@ impl<E: Engine + Clone + 'static, S: ClipboardSink + 'static> ClipboardManager<E
                 offset,
             } => self.send_file_for_peer(device_id, file_id, Some(offset)),
             ClipboardCommand::DownloadHistoryFile { entry_id, reply_to } => {
-                let _ = reply_to.send(self.start_download(&entry_id));
+                let message = self.start_download(&entry_id);
+                tracing::debug!(%entry_id, %message, "history file download");
+                let _ = reply_to.send(message);
             }
             ClipboardCommand::CopyHistoryEntry { id, reply_to } => {
                 let _ = reply_to.send(self.copy_history_entry(&id));
