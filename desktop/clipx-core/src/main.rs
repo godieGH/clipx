@@ -22,6 +22,19 @@ async fn already_running() -> bool {
 #[tokio::main]
 async fn main() {
     let log_guard = logging::init();
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        tracing::error!(panic = %info, "core panicked");
+        default_hook(info);
+    }));
+    tracing::info!(
+        version = env!("CARGO_PKG_VERSION"),
+        os = std::env::consts::OS,
+        arch = std::env::consts::ARCH,
+        pid = std::process::id(),
+        debug_build = cfg!(debug_assertions),
+        "clipx-core starting"
+    );
 
     if already_running().await {
         tracing::warn!("clipx-core already running, exiting");

@@ -29,6 +29,7 @@ pub fn issue_token(name: &str) -> io::Result<String> {
         opts.mode(0o600);
     }
     opts.open(&path)?.write_all(token.as_bytes())?;
+    tracing::debug!("new IPC session token written");
     Ok(token)
 }
 
@@ -50,6 +51,7 @@ pub fn check(req: &Request, token: &str) -> Result<(), ErrorResponse> {
     if ok {
         return Ok(());
     }
+    tracing::warn!("IPC client rejected: missing or wrong session token");
     let mut r = ErrorResponse::new(Some("unauthorized".to_string()));
     *r.status_mut() = StatusCode::UNAUTHORIZED;
     Err(r)

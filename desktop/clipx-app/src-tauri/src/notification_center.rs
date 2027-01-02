@@ -517,6 +517,7 @@ pub async fn nc_resolve(
             Ok(())
         }
         Err(message) => {
+            tracing::warn!(%message, "could not answer a notification prompt");
             // Too late (answered elsewhere or timed out): show it as over.
             if message.contains("already answered") {
                 nc.store().on_prompt_closed(&id, true, now_ms());

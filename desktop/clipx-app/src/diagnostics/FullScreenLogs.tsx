@@ -1,5 +1,5 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { ArrowLeft, Copy, Trash2 } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { ArrowLeft, Copy, Search, Trash2, X } from "lucide-react";
 import { ScrollFade } from "../components/ScrollFade";
 import { LogLines, rowToLine, type LogRow } from "./LogLines";
 import "./fullscreen.css";
@@ -20,6 +20,19 @@ export function FullScreenLogs({
 }) {
   const [query, setQuery] = useState("");
   const [follow, setFollow] = useState(true);
+  // Narrow windows only: the search box has taken over the top bar.
+  const [searching, setSearching] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  // Closing also clears, so no hidden search keeps filtering the logs.
+  const closeSearch = () => {
+    setSearching(false);
+    setQuery("");
+  };
+
+  useEffect(() => {
+    if (searching) inputRef.current?.focus();
+  }, [searching]);
   const needle = query.trim().toLowerCase();
   const shown = needle
     ? rows.filter((r) => rowToLine(r).toLowerCase().includes(needle))
@@ -27,11 +40,13 @@ export function FullScreenLogs({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key !== "Escape") return;
+      if (searching) closeSearch();
+      else onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [onClose, searching]);
 
   return (
     <div
@@ -39,14 +54,7 @@ export function FullScreenLogs({
       role="dialog"
       aria-label="Full screen logs"
     >
-      <div
-        style={{
-          display: "flex",
-          flexWrap: "wrap",
-          alignItems: "center",
-          gap: 8,
-        }}
-      >
+      <div className={`logs-fullscreen-bar${searching ? " searching" : ""}`}>
         <button
           type="button"
           className="diagnostics-action-button"
@@ -57,14 +65,33 @@ export function FullScreenLogs({
           <ArrowLeft size={16} aria-hidden="true" />
         </button>
         {filters}
+        <button
+          type="button"
+          className="diagnostics-action-button logs-search-open"
+          onClick={() => setSearching(true)}
+          title="Search logs"
+          aria-label="Search logs"
+        >
+          <Search size={16} aria-hidden="true" />
+        </button>
         <input
+          ref={inputRef}
+          className="logs-search-input"
           type="search"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search or paste an ID"
+          placeholder="Search logs"
           aria-label="Search logs"
-          style={{ flex: 1, minWidth: 140 }}
         />
+        <button
+          type="button"
+          className="diagnostics-action-button logs-search-close"
+          onClick={closeSearch}
+          title="Close search (Esc)"
+          aria-label="Close search"
+        >
+          <X size={16} aria-hidden="true" />
+        </button>
         <button
           type="button"
           className="diagnostics-action-button"

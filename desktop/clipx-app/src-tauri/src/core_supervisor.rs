@@ -69,7 +69,10 @@ async fn connect_with_retry(client: &mut Client, tries: u32) -> Result<(), Strin
         let _ = client.shutdown().await; // reset any dead connection state
         match client.start().await {
             Ok(()) => return Ok(()),
-            Err(e) => last = e,
+            Err(e) => {
+                tracing::debug!(error = %e, "core connection attempt failed");
+                last = e;
+            }
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
@@ -103,7 +106,10 @@ impl CoreSupervisor {
     }
 
     fn set(&self, s: CoreStatus) {
-        *self.status.lock().unwrap() = s;
+        let previous = std::mem::replace(&mut *self.status.lock().unwrap(), s);
+        if previous != s {
+            tracing::info!(from = ?previous, to = ?s, "core status changed");
+        }
         if let Some(item) = self.label.lock().unwrap().as_ref() {
             let _ = item.set_text(format!("Core: {:?}", s).to_lowercase());
         }
@@ -126,12 +132,14 @@ impl CoreSupervisor {
         let mut c = ipc.lock().await;
 
         if c.is_connected() || connect_with_retry(&mut c, 1).await.is_ok() {
+            tracing::debug!("connected to a running core");
             self.set(CoreStatus::Running);
             return Ok(());
         }
 
         // reap a dead child from a previous launch
         if let Some(mut old) = self.child.lock().unwrap().take() {
+            tracing::warn!(pid = old.id(), "removing the previous core process");
             let _ = old.kill();
             let _ = old.wait();
         }
@@ -164,6 +172,7 @@ impl CoreSupervisor {
                 Ok(())
             }
             Err(e) => {
+                tracing::error!(error = %e, "core did not become ready");
                 if let Some(mut ch) = self.child.lock().unwrap().take() {
                     let _ = ch.kill();
                     let _ = ch.wait();
@@ -180,10 +189,13 @@ impl CoreSupervisor {
     pub async fn stop(&self, ipc: &Mutex<Client>, include_attached: bool) {
         self.paused.store(true, Ordering::SeqCst);
         let owned = self.owns_child();
+        tracing::info!(owned, include_attached, "stopping core");
         {
             let mut c = ipc.lock().await;
             if c.is_connected() && (owned || include_attached) {
-                let _ = c.request_shutdown().await;
+                if let Err(error) = c.request_shutdown().await {
+                    tracing::warn!(?error, "core did not accept the shutdown request");
+                }
             }
             let _ = c.shutdown().await;
         }
@@ -196,6 +208,7 @@ impl CoreSupervisor {
                 tokio::time::sleep(Duration::from_millis(250)).await;
             }
             if matches!(child.try_wait(), Ok(None)) {
+                tracing::warn!("core did not exit in time; killing it");
                 let _ = child.kill();
                 let _ = child.wait();
             }
@@ -204,6 +217,7 @@ impl CoreSupervisor {
     }
 
     pub async fn restart(&self, ipc: &Mutex<Client>) -> Result<(), String> {
+        tracing::info!("restarting core");
         self.stop(ipc, true).await;
         self.ensure_running(ipc).await
     }
@@ -225,9 +239,11 @@ impl CoreSupervisor {
                     } else if self.owns_child() && failures < 5 {
                         // our own core died: bring it back
                         failures += 1;
+                        tracing::warn!(attempt = failures, "lost the core; restarting it");
                         self.set(CoreStatus::Restarting);
                         let _ = app.emit("core-status", self.status());
-                        if self.ensure_running(&state.ipc).await.is_err() {
+                        if let Err(error) = self.ensure_running(&state.ipc).await {
+                            tracing::error!(%error, attempt = failures, "core restart failed");
                             tokio::time::sleep(Duration::from_secs(1u64 << failures.min(4))).await;
                         }
                     } else if !self.owns_child() {

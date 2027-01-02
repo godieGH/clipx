@@ -197,16 +197,28 @@ impl TlsContext {
 
     /// Server side. Returns the stream and the peer's Ed25519 public key.
     pub async fn accept(&self, tcp: TcpStream) -> Result<(PeerIo, [u8; 32])> {
-        let tls = self.acceptor.accept(tcp).await?;
-        let key = peer_key_of(tls.get_ref().1.peer_certificates())?;
+        let tls = self
+            .acceptor
+            .accept(tcp)
+            .await
+            .inspect_err(|error| tracing::warn!(%error, "incoming TLS handshake failed"))?;
+        let key = peer_key_of(tls.get_ref().1.peer_certificates())
+            .inspect_err(|error| tracing::warn!(%error, "incoming peer certificate rejected"))?;
+        tracing::debug!("incoming TLS handshake complete");
         Ok((Box::new(tls), key))
     }
 
     /// Client side. Returns the stream and the peer's Ed25519 public key.
     pub async fn connect(&self, tcp: TcpStream) -> Result<(PeerIo, [u8; 32])> {
         let name = ServerName::try_from(TLS_SERVER_NAME)?;
-        let tls = self.connector.connect(name, tcp).await?;
-        let key = peer_key_of(tls.get_ref().1.peer_certificates())?;
+        let tls = self
+            .connector
+            .connect(name, tcp)
+            .await
+            .inspect_err(|error| tracing::warn!(%error, "outgoing TLS handshake failed"))?;
+        let key = peer_key_of(tls.get_ref().1.peer_certificates())
+            .inspect_err(|error| tracing::warn!(%error, "outgoing peer certificate rejected"))?;
+        tracing::debug!("outgoing TLS handshake complete");
         Ok((Box::new(tls), key))
     }
 }

@@ -1142,6 +1142,12 @@ impl IpcService {
                     }
                     Err(_) => Err("Unknown network action.".to_string()),
                 };
+                // Never log the request itself: Join carries the Wi-Fi passphrase.
+                let action = Action::try_from(req.action).ok();
+                match &outcome {
+                    Ok(()) => tracing::info!(?action, "network action accepted"),
+                    Err(reason) => tracing::warn!(?action, %reason, "network action refused"),
+                }
                 let (accepted, message) = match outcome {
                     Ok(()) => (true, String::new()),
                     Err(message) => (false, message),
@@ -1175,6 +1181,17 @@ impl IpcService {
                 }
             }
         };
+
+        if let Some(clipx::ipc_response::Response::Error(error)) = &response.response {
+            tracing::warn!(request = request_kind, reason = %error.message, "IPC request returned an error");
+        }
+        if request_started.elapsed() >= Duration::from_secs(1) {
+            tracing::warn!(
+                request = request_kind,
+                elapsed_ms = request_started.elapsed().as_millis() as u64,
+                "slow IPC request"
+            );
+        }
 
         let envelope = clipx::IpcServerMessage {
             payload: Some(clipx::ipc_server_message::Payload::Response(response)),

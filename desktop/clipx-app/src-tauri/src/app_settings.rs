@@ -30,10 +30,22 @@ fn path() -> Option<PathBuf> {
 
 /// A missing or unreadable file means the defaults.
 pub fn load() -> AppSettings {
-    path()
-        .and_then(|p| fs::read(p).ok())
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
+    let Some(path) = path() else {
+        tracing::warn!("no folder for app settings; using defaults");
+        return AppSettings::default();
+    };
+    match fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|error| {
+            tracing::warn!(%error, "app settings file is invalid; using defaults");
+            AppSettings::default()
+        }),
+        Err(error) => {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                tracing::warn!(%error, "could not read app settings; using defaults");
+            }
+            AppSettings::default()
+        }
+    }
 }
 
 #[tauri::command]
@@ -48,6 +60,16 @@ pub fn set_app_settings(settings: AppSettings) -> Result<AppSettings, String> {
         fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
     let bytes = serde_json::to_vec_pretty(&settings).map_err(|e| e.to_string())?;
-    fs::write(path, bytes).map_err(|e| e.to_string())?;
+    fs::write(path, bytes).map_err(|e| {
+        tracing::error!(error = %e, "could not save app settings");
+        e.to_string()
+    })?;
+    tracing::info!(
+        start_minimized = settings.start_minimized,
+        close_to_tray = settings.close_to_tray,
+        start_core = settings.start_core,
+        use_notification_center = settings.use_notification_center,
+        "app settings saved"
+    );
     Ok(settings)
 }

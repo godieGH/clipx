@@ -74,13 +74,17 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
                 device_id,
                 reply_to,
             } => {
-                let _ = reply_to.send(self.handle_pair_request(&device_id));
+                let result = self.handle_pair_request(&device_id);
+                tracing::info!(%device_id, %result, "pair requested");
+                let _ = reply_to.send(result);
             }
             DeviceCommands::Connect {
                 device_id,
                 reply_to,
             } => {
-                let _ = reply_to.send(self.handle_connect(&device_id));
+                let result = self.handle_connect(&device_id);
+                tracing::info!(%device_id, %result, "connect requested");
+                let _ = reply_to.send(result);
             }
             DeviceCommands::Connected { reply_to } => {
                 let devices = self
@@ -128,8 +132,16 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
                 action,
                 reply_to,
             } => {
-                let _ =
-                    reply_to.send(self.control_transfer(&file_id, device_id.as_deref(), action));
+                let result = self.control_transfer(&file_id, device_id.as_deref(), action);
+                match &result {
+                    Ok(outcome) => {
+                        tracing::info!(%file_id, ?device_id, %outcome, "transfer control applied")
+                    }
+                    Err(reason) => {
+                        tracing::warn!(%file_id, ?device_id, %reason, "transfer control failed")
+                    }
+                }
+                let _ = reply_to.send(result);
             }
             DeviceCommands::ListTransfers { reply_to } => {
                 let _ = reply_to.send(self.list_transfers());
@@ -138,7 +150,9 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
                 device_id,
                 reply_to,
             } => {
-                let _ = reply_to.send(self.handle_disconnect(&device_id).await);
+                let result = self.handle_disconnect(&device_id).await;
+                tracing::info!(%device_id, %result, "disconnect requested");
+                let _ = reply_to.send(result);
             }
             DeviceCommands::SetAutoConnect {
                 device_id,
@@ -146,6 +160,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
                 reply_to,
             } => {
                 let ok = self.trusted.set_auto_connect(&device_id, auto_connect);
+                tracing::info!(%device_id, auto_connect, ok, "auto-connect change");
                 if ok {
                     self.notify_devices_changed();
                 }
@@ -160,6 +175,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
                 let result = self
                     .trusted
                     .set_send_prefs(&device_id, auto_send, send_kinds);
+                tracing::info!(%device_id, ?auto_send, ?send_kinds, ok = result.is_some(), "send preferences change");
                 if result.is_some() {
                     self.notify_devices_changed();
                 }
@@ -196,6 +212,7 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
                     );
                     let _ = self.handle_disconnect(&device_id).await;
                 }
+                tracing::info!(%device_id, "forgetting device");
                 self.trusted.revoke(&device_id);
                 self.notify_devices_changed();
                 let _ = reply_to.send("ok".to_string());
@@ -208,7 +225,9 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
                 approve,
                 reply_to,
             } => {
-                let _ = reply_to.send(self.handle_approve_pairing(&device_id, approve));
+                let result = self.handle_approve_pairing(&device_id, approve);
+                tracing::info!(%device_id, approve, %result, "pairing answer");
+                let _ = reply_to.send(result);
             }
         }
     }

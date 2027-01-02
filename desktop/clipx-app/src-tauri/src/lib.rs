@@ -243,6 +243,17 @@ fn set_autostart(app: tauri::AppHandle, enabled: bool) -> Result<bool, String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     app_log::init();
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        tracing::error!(panic = %info, "app panicked");
+        default_hook(info);
+    }));
+    tracing::info!(
+        version = env!("CARGO_PKG_VERSION"),
+        os = std::env::consts::OS,
+        arch = std::env::consts::ARCH,
+        "clipx app starting"
+    );
     let supervisor = Arc::new(core_supervisor::CoreSupervisor::new());
     let mut client = ipc::non_blocking::Client::new("clipx");
     // Show the core's prompts (pairing, code confirmation, incoming files) in the
@@ -456,7 +467,9 @@ pub fn run() {
                         let app = app.clone();
                         tauri::async_runtime::spawn(async move {
                             let st = app.state::<AppState>();
-                            let _ = st.supervisor.restart(&st.ipc).await;
+                            if let Err(error) = st.supervisor.restart(&st.ipc).await {
+                                tracing::error!(%error, "core restart from the tray failed");
+                            }
                         });
                     }
                     "core_stop" => {

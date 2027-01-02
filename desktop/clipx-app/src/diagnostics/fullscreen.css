@@ -1,6 +1,5 @@
-/* Lets the app show through at the top, fading to solid further down. */
+/* Shows the window's own background (Mica or solid). */
 .logs-fullscreen {
-  --logs-solid: #f6f6f6;
   position: fixed;
   inset: 0;
   z-index: 40;
@@ -8,17 +7,64 @@
   flex-direction: column;
   gap: 8px;
   padding: 12px;
-  background: linear-gradient(
-    to bottom,
-    color-mix(in srgb, var(--logs-solid) 65%, transparent),
-    var(--logs-solid) 45%
-  );
-  backdrop-filter: blur(3px);
+  background: transparent;
 }
 
-@media (prefers-color-scheme: dark) {
-  .logs-fullscreen {
-    --logs-solid: #2f2f2f;
+/* Hide the app behind, so it doesn't show through. */
+#root:has(.logs-fullscreen) {
+  visibility: hidden;
+}
+
+#root .logs-fullscreen,
+#root:has(.logs-fullscreen) .toast-stack {
+  visibility: visible;
+}
+
+/* The filters sit near the left edge, so their menus open rightwards. */
+.logs-fullscreen .overflow-menu-popover {
+  left: 0;
+  right: auto;
+}
+
+.logs-fullscreen-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.logs-search-input {
+  flex: 1;
+  min-width: 140px;
+}
+
+.logs-fullscreen-bar .logs-search-open,
+.logs-fullscreen-bar .logs-search-close {
+  display: none;
+}
+
+@media (max-width: 600px) {
+  .logs-fullscreen-bar .logs-search-input {
+    display: none;
+  }
+
+  .logs-fullscreen-bar .logs-search-open {
+    display: inline-flex;
+    margin-left: auto;
+  }
+
+  /* Searching: only the box and its close button remain. */
+  .logs-fullscreen-bar.searching > * {
+    display: none;
+  }
+
+  .logs-fullscreen-bar.searching .logs-search-input {
+    display: block;
+    min-width: 0;
+  }
+
+  .logs-fullscreen-bar.searching .logs-search-close {
+    display: inline-flex;
   }
 }
 
