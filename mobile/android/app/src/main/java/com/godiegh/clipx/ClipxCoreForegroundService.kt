@@ -151,6 +151,7 @@ class ClipxCoreForegroundService : Service() {
                     context,
                     false,
                 )
+                ClipxLog.e("Service", "Android refused to start the service", t)
                 throw t
             }
 
@@ -192,6 +193,7 @@ class ClipxCoreForegroundService : Service() {
                 start(context)
             } catch (t: Throwable) {
                 FloatingButtonPrefs.setEnabled(context, false)
+                ClipxLog.e("Service", "Android refused to start the service", t)
                 throw t
             }
             requestFloatingTileUpdate(context)
@@ -279,6 +281,7 @@ class ClipxCoreForegroundService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        ClipxLog.i("Service", "created")
         createNotificationChannel()
         startForeground(NOTIFICATION_ID, buildNotification())
 
@@ -295,6 +298,10 @@ class ClipxCoreForegroundService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        ClipxLog.d(
+            "Service",
+            "start command: ${intent?.action ?: "none"}, core started: $coreStarted"
+        )
         if (intent?.action == ACTION_KILL_CLIPX) {
             disableBackgroundSync(this)
             stopCoreAndSelf(wait = true)
@@ -333,7 +340,7 @@ class ClipxCoreForegroundService : Service() {
                             )
                             else bridgeService.downloadClipboardFile(transferFileId)
                     }
-                }
+                }.onFailure { ClipxLog.w("Service", "transfer action ${intent.action} failed", it) }
             }
             return START_STICKY
         }
@@ -367,6 +374,7 @@ class ClipxCoreForegroundService : Service() {
             app.setBridgeService(bridgeService)
             runCatching { bridgeService.getIdentity() }
                 .onSuccess { networkPlatform.p2pFingerprint = it.fingerprint }
+                .onFailure { ClipxLog.w("Service", "could not read identity after start", it) }
             if (app.isActivityVisible && AndroidClipboardPlatform.isAutoSyncOnResumeEnabled(this@ClipxCoreForegroundService)) {
                 clipboardPlatform.checkClipboardNow()
             }
@@ -380,6 +388,7 @@ class ClipxCoreForegroundService : Service() {
         // The core is stopped explicitly by the user, unless overridden by user settings.
         // stopCoreAndSelf()
         super.onTaskRemoved(rootIntent)
+        ClipxLog.i("Service", "app removed from Recents")
 
         // Clear any active holds when the user leaves the held screen and returns
         // to the Android Home screen without resuming the app.
@@ -391,6 +400,7 @@ class ClipxCoreForegroundService : Service() {
     }
 
     override fun onDestroy() {
+        ClipxLog.i("Service", "destroyed")
         floatingHandler.removeCallbacksAndMessages(null)
         floatingButton?.hide()
         floatingButton = null

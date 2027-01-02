@@ -33,6 +33,7 @@ class LinkOpenActivity : Activity() {
             val safe = (service ?: error("Clipx is not running")).normalizeLink(url)
             startActivity(receivedLinkViewIntent(safe))
         }.onFailure { error ->
+            ClipxLog.w("Link", "could not open a received link", error)
             Toast.makeText(
                 applicationContext,
                 error.message ?: "Could not open the link",

@@ -222,6 +222,11 @@ pub fn init_logging() {
                         .with_filter(app_filter),
                 )
                 .init();
+            let default_hook = std::panic::take_hook();
+            std::panic::set_hook(Box::new(move |info| {
+                tracing::error!(target: "rust_mobile_ffi_bridge", panic = %info, "native panic");
+                default_hook(info);
+            }));
         }
         #[cfg(target_os = "ios")]
         {

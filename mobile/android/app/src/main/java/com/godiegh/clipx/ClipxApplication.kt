@@ -106,6 +106,20 @@ class ClipxApplication : Application() {
         super.onCreate()
         initLogging()
         com.godiegh.clipx.ffi.setLogDir(java.io.File(filesDir, "logs").absolutePath)
+        val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            ClipxLog.e(
+                "Crash",
+                "uncaught on ${thread.name} at ${error.stackTrace.firstOrNull()}",
+                error
+            )
+            previousHandler?.uncaughtException(thread, error)
+        }
+        ClipxLog.i(
+            "App",
+            "start: Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}), " +
+                    "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}",
+        )
         com.godiegh.clipx.ui.LogLimit.load(this)
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             private var permissions = ""

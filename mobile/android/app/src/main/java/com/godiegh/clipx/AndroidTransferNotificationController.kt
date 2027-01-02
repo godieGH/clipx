@@ -61,7 +61,7 @@ class AndroidTransferNotificationController(private val context: Context) {
         if (!file.isFile) return null
         return runCatching {
             FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-        }.getOrNull()
+        }.onFailure { ClipxLog.w("Transfers", "cannot share the saved file", it) }.getOrNull()
     }
 
     private fun mimeTypeFor(fileName: String): String {

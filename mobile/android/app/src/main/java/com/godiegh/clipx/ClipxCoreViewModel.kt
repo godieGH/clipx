@@ -239,6 +239,7 @@ class ClipxCoreViewModel(
 
     private fun refreshFailed(key: String, error: Throwable, fallback: String) {
         lastError = error.message
+        ClipxLog.d("UI", "$key refresh failed", error)
         if (failingRefreshes.add(key)) emitMessage(error.message ?: fallback)
     }
 
@@ -1213,7 +1214,10 @@ class ClipxCoreViewModel(
     }
 
     private fun emitMessage(message: String) {
-        if (message.isNotBlank()) _messages.tryEmit(message)
+        if (message.isNotBlank()) {
+            ClipxLog.d("UI", "message shown: $message")
+            _messages.tryEmit(message)
+        }
     }
 
     override fun onCleared() {

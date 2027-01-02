@@ -30,7 +30,10 @@ fn output(program: &str, args: &[&str]) -> Option<(bool, String)> {
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
-    let out = command.output().ok()?;
+    let out = command
+        .output()
+        .inspect_err(|error| tracing::debug!(%program, %error, "firewall check could not run"))
+        .ok()?;
     Some((
         out.status.success(),
         String::from_utf8_lossy(&out.stdout).into_owned(),

@@ -1932,7 +1932,7 @@ private fun logTime(line: String) = runCatching {
 }.getOrNull()
 
 /** For copied reports: keeps the date and the offset. */
-private fun copyLogLine(line: String): String {
+internal fun copyLogLine(line: String): String {
     val time = logTime(line) ?: return line
     return LogStamp.format(time) + " " + line.substringAfter(' ')
 }
@@ -2050,7 +2050,7 @@ fun DiagnosticsScreen(
     LaunchedEffect(shown.lastOrNull()) {
         if (shown.isNotEmpty()) listState.animateScrollToItem(shown.lastIndex)
     }
-    val copyLogs: () -> Unit = {
+    val copyLines: (List<String>) -> Unit = { lines ->
         val header = "Clipx diagnostic report\nApplication version: $version\n" +
                 "Platform: Android ${android.os.Build.VERSION.RELEASE}\n" +
                 "Core status: $coreStatus\n\n"
@@ -2058,8 +2058,8 @@ fun DiagnosticsScreen(
         val selectedLines = ArrayDeque<String>()
         var totalChars = 0
 
-        for (i in shown.indices.reversed()) {
-            val line = copyLogLine(shown[i])
+        for (i in lines.indices.reversed()) {
+            val line = copyLogLine(lines[i])
             val separatorChars = if (selectedLines.isEmpty()) 0 else 1
             if (selectedLines.isNotEmpty() && totalChars + separatorChars + line.length > maxBodyChars) {
                 break
@@ -2068,7 +2068,7 @@ fun DiagnosticsScreen(
             totalChars += separatorChars + line.length
         }
 
-        val truncated = selectedLines.size < shown.size
+        val truncated = selectedLines.size < lines.size
         val marker = if (truncated) "[...truncated earlier lines...]\n" else ""
         val clipText = AnnotatedString(header + marker + selectedLines.joinToString("\n"))
 
@@ -2076,8 +2076,9 @@ fun DiagnosticsScreen(
             .onFailure { ClipxLog.e("Diagnostics", "copy failed", it) }
 
     }
+    val copyLogs: () -> Unit = { copyLines(shown) }
     if (fullScreen) {
-        FullScreenLogs(shown, copyLogs, onClear) { fullScreen = false }
+        FullScreenLogs(shown, copyLines, onClear) { fullScreen = false }
     }
     Column(modifier = Modifier.fillMaxSize()) {
         ScreenHeader(

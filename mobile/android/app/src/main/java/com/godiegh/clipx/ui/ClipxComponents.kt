@@ -50,6 +50,7 @@ import androidx.compose.material.icons.filled.FileCopy
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.FontDownload
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Laptop
 import androidx.compose.material.icons.filled.Link
@@ -249,7 +250,7 @@ private fun ClipxBottomBar(
             horizontalArrangement = Arrangement.SpaceEvenly,
         ) {
             BottomTab(currentTab == RootTab.DEVICES, Icons.Filled.Devices, "Devices", onDevices)
-            BottomTab(currentTab == RootTab.HISTORY, Icons.Filled.ContentCopy, "History", onHistory)
+            BottomTab(currentTab == RootTab.HISTORY, Icons.Filled.History, "History", onHistory)
         }
     }
 }

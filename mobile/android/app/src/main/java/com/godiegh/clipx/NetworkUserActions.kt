@@ -70,6 +70,7 @@ internal object NetworkUserActionBroker {
             try {
                 app.startActivity(intent)
             } catch (e: Exception) {
+                ClipxLog.w("Network", "Android would not show the prompt", e)
                 complete(
                     id,
                     UserActionResult.Unavailable("Android would not show the prompt: ${e.message}")

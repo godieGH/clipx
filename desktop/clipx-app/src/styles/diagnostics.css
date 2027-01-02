@@ -32,4 +32,6 @@
 .diagnostics-card summary { font-size:13px; font-weight:600; line-height:1.4; cursor:pointer; }
 details.diagnostics-card[open]>summary { margin-bottom:3px; }
 .diagnostics-card .diagnostics-card>span { font-size:12px; }
-.diagnostics-card .word-button { align-self:flex-start; }
+.diagnostics-card .word-button { align-self:flex-start; }/* Title on the left; the log filters stay together at the right. */
+.diagnostics-log-heading { justify-content:flex-end; gap:4px; }
+.diagnostics-log-heading h3 { margin-right:auto; }

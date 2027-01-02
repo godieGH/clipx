@@ -40,6 +40,7 @@ class MainActivity : ComponentActivity() {
      */
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ClipxLog.d("Activity", "created, restored: ${savedInstanceState != null}")
         // Local network access and notifications are asked at launch.
         // Nearby-device permissions are asked for by the feature that needs them.
         if (savedInstanceState == null) {
@@ -101,11 +102,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        ClipxLog.d("Activity", "visible")
         // The core only says things about the network while someone can see them.
         coreViewModel.setUiVisible(true)
     }
 
     override fun onStop() {
+        ClipxLog.d("Activity", "hidden")
         coreViewModel.setUiVisible(false)
         super.onStop()
     }

@@ -143,12 +143,14 @@ pub enum BridgeError {
 
 impl From<String> for BridgeError {
     fn from(reason: String) -> Self {
+        tracing::warn!(%reason, "bridge call failed");
         Self::Message { reason }
     }
 }
 
 impl From<&str> for BridgeError {
     fn from(reason: &str) -> Self {
+        tracing::warn!(%reason, "bridge call failed");
         Self::Message {
             reason: reason.to_string(),
         }
@@ -216,9 +218,11 @@ impl BridgeService {
     ) {
         let mut inner = self.inner.lock().await;
         if inner.shutdown_tx.is_some() {
+            tracing::debug!("core already running; start ignored");
             return;
         }
 
+        tracing::info!(version = env!("CARGO_PKG_VERSION"), "starting core");
         clipx_core::device::config::set_config_root(std::path::PathBuf::from(data_dir));
         clipx_core::device::config::set_device_name_override(device_name);
 
@@ -259,9 +263,11 @@ impl BridgeService {
         inner.network_provider = Some(network_provider);
         inner.network_link_manager = Some(network_link_manager);
         inner.controller = Some(controller);
+        tracing::info!("core started");
     }
 
     pub fn resolve_prompt(&self, prompt_id: String, result: NotifierDecision) {
+        tracing::debug!(operation = "resolve_prompt", "bridge call");
         let result = match result {
             NotifierDecision::PairDecision(value) => {
                 let decision = match value {
@@ -280,6 +286,7 @@ impl BridgeService {
     }
 
     pub async fn report_clipboard_changed(&self, content: String) {
+        tracing::debug!(operation = "report_clipboard_changed", "bridge call");
         let tx = self.inner.lock().await.clipboard_cmd_tx.clone();
         if let Some(tx) = tx {
             let _ = tx.send(
@@ -321,6 +328,7 @@ impl BridgeService {
     /// the system clipboard (e.g. a clip received from a peer), so background
     /// syncing never echoes them back. Use `send_*` for explicit user sends.
     pub async fn auto_sync_text(&self, content: String) -> Result<(), BridgeError> {
+        tracing::debug!(operation = "auto_sync_text", "bridge call");
         self.submit_local_change(clipx_core::clipboard::manager::ClipboardPayload::Text(
             content,
         ))
@@ -328,6 +336,7 @@ impl BridgeService {
     }
 
     pub async fn auto_sync_rich_text(&self, text: String, html: String) -> Result<(), BridgeError> {
+        tracing::debug!(operation = "auto_sync_rich_text", "bridge call");
         self.submit_local_change(clipx_core::clipboard::manager::ClipboardPayload::RichText {
             text,
             html,
@@ -341,6 +350,7 @@ impl BridgeService {
         height: u32,
         rgba: Vec<u8>,
     ) -> Result<(), BridgeError> {
+        tracing::debug!(operation = "auto_sync_image", "bridge call");
         self.submit_local_change(clipx_core::clipboard::manager::ClipboardPayload::Image {
             width,
             height,
@@ -357,6 +367,7 @@ impl BridgeService {
         content: String,
         targets: Vec<String>,
     ) -> Result<(), BridgeError> {
+        tracing::debug!(operation = "send_clipboard", "bridge call");
         self.require_connected_device(&targets).await?;
         let tx = self
             .inner
@@ -381,6 +392,7 @@ impl BridgeService {
         html: String,
         targets: Vec<String>,
     ) -> Result<(), BridgeError> {
+        tracing::debug!(operation = "send_rich_text", "bridge call");
         self.require_connected_device(&targets).await?;
         let tx = self
             .inner
@@ -403,6 +415,7 @@ impl BridgeService {
         content: String,
         targets: Vec<String>,
     ) -> Result<(), BridgeError> {
+        tracing::debug!(operation = "send_link", "bridge call");
         let link =
             clipx_core::clipboard::link::normalize_link(&content).map_err(BridgeError::from)?;
         self.require_connected_device(&targets).await?;
@@ -434,6 +447,7 @@ impl BridgeService {
         rgba: Vec<u8>,
         targets: Vec<String>,
     ) -> Result<(), BridgeError> {
+        tracing::debug!(operation = "send_image", "bridge call");
         self.require_connected_device(&targets).await?;
         let tx = self
             .inner
@@ -462,6 +476,7 @@ impl BridgeService {
         data: Vec<u8>,
         targets: Vec<String>,
     ) -> Result<(), BridgeError> {
+        tracing::debug!(operation = "send_file", "bridge call");
         self.require_connected_device(&targets).await?;
         let tx = self
             .inner
@@ -492,6 +507,7 @@ impl BridgeService {
         path: String,
         targets: Vec<String>,
     ) -> Result<(), BridgeError> {
+        tracing::debug!(operation = "send_file_path", "bridge call");
         self.send_file_path_inner(name, mime_type, path, false, SendOrigin::Manual { targets })
             .await
     }
@@ -507,6 +523,7 @@ impl BridgeService {
         path: String,
         targets: Vec<String>,
     ) -> Result<(), BridgeError> {
+        tracing::debug!(operation = "send_temp_file_path", "bridge call");
         self.send_file_path_inner(name, mime_type, path, true, SendOrigin::Manual { targets })
             .await
     }
@@ -520,11 +537,13 @@ impl BridgeService {
         mime_type: String,
         path: String,
     ) -> Result<(), BridgeError> {
+        tracing::debug!(operation = "auto_sync_temp_file_path", "bridge call");
         self.send_file_path_inner(name, mime_type, path, true, SendOrigin::Auto)
             .await
     }
 
     pub async fn download_clipboard_file(&self, id: String) -> Result<String, BridgeError> {
+        tracing::debug!(operation = "download_clipboard_file", "bridge call");
         let tx = self
             .inner
             .lock()
@@ -546,6 +565,7 @@ impl BridgeService {
     }
 
     pub async fn copy_clipboard_entry(&self, id: String) -> Result<(), BridgeError> {
+        tracing::debug!(operation = "copy_clipboard_entry", "bridge call");
         let tx = self
             .inner
             .lock()
@@ -571,6 +591,7 @@ impl BridgeService {
     }
 
     pub async fn save_clipboard_image(&self, id: String) -> Result<String, BridgeError> {
+        tracing::debug!(operation = "save_clipboard_image", "bridge call");
         let tx = self
             .inner
             .lock()
@@ -605,6 +626,7 @@ impl BridgeService {
         file_id: String,
         device_id: Option<String>,
     ) -> Result<String, BridgeError> {
+        tracing::debug!(operation = "pause_transfer", "bridge call");
         self.control_transfer_inner(file_id, device_id, TransferAction::Pause)
             .await
     }
@@ -615,6 +637,7 @@ impl BridgeService {
         file_id: String,
         device_id: Option<String>,
     ) -> Result<String, BridgeError> {
+        tracing::debug!(operation = "resume_transfer", "bridge call");
         self.control_transfer_inner(file_id, device_id, TransferAction::Resume)
             .await
     }
@@ -628,6 +651,7 @@ impl BridgeService {
         file_id: String,
         device_id: Option<String>,
     ) -> Result<String, BridgeError> {
+        tracing::debug!(operation = "cancel_transfer", "bridge call");
         self.control_transfer_inner(file_id, device_id, TransferAction::Cancel)
             .await
     }
@@ -730,6 +754,7 @@ impl BridgeService {
     }
 
     pub async fn pair_device(&self, device_id: String) -> Result<String, BridgeError> {
+        tracing::debug!(operation = "pair_device", "bridge call");
         let tx = self.device_sender().await?;
         let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
         tx.send(DeviceCommands::Pair {
@@ -744,6 +769,7 @@ impl BridgeService {
     }
 
     pub async fn connect_device(&self, device_id: String) -> Result<String, BridgeError> {
+        tracing::debug!(operation = "connect_device", "bridge call");
         let tx = self.device_sender().await?;
         let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
         tx.send(DeviceCommands::Connect {
@@ -758,6 +784,7 @@ impl BridgeService {
     }
 
     pub async fn disconnect_device(&self, device_id: String) -> Result<String, BridgeError> {
+        tracing::debug!(operation = "disconnect_device", "bridge call");
         let tx = self.device_sender().await?;
         let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
         tx.send(DeviceCommands::Disconnect {
@@ -776,6 +803,7 @@ impl BridgeService {
         device_id: String,
         auto_connect: bool,
     ) -> Result<bool, BridgeError> {
+        tracing::debug!(operation = "set_auto_connect", "bridge call");
         let tx = self.device_sender().await?;
         let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
         tx.send(DeviceCommands::SetAutoConnect {
@@ -798,6 +826,7 @@ impl BridgeService {
         auto_send: Option<bool>,
         send_kinds: Option<u32>,
     ) -> Result<MobileSendPrefs, BridgeError> {
+        tracing::debug!(operation = "set_send_prefs", "bridge call");
         let tx = self.device_sender().await?;
         let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
         tx.send(DeviceCommands::SetSendPrefs {
@@ -820,6 +849,7 @@ impl BridgeService {
     }
 
     pub async fn forget_device(&self, device_id: String) -> Result<String, BridgeError> {
+        tracing::debug!(operation = "forget_device", "bridge call");
         let tx = self.device_sender().await?;
         let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
         tx.send(DeviceCommands::ForgetDevice {
@@ -847,6 +877,7 @@ impl BridgeService {
 
     /// Changes the settings named in the `patch_json` object.
     pub async fn update_settings(&self, patch_json: String) -> Result<MobileSettings, BridgeError> {
+        tracing::debug!(operation = "update_settings", "bridge call");
         let tx = self.device_sender().await?;
         let (reply_to, reply) = tokio::sync::oneshot::channel();
         tx.send(DeviceCommands::UpdateSettings {
@@ -862,6 +893,7 @@ impl BridgeService {
 
     /// Runs a settings action. If `restart_required`, stop and start the service.
     pub async fn run_action(&self, action: String) -> Result<MobileActionResult, BridgeError> {
+        tracing::debug!(operation = "run_action", "bridge call");
         let tx = self.device_sender().await?;
         let (reply_to, reply) = tokio::sync::oneshot::channel();
         tx.send(DeviceCommands::RunAction { action, reply_to })
@@ -933,6 +965,7 @@ impl BridgeService {
     }
 
     pub async fn remove_clipboard_entry(&self, id: String) -> Result<bool, BridgeError> {
+        tracing::debug!(operation = "remove_clipboard_entry", "bridge call");
         let tx = self
             .inner
             .lock()
@@ -955,6 +988,7 @@ impl BridgeService {
     }
 
     pub async fn clear_clipboard_history(&self) -> Result<(), BridgeError> {
+        tracing::debug!(operation = "clear_clipboard_history", "bridge call");
         let tx = self
             .inner
             .lock()
@@ -991,6 +1025,7 @@ impl BridgeService {
         ssid: Option<String>,
         passphrase: Option<String>,
     ) -> Result<(), BridgeError> {
+        tracing::debug!(operation = "network_action", "bridge call");
         use clipx_core::controller::NetworkAction;
         let controller = self
             .inner
@@ -1042,12 +1077,16 @@ impl BridgeService {
             )
         };
 
+        tracing::info!(running = shutdown_tx.is_some(), "stopping core");
         if let Some(tx) = shutdown_tx {
             let _ = tx.send(true);
         }
         for task in tasks {
-            let _ = task.await;
+            if let Err(error) = task.await {
+                tracing::error!(%error, "core task ended abnormally");
+            }
         }
+        tracing::info!("core stopped");
 
         // Only after the tasks have finished: stopping the network manager
         // undoes its activations through the host, which therefore has to
