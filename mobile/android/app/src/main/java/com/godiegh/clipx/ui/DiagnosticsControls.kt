@@ -2,7 +2,6 @@ package com.godiegh.clipx.ui
 
 import android.content.Context
 import android.net.Uri
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -19,17 +18,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -43,8 +39,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -184,14 +178,6 @@ internal fun FullScreenLogs(
     ) {
         var searching by rememberSaveable { mutableStateOf(false) }
         var query by rememberSaveable { mutableStateOf("") }
-        val focus = remember { FocusRequester() }
-        // Closing also clears, so no hidden search keeps filtering the logs.
-        val closeSearch = {
-            searching = false
-            query = ""
-        }
-        BackHandler(enabled = searching, onBack = closeSearch)
-        LaunchedEffect(searching) { if (searching) focus.requestFocus() }
         // Matches the line as it is copied, like the desktop search.
         val needle = query.trim()
         val shown = remember(lines, needle) {
@@ -210,27 +196,15 @@ internal fun FullScreenLogs(
                 .background(MaterialTheme.colorScheme.background)
                 .systemBarsPadding()
         ) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                if (searching) {
-                    // The box takes the whole bar; only its close button stays.
-                    OutlinedTextField(
-                        value = query,
-                        onValueChange = { query = it },
-                        placeholder = { Text("Search logs") },
-                        singleLine = true,
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(start = 12.dp, top = 4.dp, bottom = 4.dp)
-                            .focusRequester(focus),
-                    )
-                    IconButton(onClick = closeSearch) {
-                        Icon(
-                            Icons.Filled.Close, contentDescription = "Close search",
-                            tint = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                } else {
-                    IconButton(onClick = onClose) {
+            SearchTopBar(
+                search = searching,
+                query = query,
+                onQueryChange = { query = it },
+                onSearchChange = { searching = it },
+                placeholder = "Search logs",
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                leading = {
+                    IconButton(onClick = onClose, enabled = !searching) {
                         Icon(
                             Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Close full screen",
@@ -238,26 +212,22 @@ internal fun FullScreenLogs(
                         )
                     }
                     Spacer(Modifier.weight(1f))
-                    IconButton(onClick = { searching = true }) {
-                        Icon(
-                            Icons.Filled.Search, contentDescription = "Search logs",
-                            tint = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                    IconButton(onClick = { onCopy(shown) }) {
+                },
+                actions = {
+                    IconButton(onClick = { onCopy(shown) }, enabled = !searching) {
                         Icon(
                             Icons.Filled.ContentCopy, contentDescription = "Copy logs",
                             tint = MaterialTheme.colorScheme.onSurface
                         )
                     }
-                    IconButton(onClick = onClear) {
+                    IconButton(onClick = onClear, enabled = !searching) {
                         Icon(
                             Icons.Filled.DeleteForever, contentDescription = "Clear logs",
                             tint = MaterialTheme.colorScheme.onSurface
                         )
                     }
-                }
-            }
+                },
+            )
             LazyColumn(state = listState, modifier = Modifier.padding(horizontal = 8.dp)) {
                 items(shown) { LogRow(it) }
             }

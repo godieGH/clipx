@@ -1,5 +1,6 @@
 package com.godiegh.clipx.ui
 
+import androidx.compose.material.icons.filled.DeleteSweep
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -2446,7 +2447,7 @@ fun HistoryScreen(
     }
 }
 
-/** History title bar. The search pill grows leftwards out of the search icon. */
+/** History title bar: title, search, clear all. */
 @Composable
 private fun HistoryTopBar(
     search: Boolean,
@@ -2457,32 +2458,27 @@ private fun HistoryTopBar(
     onClearAll: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val palette = LocalClipxPalette.current
-    val accent = MaterialTheme.colorScheme.primary
-    val focus = remember { FocusRequester() }
-    val focusManager = LocalFocusManager.current
-    val density = LocalDensity.current
-    var clearWidth by remember { mutableIntStateOf(0) }
-    val progress by animateFloatAsState(
-        if (search) 1f else 0f,
-        spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
-        label = "historySearch",
-    )
-    val p = progress.coerceIn(0f, 1f)
-    val close = {
-        focusManager.clearFocus()
-        onQueryChange("")
-        onSearchChange(false)
+    var confirmClear by remember { mutableStateOf(false) }
+    // One tap on an icon is easy to do by accident, so ask first.
+    if (confirmClear) {
+        AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            title = { Text("Clear all history?") },
+            text = { Text("Every item in clipboard history will be removed.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmClear = false
+                    onClearAll()
+                }) { Text("Clear all") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClear = false }) { Text("Cancel") }
+            },
+        )
     }
-    BackHandler(enabled = search, onBack = close)
-
-    BoxWithConstraints(modifier.height(48.dp), contentAlignment = Alignment.CenterEnd) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .alpha(1f - p),
-        ) {
+    SearchTopBar(
+        search, query, onQueryChange, onSearchChange, "Search history", modifier,
+        leading = {
             Text(
                 "Clipboard History",
                 style = MaterialTheme.typography.titleMedium,
@@ -2492,88 +2488,19 @@ private fun HistoryTopBar(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            IconButton(onClick = { onSearchChange(true) }, enabled = !search) {
+        },
+        actions = {
+            IconButton(onClick = { confirmClear = true }, enabled = clearEnabled && !search) {
                 Icon(
-                    Icons.Filled.Search,
-                    contentDescription = "Search history",
-                    tint = MaterialTheme.colorScheme.onSurface,
-                )
-            }
-            TextButton(
-                onClick = onClearAll,
-                enabled = clearEnabled && !search,
-                modifier = Modifier.onSizeChanged { clearWidth = it.width },
-            ) {
-                Text(
-                    "Clear all",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-            }
-        }
-
-        if (search || p > 0.01f) {
-            val clearDp = with(density) { clearWidth.toDp() }
-            LaunchedEffect(search) { if (search) focus.requestFocus() }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .padding(end = lerp(clearDp, 0.dp, p))
-                    .width(lerp(40.dp, maxWidth, p))
-                    .height(38.dp)
-                    .graphicsLayer { alpha = (p * 3f).coerceAtMost(1f) }
-                    .clip(CircleShape)
-                    .background(palette.surface)
-                    .border(1.dp, accent.copy(alpha = 0.55f), CircleShape),
-            ) {
-                IconButton(onClick = close, modifier = Modifier.size(38.dp)) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Close search",
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(19.dp),
-                    )
-                }
-                BasicTextField(
-                    value = query,
-                    onValueChange = onQueryChange,
-                    singleLine = true,
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(
-                        color = MaterialTheme.colorScheme.onSurface,
+                    Icons.Filled.DeleteSweep,
+                    contentDescription = "Clear all history",
+                    tint = MaterialTheme.colorScheme.onSurface.copy(
+                        alpha = if (clearEnabled) 1f else 0.38f,
                     ),
-                    cursorBrush = SolidColor(accent),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
-                    modifier = Modifier
-                        .weight(1f)
-                        .focusRequester(focus),
-                    decorationBox = { field ->
-                        Box(contentAlignment = Alignment.CenterStart) {
-                            if (query.isEmpty()) {
-                                Text(
-                                    "Search history",
-                                    color = palette.mutedText,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    maxLines = 1,
-                                )
-                            }
-                            field()
-                        }
-                    },
                 )
-                if (query.isNotEmpty()) {
-                    IconButton(onClick = { onQueryChange("") }, modifier = Modifier.size(38.dp)) {
-                        Icon(
-                            Icons.Filled.Clear,
-                            contentDescription = "Clear search",
-                            tint = palette.mutedText,
-                            modifier = Modifier.size(17.dp),
-                        )
-                    }
-                }
             }
-        }
-    }
+        },
+    )
 }
 
 @Composable
