@@ -150,6 +150,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.edit
 import com.godiegh.clipx.CardPhase
 import com.godiegh.clipx.ClipType
 import com.godiegh.clipx.ClipxApplication
@@ -183,7 +184,6 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlin.math.abs
 import kotlin.time.Duration.Companion.milliseconds
-import androidx.core.content.edit
 
 @Composable
 fun DevicesScreen(
@@ -1996,7 +1996,12 @@ fun DiagnosticsScreen(
     val coreStatus = if (guidance != null) "running" else "not reachable"
     val levels = listOf("Errors", "Warnings", "Info", "Debug")
     val connectionError by P2pStatus.error.collectAsState()
-    val prefs = remember { context.getSharedPreferences("diagnostics", android.content.Context.MODE_PRIVATE) }
+    val prefs = remember {
+        context.getSharedPreferences(
+            "diagnostics",
+            android.content.Context.MODE_PRIVATE
+        )
+    }
     var level by remember { mutableStateOf(prefs.getString("level", "Debug") ?: "Debug") }
     var source by remember { mutableStateOf(prefs.getString("source", "Core") ?: "Core") }
     LaunchedEffect(level, source) {

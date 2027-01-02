@@ -10,6 +10,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import com.godiegh.clipx.ui.ClipxApp
@@ -50,7 +53,9 @@ class MainActivity : ComponentActivity() {
         handleShareIntent(intent)
         setContent {
             ClipxTheme {
-                ClipxApp(coreViewModel)
+                CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+                    ClipxApp(coreViewModel)
+                }
             }
         }
     }

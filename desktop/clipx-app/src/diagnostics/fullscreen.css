@@ -1,0 +1,46 @@
+/* Lets the app show through at the top, fading to solid further down. */
+.logs-fullscreen {
+  --logs-solid: #f6f6f6;
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  background: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--logs-solid) 65%, transparent),
+    var(--logs-solid) 45%
+  );
+  backdrop-filter: blur(3px);
+}
+
+@media (prefers-color-scheme: dark) {
+  .logs-fullscreen {
+    --logs-solid: #2f2f2f;
+  }
+}
+
+.logs-fullscreen-body,
+.logs-fullscreen-scroll {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.logs-fullscreen-scroll .scroll-fade-viewport {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+/* One scrollbar only: the log block itself must not scroll. */
+.logs-fullscreen .diagnostics-log {
+  height: auto;
+  max-height: none;
+  overflow: visible;
+  background: transparent;
+}

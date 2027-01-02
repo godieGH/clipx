@@ -142,7 +142,11 @@ internal fun LogsMenu(onClear: () -> Unit) {
     }
     Box {
         IconButton(onClick = { open = true }) {
-            Icon(Icons.Filled.MoreVert, contentDescription = "Log files")
+            Icon(
+                Icons.Filled.MoreVert,
+                contentDescription = "Log files",
+                tint = MaterialTheme.colorScheme.onSurface,
+            )
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             DropdownMenuItem(text = { Text("Download latest day") }, onClick = { download(1) })

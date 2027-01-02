@@ -40,6 +40,8 @@ import {
   rowToLine,
 } from "./diagnostics/LogLines";
 import type { LogLevel } from "./diagnostics/useLiveLogs";
+import { FullScreenLogs } from "./diagnostics/FullScreenLogs";
+import { Maximize2 } from "lucide-react";
 import { clearAppLogs, useAppLogs, type LogSource } from "./diagnostics/appLog";
 import { Select } from "./settings/controls";
 import { SettingsWindow } from "./settings/SettingsWindow";
@@ -1072,6 +1074,8 @@ function App() {
   const [logLevel, setLogLevel] = useState<LogLevel>(
     () => (localStorage.getItem("logLevel") as LogLevel | null) ?? "DEBUG",
   );
+  const appLogs = useAppLogs();
+  const [logsFullScreen, setLogsFullScreen] = useState(false);
   const [logSource, setLogSource] = useState<LogSource>(
     () => (localStorage.getItem("logSource") as LogSource | null) ?? "core",
   );
@@ -1079,8 +1083,6 @@ function App() {
     localStorage.setItem("logLevel", logLevel);
     localStorage.setItem("logSource", logSource);
   }, [logLevel, logSource]);
-
-  const appLogs = useAppLogs();
   // The live feed, or the saved file's tail when the core can't be reached.
   const shownRows = () => {
     const app = logSource === "core" ? [] : appLogs;
@@ -1127,8 +1129,8 @@ function App() {
     }
   }
 
-  async function handleCopyDiagnosticReport() {
-    const reportLogs = shownRows().map(rowToLine);
+  async function handleCopyDiagnosticReport(rows = shownRows()) {
+    const reportLogs = rows.map(rowToLine);
     const report = [
       "Clipx diagnostic report",
       `Application version: ${diagnostics?.appVersion ?? "unknown"}`,
@@ -1663,6 +1665,35 @@ function App() {
         ? firewall.manager !== null || !!guidance?.quietNetwork
         : !!guidance?.quietNetwork);
     const visibleLogs = shownRows();
+    const logFilters = (
+      <>
+        <Select<LogSource>
+          label="Log source"
+          value={logSource}
+          options={[
+            { value: "core", label: "Core" },
+            { value: "app", label: "App" },
+            { value: "all", label: "All" },
+          ]}
+          onChange={setLogSource}
+        />
+        {liveLogs.live ? (
+          <Select<LogLevel>
+            label="Log level"
+            value={logLevel}
+            options={[
+              { value: "ERROR", label: "Errors" },
+              { value: "WARN", label: "Warnings" },
+              { value: "INFO", label: "Info" },
+              { value: "DEBUG", label: "Debug" },
+            ]}
+            onChange={setLogLevel}
+          />
+        ) : (
+          <span>From the log file, core not reachable</span>
+        )}
+      </>
+    );
 
     return (
       <section className="diagnostics-screen">
@@ -1691,12 +1722,20 @@ function App() {
             </button>
             <button
               className="diagnostics-action-button"
-              onClick={handleCopyDiagnosticReport}
+              onClick={() => handleCopyDiagnosticReport()}
               disabled={!diagnostics}
               title="Copy diagnostic report to clipboard"
               aria-label="Copy diagnostic report"
             >
               <Copy size={16} aria-hidden="true" />
+            </button>
+            <button
+              className="diagnostics-action-button"
+              onClick={() => setLogsFullScreen(true)}
+              title="Show logs full screen"
+              aria-label="Show logs full screen"
+            >
+              <Maximize2 size={16} aria-hidden="true" />
             </button>
             <button
               className="diagnostics-action-button"
@@ -1741,31 +1780,7 @@ function App() {
         <section className="diagnostics-log-panel">
           <div className="diagnostics-log-heading">
             <h3>{liveLogs.live ? "Live logs" : "Saved logs"}</h3>
-            <Select<LogSource>
-              label="Log source"
-              value={logSource}
-              options={[
-                { value: "core", label: "Core" },
-                { value: "app", label: "App" },
-                { value: "all", label: "All" },
-              ]}
-              onChange={setLogSource}
-            />
-            {liveLogs.live ? (
-              <Select<LogLevel>
-                label="Log level"
-                value={logLevel}
-                options={[
-                  { value: "ERROR", label: "Errors" },
-                  { value: "WARN", label: "Warnings" },
-                  { value: "INFO", label: "Info" },
-                  { value: "DEBUG", label: "Debug" },
-                ]}
-                onChange={setLogLevel}
-              />
-            ) : (
-              <span>From the log file, core not reachable</span>
-            )}
+            {logFilters}
           </div>
           {diagnosticsError && (
             <p className="diagnostics-error">{diagnosticsError}</p>
@@ -1777,6 +1792,15 @@ function App() {
             <LogLines rows={visibleLogs} />
           </ScrollFade>
         </section>
+        {logsFullScreen && (
+          <FullScreenLogs
+            rows={visibleLogs}
+            filters={logFilters}
+            onCopy={(rows) => handleCopyDiagnosticReport(rows)}
+            onClear={handleClearDiagnosticView}
+            onClose={() => setLogsFullScreen(false)}
+          />
+        )}
         <p className="diagnostics-privacy">
           Diagnostic logs can contain technical details such as local paths,
           device names, or network information. Review the report before sharing
