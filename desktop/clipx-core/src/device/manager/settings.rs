@@ -115,12 +115,17 @@ impl<E: Engine + Clone + 'static> DeviceManager<E> {
                     "history_bytes": size_of(&history) + size_of(&images),
                     "offers_bytes": size_of(&offers),
                     "incoming_bytes": size_of(&self.incoming_files_dir),
+                    "logs_bytes": size_of(&crate::logging::log_directory()),
                 });
                 ActionReply {
                     data_json: data.to_string(),
                     ..ActionReply::done("")
                 }
             }
+            "clear_logs" => match crate::logging::clear_log_files() {
+                Ok(()) => ActionReply::done("Logs cleared"),
+                Err(error) => ActionReply::failed(format!("Could not clear logs: {error}")),
+            },
             other => ActionReply::failed(format!("Unknown action: {other}")),
         }
     }

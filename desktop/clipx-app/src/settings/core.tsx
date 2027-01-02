@@ -21,6 +21,7 @@ type Usage = {
   history_bytes: number;
   offers_bytes: number;
   incoming_bytes: number;
+  logs_bytes: number;
 };
 
 const fail = (e: unknown) => showToast(`${e}`, { variant: "error" });
@@ -181,13 +182,22 @@ const size = (bytes: number) =>
 /** `refresh` changes when the numbers should be read again. */
 export function StorageUsage({ refresh }: { refresh: string }) {
   const [usage, setUsage] = useState<Usage | null>(null);
+  const [cleared, setCleared] = useState(0);
   useEffect(() => {
     invoke<ActionReply<Usage>>("core_run_action", { action: "storage_usage" })
       .then((reply) => setUsage(reply.data))
       .catch((e) => console.debug("Clipx: storage usage", e));
-  }, [refresh]);
+  }, [refresh, cleared]);
+  const clearLogs = () =>
+    invoke("core_run_action", { action: "clear_logs" })
+      .then(() => setCleared((n) => n + 1))
+      .catch((e) => console.warn("Clipx: clear logs", e));
   const total =
-    usage && usage.history_bytes + usage.offers_bytes + usage.incoming_bytes;
+    usage &&
+    usage.history_bytes +
+      usage.offers_bytes +
+      usage.incoming_bytes +
+      usage.logs_bytes;
   return (
     <Chevron
       label="Storage usage"
@@ -195,16 +205,27 @@ export function StorageUsage({ refresh }: { refresh: string }) {
       disabled={!usage}
     >
       {() =>
-        usage &&
-        [
-          ["Clipboard history", usage.history_bytes],
-          ["Offered files", usage.offers_bytes],
-          ["Unfinished downloads", usage.incoming_bytes],
-        ].map(([name, bytes]) => (
-          <div key={name} className="overflow-menu-item">
-            {name}: {size(bytes as number)}
-          </div>
-        ))
+        usage && (
+          <>
+            {[
+              ["Clipboard history", usage.history_bytes],
+              ["Offered files", usage.offers_bytes],
+              ["Unfinished downloads", usage.incoming_bytes],
+              ["Logs", usage.logs_bytes],
+            ].map(([name, bytes]) => (
+              <div key={name} className="overflow-menu-item">
+                {name}: {size(bytes as number)}
+              </div>
+            ))}
+            <button
+              type="button"
+              className="overflow-menu-item"
+              onClick={clearLogs}
+            >
+              Clear logs
+            </button>
+          </>
+        )
       }
     </Chevron>
   );

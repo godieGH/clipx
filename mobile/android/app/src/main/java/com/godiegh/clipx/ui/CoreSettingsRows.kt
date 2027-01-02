@@ -121,9 +121,15 @@ internal fun StorageUsageRow(model: CoreSettingsModel, historyCount: Int) {
     // Read on opening the screen and after history is cleared.
     LaunchedEffect(model.values != null, historyCount) { model.loadStorage() }
     val usage = model.storage
+    val logDir = java.io.File(context.filesDir, "logs")
+    fun logBytes() = logDir.listFiles().orEmpty().sumOf { it.length() }
+    var logs by androidx.compose.runtime.remember {
+        androidx.compose.runtime.mutableLongStateOf(logBytes())
+    }
+    LaunchedEffect(showing) { logs = logBytes() }
     fun size(bytes: Long) = Formatter.formatShortFileSize(context, bytes)
     SettingRow("Storage usage", first = true, onClick = { if (usage != null) showing = true }) {
-        LinkValue(usage?.let { size(it.total) } ?: "…")
+        LinkValue(usage?.let { size(it.total + logs) } ?: "…")
     }
     if (!showing || usage == null) return
     AlertDialog(
@@ -134,6 +140,12 @@ internal fun StorageUsageRow(model: CoreSettingsModel, historyCount: Int) {
                 Text("Clipboard history: ${size(usage.history)}")
                 Text("Offered files: ${size(usage.offers)}")
                 Text("Unfinished downloads: ${size(usage.incoming)}")
+                Text("Logs: ${size(logs)}")
+                TextButton(onClick = {
+                    logDir.listFiles().orEmpty().forEach { it.delete() }
+                    com.godiegh.clipx.ffi.clearLogEntries()
+                    logs = logBytes()
+                }) { Text("Clear logs") }
             }
         },
         confirmButton = { TextButton(onClick = { showing = false }) { Text("Close") } },

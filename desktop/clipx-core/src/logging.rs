@@ -247,6 +247,66 @@ pub fn log_directory() -> PathBuf {
         .unwrap_or_else(|| std::env::temp_dir().join("clipx-logs"))
 }
 
+const MAX_DAY_LOG_BYTES: u64 = 10 * 1024 * 1024;
+static DAY_LOG_BYTES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn utc_day(time: std::time::SystemTime) -> u64 {
+    time.duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() / 86_400)
+        .unwrap_or(0)
+}
+
+/// Stops writing to the day's file once it is full.
+struct Capped<W> {
+    inner: W,
+    day: u64,
+}
+
+impl<W: std::io::Write> std::io::Write for Capped<W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        use std::sync::atomic::Ordering::Relaxed;
+        let today = utc_day(std::time::SystemTime::now());
+        if today != self.day {
+            self.day = today;
+            DAY_LOG_BYTES.store(0, Relaxed);
+        }
+        if DAY_LOG_BYTES.fetch_add(buf.len() as u64, Relaxed) < MAX_DAY_LOG_BYTES {
+            self.inner.write_all(buf)?;
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+/// Bytes already in today's file, so a restart doesn't reset the cap.
+fn todays_log_bytes(dir: &std::path::Path) -> u64 {
+    let today = utc_day(std::time::SystemTime::now());
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.metadata().ok())
+        .filter(|m| m.modified().is_ok_and(|t| utc_day(t) == today))
+        .map(|m| m.len())
+        .max()
+        .unwrap_or(0)
+}
+
+/// Empties the log files. They are truncated, not deleted, because one is open.
+pub fn clear_log_files() -> std::io::Result<()> {
+    for entry in std::fs::read_dir(log_directory())? {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .truncate(true)
+            .open(entry?.path())?;
+    }
+    DAY_LOG_BYTES.store(0, std::sync::atomic::Ordering::Relaxed);
+    Ok(())
+}
+
 /// Keeps a rolling file and the live feed; debug builds also log to stderr.
 ///
 /// `RUST_LOG` controls the file and stderr. Without it they get DEBUG for the
@@ -271,7 +331,11 @@ pub fn init() -> Option<WorkerGuard> {
         init_without_file();
         return None;
     };
-    let (writer, guard) = tracing_appender::non_blocking(appender);
+    DAY_LOG_BYTES.store(todays_log_bytes(&dir), std::sync::atomic::Ordering::Relaxed);
+    let (writer, guard) = tracing_appender::non_blocking(Capped {
+        inner: appender,
+        day: utc_day(std::time::SystemTime::now()),
+    });
     let file = fmt::layer()
         .with_writer(writer)
         .with_ansi(false)
