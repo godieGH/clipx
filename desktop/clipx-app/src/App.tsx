@@ -40,11 +40,7 @@ import {
   rowToLine,
 } from "./diagnostics/LogLines";
 import type { LogLevel } from "./diagnostics/useLiveLogs";
-import {
-  clearAppLogs,
-  useAppLogs,
-  type LogSource,
-} from "./diagnostics/appLog";
+import { clearAppLogs, useAppLogs, type LogSource } from "./diagnostics/appLog";
 import { Select } from "./settings/controls";
 import { SettingsWindow } from "./settings/SettingsWindow";
 import { loadPrefs } from "./settings/prefs";
@@ -1073,9 +1069,18 @@ function App() {
   const firewall = useFirewallGuidance(
     screen === "diagnostics" || !!guidance?.quietNetwork,
   );
-  const [logLevel, setLogLevel] = useState<LogLevel>("DEBUG");
+  const [logLevel, setLogLevel] = useState<LogLevel>(
+    () => (localStorage.getItem("logLevel") as LogLevel | null) ?? "DEBUG",
+  );
+  const [logSource, setLogSource] = useState<LogSource>(
+    () => (localStorage.getItem("logSource") as LogSource | null) ?? "core",
+  );
+  useEffect(() => {
+    localStorage.setItem("logLevel", logLevel);
+    localStorage.setItem("logSource", logSource);
+  }, [logLevel, logSource]);
+
   const appLogs = useAppLogs();
-  const [logSource, setLogSource] = useState<LogSource>("core");
   // The live feed, or the saved file's tail when the core can't be reached.
   const shownRows = () => {
     const app = logSource === "core" ? [] : appLogs;
@@ -1086,7 +1091,10 @@ function App() {
         logLevel,
       );
     }
-    const saved = logSource === "app" ? [] : fileRows(visibleDiagnosticLogs(diagnostics, diagnosticsClearMarker));
+    const saved =
+      logSource === "app"
+        ? []
+        : fileRows(visibleDiagnosticLogs(diagnostics, diagnosticsClearMarker));
     return [...saved, ...liveRows(app, logLevel)];
   };
 
